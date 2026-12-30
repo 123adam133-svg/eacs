@@ -26,6 +26,23 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export function isFirestoreOfflineError(error: unknown): boolean {
+  if (!error) return false;
+  const code = String((error as { code?: unknown })?.code || '').toLowerCase();
+  const msg = String(
+    error instanceof Error ? error.message : error
+  ).toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code === 'cancelled' ||
+    code === 'deadline-exceeded' ||
+    msg.includes('the client is offline') ||
+    msg.includes('cloud timeout') ||
+    msg.includes('network error') ||
+    msg.includes('failed to fetch')
+  );
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,

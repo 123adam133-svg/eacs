@@ -298,7 +298,6 @@ export function ChartsModule({
   embedded = false,
 }) {
   const t = useT();
-  const lang = document.documentElement.lang || "en";
 
   const [period, setPeriod] = useState("30");
   const [activeSection, setActiveSection] = useState("overview");

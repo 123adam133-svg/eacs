@@ -8,8 +8,10 @@ import { toDisplayImageUrl } from "../api";
 export function ReportHeader({
   settings = {},
   title,
+  titleEn,
   subtitle,
   issueDate,
+  refNo,
   className = "",
   showOperatorCode = true,
 }) {
@@ -55,25 +57,46 @@ export function ReportHeader({
           </div>
         </div>
 
-        {/* Issue Date Box */}
-        {issueDate && (
-          <div className="border-2 border-slate-300 dark:border-slate-600 rounded-lg px-3.5 py-1.5 text-center bg-slate-50 dark:bg-slate-800/80 shrink-0">
-            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-              Date of Issue / تاريخ الإصدار
-            </div>
-            <div className="text-xs font-bold font-mono text-slate-800 dark:text-slate-200">
-              {issueDate}
-            </div>
+        {/* Official Reference No & Issue Date Box */}
+        {(issueDate || refNo) && (
+          <div className="flex flex-wrap items-center justify-center gap-2 shrink-0">
+            {refNo && (
+              <div className="border-2 border-sky-400/70 dark:border-sky-600 rounded-lg px-3.5 py-1.5 text-center bg-sky-50/70 dark:bg-sky-950/50">
+                <div className="text-[10px] font-bold text-sky-700 dark:text-sky-300 uppercase tracking-wider">
+                  الرقم الإشاري / Ref. No.
+                </div>
+                <div className="text-xs font-black font-mono text-sky-900 dark:text-sky-100" dir="ltr">
+                  {refNo}
+                </div>
+              </div>
+            )}
+            {issueDate && (
+              <div className="border-2 border-slate-300 dark:border-slate-600 rounded-lg px-3.5 py-1.5 text-center bg-slate-50 dark:bg-slate-800/80">
+                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                  تاريخ الإصدار / Date of Issue
+                </div>
+                <div className="text-xs font-bold font-mono text-slate-800 dark:text-slate-200">
+                  {issueDate}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
 
       {/* Optional Title & Subtitle */}
-      {title && (
+      {(title || titleEn) && (
         <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-700 text-center">
-          <h1 className="text-xl font-extrabold text-slate-900 dark:text-slate-100 uppercase tracking-wide">
-            {title}
-          </h1>
+          {title && (
+            <h1 className="text-xl font-extrabold text-slate-900 dark:text-slate-100 uppercase tracking-wide">
+              {title}
+            </h1>
+          )}
+          {titleEn && titleEn !== title && (
+            <div className="text-xs font-bold text-indigo-700 dark:text-indigo-400 uppercase tracking-wider mt-0.5" dir="ltr">
+              {titleEn}
+            </div>
+          )}
           {subtitle && (
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1">
               {subtitle}

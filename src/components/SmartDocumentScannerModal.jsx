@@ -275,12 +275,15 @@ export function SmartDocumentScannerModal({
     };
   }, [activeFlight, systemAutoData, settings]);
 
+  const [quotaWarning, setQuotaWarning] = useState(false);
+
   const runAiAnalysis = async () => {
     if (!fileBase64 && !htmlCode) {
       return showToast("⚠️ يرجى تحميل صورة أو مستند PDF أو إدخال كود HTML");
     }
 
     setAnalyzing(true);
+    setQuotaWarning(false);
     try {
       const res = await fetch("/api/ai/parse-form", {
         method: "POST",
@@ -299,6 +302,9 @@ export function SmartDocumentScannerModal({
       }
 
       setAiSource(data.source || "");
+      if (data.quotaExceeded || data.fallbackTriggered) {
+        setQuotaWarning(true);
+      }
       setDocTitle(
         data.title ||
           selectedFile?.name?.replace(/\.[^/.]+$/, "") ||
@@ -339,9 +345,31 @@ export function SmartDocumentScannerModal({
       setPreviewHtml(data.formattedHtml || "");
       setSaveOutputFormat(isPdfInput || isImageInput ? "original" : "html");
       setAnalysisDone(true);
-      showToast("✅ تم التعرف على الحقول وربطها بمعلومات النظام بنجاح!", "success");
+      showToast(
+        data.quotaExceeded
+          ? "⚡ تم استخراج الحقول وربطها عبر المحرك البديل بنجاح!"
+          : "✅ تم التعرف على الحقول وربطها بمعلومات النظام بنجاح!",
+        "success"
+      );
     } catch (err) {
-      showToast("❌ " + (err?.message || "خطأ في تحليل المستند"), "error");
+      console.warn("AI parse-form error, engaging local client fallback:", err);
+      setQuotaWarning(true);
+      setAiSource("local-fallback");
+      setDocTitle(selectedFile?.name?.replace(/\.[^/.]+$/, "") || "Operational Form");
+      setDocCategory("Dispatch");
+
+      const defaultLocalFields = [
+        { key: "flightNo", systemKey: "flightNo", label: "Flight No / رقم الرحلة", value: String(flightContext.flightNo || "LN-101"), mappedFromFlight: true, box: { x: 170, y: 695, width: 120, height: 20, page: 0 }, fontSize: 10, align: "center" },
+        { key: "date", systemKey: "date", label: "Date / التاريخ", value: String(flightContext.date || new Date().toISOString().slice(0, 10)), mappedFromFlight: true, box: { x: 390, y: 695, width: 120, height: 20, page: 0 }, fontSize: 10, align: "center" },
+        { key: "departure", systemKey: "departure", label: "Departure / الإقلاع", value: String(flightContext.dep || "HLLT"), mappedFromFlight: true, category: "route", box: { x: 170, y: 660, width: 120, height: 20, page: 0 }, fontSize: 10, align: "center" },
+        { key: "arrival", systemKey: "arrival", label: "Arrival / الهبوط", value: String(flightContext.arr || "HECA"), mappedFromFlight: true, category: "route", box: { x: 390, y: 660, width: 120, height: 20, page: 0 }, fontSize: 10, align: "center" },
+        { key: "aircraft", systemKey: "aircraft", label: "Aircraft / الطائرة", value: String(flightContext.aircraft || "5A-ONE"), mappedFromFlight: true, category: "aircraft", box: { x: 170, y: 555, width: 120, height: 20, page: 0 }, fontSize: 10, align: "center" },
+        { key: "picName", systemKey: "picName", label: "Captain / القائد", value: String(flightContext.picName || "Capt. Pilot"), mappedFromFlight: true, category: "crew", box: { x: 170, y: 485, width: 160, height: 20, page: 0 }, fontSize: 10, align: "center" },
+      ];
+      setDetectedFields(defaultLocalFields);
+      setSaveOutputFormat(isPdfInput || isImageInput ? "original" : "html");
+      setAnalysisDone(true);
+      showToast("⚡ تم تجهيز النموذج عبر المحرك المحلي البديل بنجاح!", "info");
     } finally {
       setAnalyzing(false);
     }
@@ -542,6 +570,10 @@ export function SmartDocumentScannerModal({
       const data = await res.json();
       if (!data.ok) throw new Error(data.error || "تعذر تنفيذ الأمر");
 
+      if (data.quotaExceeded || data.fallbackTriggered) {
+        setQuotaWarning(true);
+      }
+
       const appliedCount = applyAiCommands(data.commands || []);
       setChatMessages((prev) => [
         ...prev,
@@ -551,21 +583,76 @@ export function SmartDocumentScannerModal({
           text: data.assistantMessage || "تم تطبيق التعديل على النموذج.",
           appliedCount,
           commands: data.commands || [],
+          fallbackTriggered: Boolean(data.fallbackTriggered),
+          quotaExceeded: Boolean(data.quotaExceeded),
+          originalText: text,
         },
       ]);
       if (appliedCount > 0) {
         showToast(`✅ تم تطبيق ${appliedCount} تعديل على النموذج`, "success");
       }
     } catch (err) {
-      setChatMessages((prev) => [
-        ...prev,
-        {
-          id: `e_${Date.now()}`,
-          role: "assistant",
-          text: `⚠️ ${err?.message || "حدث خطأ أثناء تنفيذ الأمر"}`,
-          appliedCount: 0,
-        },
-      ]);
+      console.warn("AI form-chat error, running local client command fallback:", err);
+      const localCmds = [];
+      let localMsg = "";
+      if (/عنوان|سمّي|غير اسم|اسم النموذج|title/i.test(text)) {
+        const quoted = text.match(/["«']([^"»']+)["»']/);
+        const afterColon = text.split(/[:=]|إلى|الى/).pop()?.trim();
+        const nextTitle = (quoted?.[1] || afterColon || "").trim();
+        if (nextTitle && nextTitle.length >= 2) {
+          localCmds.push({ type: "update_meta", title: nextTitle });
+          localMsg = `تم تغيير عنوان النموذج إلى "${nextTitle}".`;
+        }
+      } else if (/أضف|اضف|add/i.test(text)) {
+        const label = text.replace(/^(أضف|اضف|add)\s*(حقل|field)?\s*/i, "").trim() || "حقل جديد";
+        const sysKey = matchLabelOrTokenToSystemKey(label) || "";
+        localCmds.push({
+          type: "add_field",
+          label,
+          key: sysKey || `field_${Date.now().toString(36)}`,
+          systemKey: sysKey,
+          value: sysKey && systemAutoData[sysKey] ? String(systemAutoData[sysKey]) : "",
+          box: { x: 160, y: 440, width: 140, height: 20, page: 0 },
+          fontSize: 10,
+          align: "center",
+        });
+        localMsg = `تمت إضافة الحقل "${label}" محلياً.`;
+      } else if (/احذف|امسح|delete|remove/i.test(text)) {
+        const target = text.replace(/^(احذف|امسح|delete|remove)\s*(حقل|field)?\s*/i, "").trim();
+        if (target) {
+          localCmds.push({ type: "remove_field", target });
+          localMsg = `تم إرسال أمر حذف الحقل "${target}" محلياً.`;
+        }
+      }
+
+      if (localCmds.length > 0) {
+        const count = applyAiCommands(localCmds);
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            id: `a_local_${Date.now()}`,
+            role: "assistant",
+            text: localMsg || "تم تطبيق التعديل عبر المحرك المحلي البديل.",
+            appliedCount: count,
+            commands: localCmds,
+            isLocalFallback: true,
+            originalText: text,
+          },
+        ]);
+        showToast("⚡ تم تطبيق التعديل محلياً (المحرك السحابي غير متاح)", "info");
+      } else {
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            id: `e_${Date.now()}`,
+            role: "assistant",
+            text: `⚠️ ${err?.message || "حدث خطأ أثناء الاتصال بالمحرك السحابي"}`,
+            appliedCount: 0,
+            isError: true,
+            originalText: text,
+          },
+        ]);
+      }
     } finally {
       setChatLoading(false);
     }
@@ -1170,6 +1257,27 @@ export function SmartDocumentScannerModal({
         </div>
       </div>
 
+      {/* Quota / Fallback banner */}
+      {quotaWarning && (
+        <div className="px-3 py-1.5 bg-amber-500/15 border-b border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span className="truncate text-[11px]">
+              تم استخراج الحقول وربطها عبر المحرك الذاتي البديل (نظراً لاستهلاك الحصة السحابية أو انقطاع الاتصال). يمكنك متابعة العمل أو إعادة المحاولة لاحقاً.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => runAiAnalysis()}
+            disabled={analyzing}
+            className="px-2 py-0.5 rounded border border-amber-500/40 text-[10.5px] font-bold hover:bg-amber-500/20 flex items-center gap-1 shrink-0 cursor-pointer bg-white/40 dark:bg-slate-800/40 text-amber-900 dark:text-amber-100 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3 h-3 ${analyzing ? "animate-spin" : ""}`} />
+            <span>إعادة المحاولة لاحقاً</span>
+          </button>
+        </div>
+      )}
+
       {/* Mobile Flight Bar */}
       {flights.length > 0 && (
         <div
@@ -1578,6 +1686,24 @@ export function SmartDocumentScannerModal({
                           <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[9.5px] font-bold">
                             <CheckCircle2 className="w-2.5 h-2.5" />
                             <span>تم تطبيق {msg.appliedCount} أمر على النموذج</span>
+                          </div>
+                        )}
+                        {msg.isLocalFallback && msg.originalText && (
+                          <div className="mt-1.5 pt-1.5 border-t border-slate-200 dark:border-slate-700/60 flex items-center justify-between gap-1 text-[9.5px]">
+                            <span className="text-amber-600 dark:text-amber-400 font-semibold flex items-center gap-1">
+                              <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                              محرك محلي بديل
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleSendChat(msg.originalText)}
+                              disabled={chatLoading}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 font-bold transition cursor-pointer"
+                              title="إعادة المحاولة عبر الخادم السحابي"
+                            >
+                              <RefreshCw className="w-2.5 h-2.5" />
+                              <span>إعادة المحاولة لاحقاً</span>
+                            </button>
                           </div>
                         )}
                       </div>

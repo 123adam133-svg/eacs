@@ -1485,6 +1485,384 @@ export function ThreeDIcon({
         );
 
       /* ═══════════════════════════════════════════════════════
+       * 15. TOP MANAGEMENT & GENERAL MANAGER (3D Royal Crown & Executive Shield)
+       * ═══════════════════════════════════════════════════════ */
+      case "top-management":
+        return (
+          <g>
+            <ellipse
+              cx="50"
+              cy="87"
+              rx="34"
+              ry="6"
+              fill={`url(#${uid}_floorShadow)`}
+            />
+            {/* Executive Shield Base Shadow */}
+            <path
+              d="M 50 16 L 82 28 L 82 52 C 82 70 67 82 50 87 C 33 82 18 70 18 52 L 18 28 Z"
+              fill={rgbStr(deepShadow)}
+              transform="translate(0, 3)"
+            />
+            {/* Executive Shield Body */}
+            <path
+              d="M 50 15 L 82 27 L 82 51 C 82 69 67 81 50 86 C 33 81 18 69 18 51 L 18 27 Z"
+              fill={`url(#${uid}_themePrimary)`}
+            />
+            {/* Inner Dark Slate Plate */}
+            <path
+              d="M 50 21 L 76 31 L 76 50 C 76 65 64 75 50 79 C 36 75 24 65 24 50 L 24 31 Z"
+              fill={darkMode ? "#0f172a" : "#1e293b"}
+              opacity="0.92"
+            />
+            {/* Royal Gold Crown Centerpiece */}
+            <path
+              d="M 32 58 L 30 39 L 41 47 L 50 32 L 59 47 L 70 39 L 68 58 Z"
+              fill={`url(#${uid}_gold)`}
+              stroke="#fef08a"
+              strokeWidth="1.2"
+              strokeLinejoin="round"
+            />
+            {/* Crown Jewels */}
+            <circle cx="30" cy="37" r="2.6" fill="#fef08a" />
+            <circle cx="50" cy="30" r="3.2" fill="#ffffff" />
+            <circle cx="70" cy="37" r="2.6" fill="#fef08a" />
+            {/* Gold Executive Command Bar */}
+            <rect
+              x="32"
+              y="60"
+              width="36"
+              height="6"
+              rx="3"
+              fill={`url(#${uid}_gold)`}
+            />
+            {/* Specular Top Sheen */}
+            <path
+              d="M 24 31 L 50 21 L 76 31 L 76 42 C 60 36 40 36 24 42 Z"
+              fill={`url(#${uid}_glass)`}
+            />
+          </g>
+        );
+
+      /* ═══════════════════════════════════════════════════════
+       * 16. MY ROSTER (3D Shift Grid Board & Duty Chronometer)
+       * ═══════════════════════════════════════════════════════ */
+      case "my-roster":
+        return (
+          <g>
+            <ellipse
+              cx="50"
+              cy="86"
+              rx="34"
+              ry="6"
+              fill={`url(#${uid}_floorShadow)`}
+            />
+            {/* Board Depth Base */}
+            <rect
+              x="16"
+              y="22"
+              width="68"
+              height="60"
+              rx="10"
+              fill={rgbStr(deepShadow)}
+              transform="translate(0, 3)"
+            />
+            {/* Main Schedule Frame */}
+            <rect
+              x="16"
+              y="22"
+              width="68"
+              height="60"
+              rx="10"
+              fill={darkMode ? "#1e293b" : "#ffffff"}
+              stroke={rgbStr(midTone)}
+              strokeWidth="2"
+            />
+            {/* Top Ribbon */}
+            <path
+              d="M 16 32 C 16 26.5 20.5 22 26 22 L 74 22 C 79.5 22 84 26.5 84 32 L 84 37 L 16 37 Z"
+              fill={`url(#${uid}_themePrimary)`}
+            />
+            {/* Top Binder Rings */}
+            <rect x="30" y="15" width="7" height="12" rx="3.5" fill={`url(#${uid}_chrome)`} />
+            <rect x="63" y="15" width="7" height="12" rx="3.5" fill={`url(#${uid}_chrome)`} />
+            {/* Roster Shift Grid Cells */}
+            <rect x="23" y="43" width="16" height="11" rx="3" fill={`url(#${uid}_themePrimary)`} />
+            <rect x="42" y="43" width="16" height="11" rx="3" fill={`url(#${uid}_emerald)`} />
+            <rect x="61" y="43" width="16" height="11" rx="3" fill={`url(#${uid}_gold)`} />
+            <rect x="23" y="58" width="16" height="11" rx="3" fill={`url(#${uid}_emerald)`} />
+            <rect x="42" y="58" width="16" height="11" rx="3" fill={`url(#${uid}_themePrimary)`} />
+            <rect x="61" y="58" width="16" height="11" rx="3" fill={darkMode ? "#334155" : "#e2e8f0"} />
+            {/* Specular Glass Sheen */}
+            <path
+              d="M 18 25 C 34 22 66 22 82 25 L 82 40 C 62 34 38 34 18 40 Z"
+              fill={`url(#${uid}_glass)`}
+            />
+          </g>
+        );
+
+      /* ═══════════════════════════════════════════════════════
+       * REPORTS / ANALYTICS SHEET (3D Report Clipboard & Export Badge)
+       * ═══════════════════════════════════════════════════════ */
+      case "reports":
+      case "report":
+        return (
+          <g>
+            {/* Ground Shadow */}
+            <ellipse
+              cx="50"
+              cy="86"
+              rx="34"
+              ry="6"
+              fill={`url(#${uid}_floorShadow)`}
+            />
+            {/* Back Extruded Card Layer */}
+            <rect
+              x="21"
+              y="19"
+              width="54"
+              height="64"
+              rx="8"
+              fill={rgbStr(deepShadow)}
+            />
+            {/* Main Report Sheet */}
+            <rect
+              x="19"
+              y="16"
+              width="54"
+              height="64"
+              rx="8"
+              fill={darkMode ? "#1e293b" : "#ffffff"}
+              stroke={rgbStr(midTone, 0.5)}
+              strokeWidth="1.2"
+            />
+            {/* Theme Top Header Strip */}
+            <path
+              d="M 19 24 C 19 19.6 22.6 16 27 16 L 65 16 C 69.4 16 73 19.6 73 24 L 73 30 L 19 30 Z"
+              fill={`url(#${uid}_themePrimary)`}
+            />
+            {/* Report Header Dots */}
+            <circle cx="27" cy="23" r="2.2" fill="#ffffff" opacity="0.9" />
+            <rect x="33" y="21.5" width="24" height="3" rx="1.5" fill="#ffffff" opacity="0.75" />
+
+            {/* Embedded Bar Chart Inside Report */}
+            <rect x="27" y="48" width="7" height="14" rx="2" fill={rgbStr(midTone)} />
+            <rect x="37" y="41" width="7" height="21" rx="2" fill={`url(#${uid}_themePrimary)`} />
+            <rect x="47" y="36" width="7" height="26" rx="2" fill={`url(#${uid}_emerald)`} />
+            <rect x="57" y="44" width="7" height="18" rx="2" fill={`url(#${uid}_gold)`} />
+
+            {/* Report Summary Lines */}
+            <rect x="27" y="67" width="38" height="2.6" rx="1.3" fill={rgbStr(midTone, 0.35)} />
+            <rect x="27" y="72" width="26" height="2.6" rx="1.3" fill={rgbStr(midTone, 0.25)} />
+
+            {/* Floating Export / PDF Badge at Bottom Right */}
+            <g transform="translate(56, 56)">
+              <circle cx="14" cy="14" r="14" fill={rgbStr(deepShadow)} opacity="0.35" transform="translate(0, 2)" />
+              <circle cx="14" cy="14" r="13.5" fill={`url(#${uid}_emerald)`} stroke="#ffffff" strokeWidth="1.5" />
+              <path
+                d="M 14 7.5 L 14 17.5 M 9.5 13.5 L 14 18 L 18.5 13.5 M 9 20.5 L 19 20.5"
+                stroke="#ffffff"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </g>
+          </g>
+        );
+
+      /* ═══════════════════════════════════════════════════════
+       * LOADSHEET / WEIGHT & BALANCE ENVELOPE + E-SIGN (3D Sheet)
+       * ═══════════════════════════════════════════════════════ */
+      case "loadsheet":
+      case "wb":
+      case "balance":
+        return (
+          <g>
+            {/* Ground Shadow */}
+            <ellipse
+              cx="50"
+              cy="86"
+              rx="35"
+              ry="6"
+              fill={`url(#${uid}_floorShadow)`}
+            />
+            {/* Back Extruded Card Layer */}
+            <rect
+              x="21"
+              y="18"
+              width="58"
+              height="65"
+              rx="8"
+              fill={rgbStr(deepShadow)}
+            />
+            {/* Main Sheet Card */}
+            <rect
+              x="19"
+              y="15"
+              width="58"
+              height="65"
+              rx="8"
+              fill={darkMode ? "#1e293b" : "#ffffff"}
+              stroke={rgbStr(midTone, 0.55)}
+              strokeWidth="1.2"
+            />
+            {/* Header Bar */}
+            <path
+              d="M 19 23 C 19 18.6 22.6 15 27 15 L 69 15 C 73.4 15 77 18.6 77 23 L 77 29 L 19 29 Z"
+              fill={`url(#${uid}_themePrimary)`}
+            />
+            <rect x="26" y="20" width="22" height="3" rx="1.5" fill="#ffffff" opacity="0.9" />
+            <circle cx="68" cy="21.5" r="2.5" fill={`url(#${uid}_gold)`} />
+
+            {/* Miniature W&B CG Envelope Chart */}
+            <rect
+              x="26"
+              y="34"
+              width="44"
+              height="27"
+              rx="3"
+              fill={darkMode ? "#0f172a" : "#f8fafc"}
+              stroke={rgbStr(midTone, 0.35)}
+              strokeWidth="1"
+            />
+            <polygon
+              points="35,57 38,39 58,39 62,48 56,57"
+              fill={`url(#${uid}_themePrimary)`}
+              opacity="0.32"
+              stroke={rgbStr(midTone)}
+              strokeWidth="1.4"
+            />
+            {/* ZFW -> TOW -> LW dots */}
+            <circle cx="44" cy="51" r="2.1" fill="#f59e0b" />
+            <circle cx="49" cy="44" r="2.6" fill={rgbStr(lightTone)} stroke="#ffffff" strokeWidth="1" />
+            <circle cx="47" cy="48" r="2.1" fill={`url(#${uid}_emerald)`} />
+
+            {/* E-Signature Stroke Preview */}
+            <path
+              d="M 27 71 Q 33 65 38 71 T 49 69 T 58 72"
+              stroke={`url(#${uid}_themePrimary)`}
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              fill="none"
+            />
+
+            {/* Floating Chrome Scale / Pen Seal Badge */}
+            <g transform="translate(56, 56)">
+              <circle cx="14" cy="14" r="14" fill={rgbStr(deepShadow)} opacity="0.35" transform="translate(0, 2)" />
+              <circle cx="14" cy="14" r="13.5" fill={`url(#${uid}_gold)`} stroke="#ffffff" strokeWidth="1.5" />
+              <path
+                d="M 8 11 L 20 11 M 14 7 L 14 19 M 9 11 L 7.5 15.5 L 10.5 15.5 Z M 19 11 L 17.5 15.5 L 20.5 15.5 Z"
+                stroke="#0f172a"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </g>
+          </g>
+        );
+
+      /* ═══════════════════════════════════════════════════════
+       * AIRCRAFT PERFORMANCE / RUNWAY ANALYSIS & RTOW (3D Gauge + Runway)
+       * ═══════════════════════════════════════════════════════ */
+      case "performance":
+      case "rtow":
+      case "runway":
+        return (
+          <g>
+            {/* Ground Shadow */}
+            <ellipse
+              cx="50"
+              cy="86"
+              rx="36"
+              ry="6"
+              fill={`url(#${uid}_floorShadow)`}
+            />
+            {/* Extruded Cockpit EFB Bezel Base */}
+            <rect
+              x="16"
+              y="18"
+              width="68"
+              height="64"
+              rx="13"
+              fill={rgbStr(deepShadow)}
+              transform="translate(0, 3)"
+            />
+            <rect
+              x="16"
+              y="18"
+              width="68"
+              height="64"
+              rx="13"
+              fill={`url(#${uid}_themePrimary)`}
+            />
+            {/* Inner Instrument Screen */}
+            <rect
+              x="21"
+              y="23"
+              width="58"
+              height="54"
+              rx="9"
+              fill={darkMode ? "#0b1324" : "#f8fafc"}
+              stroke={rgbStr(midTone, 0.45)}
+              strokeWidth="1.2"
+            />
+            {/* Perspective Runway Strip */}
+            <polygon
+              points="31,73 43,53 57,53 69,73"
+              fill={darkMode ? "#1e293b" : "#334155"}
+            />
+            <line
+              x1="50"
+              y1="55"
+              x2="50"
+              y2="71"
+              stroke="#f8fafc"
+              strokeWidth="1.8"
+              strokeDasharray="3 2.5"
+            />
+            {/* Takeoff Thrust / RTOW Performance Arc */}
+            <path
+              d="M 28 47 A 22 22 0 0 1 72 47"
+              stroke={darkMode ? "#334155" : "#cbd5e1"}
+              strokeWidth="5"
+              strokeLinecap="round"
+              fill="none"
+            />
+            <path
+              d="M 28 47 A 22 22 0 0 1 65 31"
+              stroke={`url(#${uid}_emerald)`}
+              strokeWidth="5"
+              strokeLinecap="round"
+              fill="none"
+            />
+            <path
+              d="M 65 31 A 22 22 0 0 1 72 47"
+              stroke={`url(#${uid}_gold)`}
+              strokeWidth="5"
+              strokeLinecap="round"
+              fill="none"
+            />
+            {/* Needle & Hub */}
+            <line
+              x1="50"
+              y1="47"
+              x2="63"
+              y2="34"
+              stroke="#ef4444"
+              strokeWidth="2.8"
+              strokeLinecap="round"
+            />
+            <circle cx="50" cy="47" r="4.2" fill={`url(#${uid}_chrome)`} stroke={rgbStr(deepShadow)} strokeWidth="1" />
+            {/* Climbing Aircraft Silhouette Badge */}
+            <g transform="translate(55, 53) rotate(-18)">
+              <polygon
+                points="11,0 14,10 21,14 21,16.5 14,15 12.5,21 15.5,23.5 15.5,25 11,23.5 6.5,25 6.5,23.5 9.5,21 8,15 1,16.5 1,14 8,10"
+                fill={`url(#${uid}_gold)`}
+              />
+            </g>
+          </g>
+        );
+
+      /* ═══════════════════════════════════════════════════════
        * DEFAULT / HOME (3D Airport Terminal Radar Base)
        * ═══════════════════════════════════════════════════════ */
       default:

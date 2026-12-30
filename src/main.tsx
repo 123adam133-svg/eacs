@@ -7,10 +7,37 @@ import "./index.css";
 export function registerAppServiceWorker() {
   if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
     const doRegister = () => {
+      if (!import.meta.env.PROD) {
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+          .catch(() => {});
+        if ("caches" in window) {
+          caches
+            .keys()
+            .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+            .catch(() => {});
+        }
+        return;
+      }
       navigator.serviceWorker
-        .register("/sw.js", { scope: "/" })
-        .then((reg) => {
-          console.log("AeroOps ServiceWorker active for Lock Screen notifications:", reg.scope);
+        .register("/sw.js", { scope: "/", updateViaCache: "none" })
+        .then(async (reg) => {
+          reg.update().catch(() => {});
+          const anyReg = reg as any;
+          try {
+            if (anyReg.sync && typeof anyReg.sync.register === "function") {
+              await anyReg.sync.register("aeroops-bg-sync").catch(() => {});
+            }
+          } catch {}
+          try {
+            if (anyReg.periodicSync && typeof anyReg.periodicSync.register === "function") {
+              await anyReg.periodicSync
+                .register("aeroops-periodic-sync", { minInterval: 15 * 60 * 1000 })
+                .catch(() => {});
+            }
+          } catch {}
+          console.log("AeroOps ServiceWorker active for Lock Screen notifications & BG sync:", reg.scope);
         })
         .catch((err) => {
           console.warn("ServiceWorker registration skipped or unsupported:", err);
@@ -46,17 +73,42 @@ class AppErrorBoundary extends React.Component<
 
   componentDidCatch(error: unknown, info: React.ErrorInfo) {
     console.error("Application ErrorBoundary caught:", error, info);
+    const msg = error instanceof Error ? error.message : String(error || "");
+    if (
+      /useState|Invalid hook|dynamically imported module|Loading chunk/i.test(msg)
+    ) {
+      try {
+        if (!sessionStorage.getItem("aeroops_auto_recovered_v9")) {
+          sessionStorage.setItem("aeroops_auto_recovered_v9", "1");
+          this.handleRecover();
+        }
+      } catch {}
+    }
   }
 
   handleRecover = () => {
     try {
       window.localStorage.removeItem("aeroops.tab");
       window.localStorage.removeItem("aeroops.settingsCache");
+    } catch {}
+    const cleanupPromises: Promise<unknown>[] = [];
+    try {
+      if ("serviceWorker" in navigator) {
+        cleanupPromises.push(
+          navigator.serviceWorker
+            .getRegistrations()
+            .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        );
+      }
       if ("caches" in window) {
-        caches.keys().then((keys) => keys.forEach((k) => caches.delete(k)));
+        cleanupPromises.push(
+          caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+        );
       }
     } catch {}
-    window.location.reload();
+    Promise.allSettled(cleanupPromises).finally(() => {
+      window.location.reload();
+    });
   };
 
   render() {

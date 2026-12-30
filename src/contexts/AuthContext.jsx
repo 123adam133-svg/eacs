@@ -17,12 +17,31 @@ export const AuthCtx = createContext({
   can: () => false,
 });
 
+const SENSITIVE_USER_FIELDS = [
+  "password",
+  "passwordHash",
+  "passcode",
+  "salt",
+  "pin",
+  "secret",
+  "refreshToken",
+];
+
+const sanitizeUserForStorage = (u) => {
+  if (!u || typeof u !== "object") return null;
+  const clean = { ...u };
+  SENSITIVE_USER_FIELDS.forEach((k) => {
+    if (k in clean) delete clean[k];
+  });
+  return clean;
+};
+
 const readUserFromStorage = () => {
   try {
     const raw = localStorage.getItem("aeroops.user");
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : null;
+    return sanitizeUserForStorage(parsed);
   } catch {
     return null;
   }
@@ -43,12 +62,13 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  /* ⭐ setUser يحفظ في state + localStorage */
+  /* ⭐ setUser يحفظ في state + localStorage (بدون أي بيانات حساسة) */
   const setUser = useCallback((u) => {
-    setUserState(u);
+    const safeUser = sanitizeUserForStorage(u);
+    setUserState(safeUser);
     try {
-      if (u) {
-        localStorage.setItem("aeroops.user", JSON.stringify(u));
+      if (safeUser) {
+        localStorage.setItem("aeroops.user", JSON.stringify(safeUser));
       } else {
         localStorage.removeItem("aeroops.user");
       }

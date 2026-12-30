@@ -1,7 +1,9 @@
 /* ═══════════════════════════════════════════════════════════
  * CONSTANTS — AeroOps v3.1
  * - v3.1: FTL calculates based on all assigned flights (scheduled + completed)
+ * - v3.2: Dynamic Regulation Engine (EASA / FAA / ICAO / CUSTOM)
  * ═══════════════════════════════════════════════════════════ */
+import { getActiveFtlConfig, getCrewFtlManualData } from "../utils/ftlConfig";
 
 /* ═══════ FLIGHT TYPES ═══════ */
 export const FLIGHT_TYPES = [
@@ -79,8 +81,20 @@ export const FLIGHT_TYPES = [
   },
 ];
 
-export const getFlightType = (key) =>
-  FLIGHT_TYPES.find((t) => t.key === key) || FLIGHT_TYPES[0];
+export const getFlightType = (key) => {
+  let list = FLIGHT_TYPES;
+  if (typeof window !== "undefined") {
+    try {
+      const raw = localStorage.getItem("aeroops.flightTypes");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) list = parsed;
+      }
+    } catch {}
+  }
+  const clean = String(key || "").toUpperCase().trim();
+  return list.find((t) => String(t.key).toUpperCase() === clean) || list[0] || FLIGHT_TYPES[0];
+};
 
 /* ═══════ FLIGHT STATUSES ═══════ */
 export const FLIGHT_STATUSES = [
@@ -142,8 +156,20 @@ export const FLIGHT_STATUSES = [
   },
 ];
 
-export const getFlightStatus = (key) =>
-  FLIGHT_STATUSES.find((s) => s.key === key) || FLIGHT_STATUSES[0];
+export const getFlightStatus = (key) => {
+  let list = FLIGHT_STATUSES;
+  if (typeof window !== "undefined") {
+    try {
+      const raw = localStorage.getItem("aeroops.flightStatuses");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) list = parsed;
+      }
+    } catch {}
+  }
+  const clean = String(key || "").toUpperCase().trim();
+  return list.find((s) => String(s.key).toUpperCase() === clean) || list[0] || FLIGHT_STATUSES[0];
+};
 
 /* ═══════════════════════════════════════════════════════════
  * POSITIONS
@@ -156,6 +182,7 @@ export const DEFAULT_POSITION_OPTIONS = [
     short: "CPT",
     ar: "كابتن",
     defaultPlace: "PIC",
+    allowanceRate: 200,
     locked: true,
   },
   {
@@ -164,6 +191,7 @@ export const DEFAULT_POSITION_OPTIONS = [
     short: "FO",
     ar: "ضابط أول",
     defaultPlace: "FO",
+    allowanceRate: 200,
     locked: true,
   },
   {
@@ -172,6 +200,7 @@ export const DEFAULT_POSITION_OPTIONS = [
     short: "OBS",
     ar: "مراقب",
     defaultPlace: "ACM",
+    allowanceRate: 150,
     locked: false,
   },
   {
@@ -180,6 +209,7 @@ export const DEFAULT_POSITION_OPTIONS = [
     short: "TRI",
     ar: "مدرب طيران",
     defaultPlace: "TRI",
+    allowanceRate: 200,
     locked: false,
   },
   {
@@ -188,6 +218,7 @@ export const DEFAULT_POSITION_OPTIONS = [
     short: "FA1",
     ar: "مضيف 1",
     defaultPlace: "FA",
+    allowanceRate: 150,
     locked: false,
   },
   {
@@ -196,6 +227,7 @@ export const DEFAULT_POSITION_OPTIONS = [
     short: "FA2",
     ar: "مضيف 2",
     defaultPlace: "CC",
+    allowanceRate: 150,
     locked: false,
   },
   {
@@ -204,6 +236,7 @@ export const DEFAULT_POSITION_OPTIONS = [
     short: "ENG",
     ar: "مهندس",
     defaultPlace: "ENG1",
+    allowanceRate: 200,
     locked: false,
   },
   {
@@ -212,6 +245,7 @@ export const DEFAULT_POSITION_OPTIONS = [
     short: "SEC",
     ar: "أمن",
     defaultPlace: "SEC",
+    allowanceRate: 150,
     locked: false,
   },
   {
@@ -220,6 +254,7 @@ export const DEFAULT_POSITION_OPTIONS = [
     short: "LTC",
     ar: "حمولة",
     defaultPlace: "LMC",
+    allowanceRate: 150,
     locked: false,
   },
   {
@@ -228,6 +263,7 @@ export const DEFAULT_POSITION_OPTIONS = [
     short: "FD",
     ar: "مرسل رحلات",
     defaultPlace: "FD",
+    allowanceRate: 150,
     locked: false,
   },
 ];
@@ -247,6 +283,214 @@ export function getPositionOptions(settings) {
     console.warn("Failed to parse settings.positions:", e);
   }
   return DEFAULT_POSITION_OPTIONS;
+}
+
+export function moveArrayItem(arr, index, delta) {
+  if (!Array.isArray(arr)) return [];
+  const nextIndex = index + delta;
+  if (index < 0 || index >= arr.length || nextIndex < 0 || nextIndex >= arr.length) {
+    return arr;
+  }
+  const copy = [...arr];
+  const [item] = copy.splice(index, 1);
+  copy.splice(nextIndex, 0, item);
+  return copy;
+}
+
+export function resolveCanonicalPosKey(posRaw, settings) {
+  const raw = String(posRaw || "").trim();
+  if (!raw) return "";
+  const lower = raw.toLowerCase();
+  const positions = getPositionOptions(settings);
+  const directMatch = positions.find(
+    (p) =>
+      String(p.key || "").toLowerCase() === lower ||
+      String(p.short || "").toLowerCase() === lower ||
+      String(p.defaultPlace || "").toLowerCase() === lower ||
+      String(p.en || "").toLowerCase() === lower ||
+      String(p.ar || "").trim() === raw
+  );
+  if (directMatch?.key) return String(directMatch.key);
+
+  const aliasMap = {
+    cpt: "captain",
+    pic: "captain",
+    pilot: "captain",
+    fo: "firstOfficer",
+    sic: "firstOfficer",
+    firstofficer: "firstOfficer",
+    copilot: "firstOfficer",
+    obs: "observer",
+    acm: "observer",
+    tri: "tri",
+    fa: "fa1",
+    fa1: "fa1",
+    "a/s": "fa1",
+    as: "fa1",
+    flightattendant: "fa1",
+    fa2: "fa2",
+    cc: "fa2",
+    eng: "engineer",
+    eng1: "engineer",
+    engineer: "engineer",
+    sec: "security",
+    security: "security",
+    ltc: "loadmaster",
+    lmc: "loadmaster",
+    loadmaster: "loadmaster",
+    fd: "flightDispatcher",
+    flightdispatcher: "flightDispatcher",
+    dispatcher: "flightDispatcher",
+  };
+  return aliasMap[lower] || raw;
+}
+
+export function normalizeAircraftDefaultPositionsMap(rawMap) {
+  let obj = rawMap;
+  if (typeof obj === "string" && obj.trim()) {
+    try {
+      obj = JSON.parse(obj);
+    } catch {
+      obj = {};
+    }
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return {};
+  const cleaned = {};
+  Object.entries(obj).forEach(([k, list]) => {
+    const cleanKey = k === "__default" ? "__default" : String(k || "").trim().toUpperCase();
+    if (!cleanKey || !Array.isArray(list)) return;
+    const deduped = [];
+    list.forEach((item) => {
+      const val = String(item || "").trim();
+      if (val && !deduped.includes(val)) deduped.push(val);
+    });
+    if (deduped.length > 0) cleaned[cleanKey] = deduped;
+  });
+  return cleaned;
+}
+
+export function getAircraftDefaultPositions(acftReg, fleet = [], settings = {}) {
+  const positions = getPositionOptions(settings);
+  const validKeysMap = new Map(
+    positions.map((p) => [String(p.key || "").toLowerCase(), String(p.key)])
+  );
+
+  let rawMap = normalizeAircraftDefaultPositionsMap(settings?.aircraftDefaultPositions);
+  if (Object.keys(rawMap).length === 0 && typeof window !== "undefined") {
+    try {
+      const cached = window.localStorage.getItem("aeroops.aircraftDefaultPositions");
+      if (cached) rawMap = normalizeAircraftDefaultPositionsMap(cached);
+    } catch {}
+  }
+
+  const regUpper = String(acftReg || "").trim().toUpperCase();
+  const acftObj = (fleet || []).find(
+    (a) => String(a?.reg || "").trim().toUpperCase() === regUpper
+  );
+  const typeUpper = String(acftObj?.type || "").trim().toUpperCase();
+
+  let chosenList =
+    (regUpper && Array.isArray(rawMap[regUpper]) && rawMap[regUpper]) ||
+    (typeUpper && Array.isArray(rawMap[`__TYPE:${typeUpper}`]) && rawMap[`__TYPE:${typeUpper}`]) ||
+    (typeUpper && Array.isArray(rawMap[typeUpper]) && rawMap[typeUpper]) ||
+    (Array.isArray(rawMap.__default) && rawMap.__default) ||
+    ["captain", "firstOfficer"];
+
+  const normalized = [];
+  chosenList.forEach((item) => {
+    const canon = resolveCanonicalPosKey(item, settings);
+    const exactKey = validKeysMap.get(String(canon || "").toLowerCase());
+    if (exactKey && !normalized.includes(exactKey)) {
+      normalized.push(exactKey);
+    }
+  });
+
+  if (normalized.length === 0) {
+    positions.slice(0, 2).forEach((p) => {
+      if (p?.key && !normalized.includes(p.key)) normalized.push(p.key);
+    });
+  }
+  return normalized;
+}
+
+export function buildCrewSlotsFromPositions(positionKeys = [], existingSlots = [], settings = {}) {
+  const safeExisting = Array.isArray(existingSlots) ? existingSlots : [];
+  const usedIndices = new Set();
+  const result = [];
+
+  (positionKeys || []).forEach((rawKey) => {
+    const canonKey = resolveCanonicalPosKey(rawKey, settings);
+    if (!canonKey) return;
+    const matchIdx = safeExisting.findIndex(
+      (s, idx) =>
+        !usedIndices.has(idx) &&
+        s &&
+        resolveCanonicalPosKey(s.position, settings).toLowerCase() === canonKey.toLowerCase()
+    );
+    if (matchIdx >= 0) {
+      usedIndices.add(matchIdx);
+      const m = safeExisting[matchIdx];
+      result.push({
+        position: canonKey,
+        crewId: m.crewId ? String(m.crewId).trim() : "",
+        ...(m.email ? { email: String(m.email).trim().toLowerCase() } : {}),
+      });
+    } else {
+      result.push({ position: canonKey, crewId: "" });
+    }
+  });
+
+  // Preserve any extra assigned slots that weren't in default list
+  safeExisting.forEach((s, idx) => {
+    if (usedIndices.has(idx) || !s) return;
+    const cid = String(s.crewId || "").trim();
+    const canonKey = resolveCanonicalPosKey(s.position, settings);
+    if (!cid || !canonKey) return;
+    if (!result.some((r) => r.position.toLowerCase() === canonKey.toLowerCase())) {
+      result.push({
+        position: canonKey,
+        crewId: cid,
+        ...(s.email ? { email: String(s.email).trim().toLowerCase() } : {}),
+      });
+    }
+  });
+
+  return result;
+}
+
+export function getCrewAllowanceRateForPosition(posKeyOrName, settings) {
+  if (!posKeyOrName) return 150;
+  const str = String(posKeyOrName).trim().toLowerCase();
+
+  // 1. Check direct map in settings.crewAllowanceRates
+  const rates = settings?.crewAllowanceRates || {};
+  if (typeof rates === "object" && rates !== null) {
+    for (const [k, v] of Object.entries(rates)) {
+      if (k.toLowerCase() === str && Number(v) > 0) return Number(v);
+    }
+  }
+
+  // 2. Check position list in settings
+  const positions = getPositionOptions(settings);
+  const matched = positions.find(
+    (p) =>
+      String(p.key || "").toLowerCase() === str ||
+      String(p.short || "").toLowerCase() === str ||
+      String(p.en || "").toLowerCase().includes(str) ||
+      String(p.ar || "").includes(str)
+  );
+  if (matched && Number(matched.allowanceRate) > 0) {
+    return Number(matched.allowanceRate);
+  }
+
+  // 3. Sensible rank-based defaults (matching the official voucher)
+  if (str.includes("cpt") || str.includes("captain") || str.includes("كابتن") || str.includes("طيار")) return 200;
+  if (str.includes("fo") || str.includes("first") || str.includes("مساعد") || str.includes("ضابط")) return 200;
+  if (str.includes("eng") || str.includes("مهندس")) return 200;
+  if (str.includes("fa") || str.includes("a/s") || str.includes("cabin") || str.includes("مضيف")) return 150;
+  if (str.includes("sec") || str.includes("security") || str.includes("امن") || str.includes("أمن")) return 150;
+
+  return 150;
 }
 
 export const POSITION_ROLE_MAP = {
@@ -561,15 +805,66 @@ export const TRAINING_TYPES = {
   },
   LPC: {
     label_en: "License Proficiency Check",
-    label_ar: "كفاءة الرخصة",
+    label_ar: "كفاءة الرخصة (LPC)",
     icon: "📜",
     color: "bg-teal-100 text-teal-700 border-teal-300",
+    tracks: ["flight_crew"],
   },
   OPC: {
     label_en: "Operator Proficiency Check",
-    label_ar: "كفاءة المشغل",
+    label_ar: "كفاءة المشغل (OPC)",
     icon: "✅",
     color: "bg-lime-100 text-lime-700 border-lime-300",
+    tracks: ["flight_crew"],
+  },
+  HUMAN_FACTORS: {
+    label_en: "Human Factors (HF)",
+    label_ar: "العوامل البشرية (HF)",
+    icon: "🧠",
+    color: "bg-violet-100 text-violet-700 border-violet-300",
+    tracks: ["engineers", "flight_crew", "cabin_crew"],
+  },
+  EWIS: {
+    label_en: "EWIS (Electrical Wiring)",
+    label_ar: "أنظمة الأسلاك الكهربائية (EWIS)",
+    icon: "⚡",
+    color: "bg-yellow-100 text-yellow-800 border-yellow-300",
+    tracks: ["engineers"],
+  },
+  FTS: {
+    label_en: "Fuel Tank Safety (FTS)",
+    label_ar: "سلامة خزانات الوقود (FTS)",
+    icon: "⛽",
+    color: "bg-orange-100 text-orange-800 border-orange-300",
+    tracks: ["engineers"],
+  },
+  PART_66: {
+    label_en: "Part-66 / B1-B2 Renewal",
+    label_ar: "تأهيل وتجديد رخصة المهندس Part-66",
+    icon: "🔧",
+    color: "bg-purple-100 text-purple-700 border-purple-300",
+    tracks: ["engineers"],
+  },
+  ENG_RUNUP: {
+    label_en: "Engine Ground Run-Up",
+    label_ar: "تشغيل المحركات الأرضي",
+    icon: "⚙️",
+    color: "bg-slate-100 text-slate-700 border-slate-300",
+    tracks: ["engineers"],
+  },
+  RVSM_PBN: {
+    label_en: "RVSM / PBN / MNPS",
+    label_ar: "ملاحة RVSM / PBN",
+    icon: "🧭",
+    color: "bg-sky-100 text-sky-700 border-sky-300",
+    tracks: ["flight_crew"],
+  },
+  SMS_SECURITY: {
+    label_en: "SMS & Aviation Security",
+    label_ar: "إدارة السلامة وأمن الطيران",
+    icon: "🛡️",
+    color: "bg-emerald-100 text-emerald-700 border-emerald-300",
+    tracks: ["all", "flight_crew", "cabin_crew", "engineers"],
   },
 };
 
@@ -580,6 +875,131 @@ export const getTrainingType = (key) =>
     icon: "📝",
     color: "bg-slate-100 text-slate-700 border-slate-300",
   };
+
+export const TRAINING_TRACKS = [
+  {
+    key: "all",
+    label_ar: "الكل",
+    label_en: "All",
+    desc_ar: "تدريب عام يشمل جميع الأقسام والأطقم",
+    desc_en: "General training visible to all sections",
+    perm: null,
+    color: "#0284c7",
+  },
+  {
+    key: "flight_crew",
+    label_ar: "طاقم الطائرة",
+    label_en: "Flight Crew",
+    desc_ar: "الطيارون، الكابتن، الضابط الأول، مدرب الطيران",
+    desc_en: "Captains, First Officers, TRI & Observers",
+    perm: "training.scope_flight_crew",
+    color: "#0ea5e9",
+  },
+  {
+    key: "cabin_crew",
+    label_ar: "الضيافة",
+    label_en: "Cabin Crew",
+    desc_ar: "طاقم الضيافة الجوية ومشرفو المقصورة",
+    desc_en: "Cabin Attendants, FA1, FA2 & Pursers",
+    perm: "training.scope_cabin_crew",
+    color: "#d97706",
+  },
+  {
+    key: "engineers",
+    label_ar: "المهندسين",
+    label_en: "Engineers",
+    desc_ar: "مهندسو الصيانة، الفنيون، وفريق الصلاحية CAMO",
+    desc_en: "Aircraft Maintenance Engineers, Technicians & CAMO",
+    perm: "training.scope_engineers",
+    color: "#7c3aed",
+  },
+  {
+    key: "custom",
+    label_ar: "مخصص حسب الصلاحيات",
+    label_en: "Custom (RBAC)",
+    desc_ar: "تخصيص التدريب لأدوار أو صلاحيات أو بوزشن محدد",
+    desc_en: "Restricted to selected roles, permissions or positions",
+    perm: "training.scope_custom",
+    color: "#059669",
+  },
+];
+
+export function resolvePositionTrack(posKeyOrRole) {
+  const s = String(posKeyOrRole || "").toLowerCase().trim();
+  if (!s) return "all";
+  if (
+    s.includes("eng") ||
+    s.includes("mech") ||
+    s.includes("camo") ||
+    s.includes("b1") ||
+    s.includes("b2") ||
+    s.includes("lae") ||
+    s.includes("tech") ||
+    s.includes("maint")
+  ) {
+    return "engineers";
+  }
+  if (
+    s.includes("fa") ||
+    s.includes("cabin") ||
+    s.includes("attendant") ||
+    s.includes("steward") ||
+    s.includes("sccm") ||
+    s.includes("purser") ||
+    s === "cc"
+  ) {
+    return "cabin_crew";
+  }
+  if (
+    s.includes("capt") ||
+    s.includes("cpt") ||
+    s.includes("first") ||
+    s === "fo" ||
+    s === "sfo" ||
+    s === "pic" ||
+    s.includes("pilot") ||
+    s.includes("tri") ||
+    s.includes("tre") ||
+    s.includes("observer") ||
+    s === "obs"
+  ) {
+    return "flight_crew";
+  }
+  return "all";
+}
+
+export function resolveCrewTrainingTrack(member) {
+  if (!member) return "all";
+  const roles = [
+    member.position,
+    member.role,
+    ...(Array.isArray(member.secondaryRoles) ? member.secondaryRoles : []),
+  ]
+    .filter(Boolean)
+    .map((r) => resolvePositionTrack(r));
+
+  if (roles.includes("flight_crew")) return "flight_crew";
+  if (roles.includes("cabin_crew")) return "cabin_crew";
+  if (roles.includes("engineers")) return "engineers";
+  return "all";
+}
+
+export function getDefaultTrainingTypesForPosition(posKeyOrRole, trackOverride = "") {
+  const track =
+    trackOverride && trackOverride !== "all" && trackOverride !== "custom"
+      ? trackOverride
+      : resolvePositionTrack(posKeyOrRole);
+  if (track === "flight_crew") {
+    return ["SIMULATOR", "LPC", "OPC", "LINE_CHECK", "CRM", "SEP", "DG", "RVSM_PBN", "MEDICAL"];
+  }
+  if (track === "cabin_crew") {
+    return ["SEP", "FIRST_AID", "CRM", "DG", "RECURRENT", "SMS_SECURITY", "MEDICAL"];
+  }
+  if (track === "engineers") {
+    return ["PART_66", "TYPE_RATING", "HUMAN_FACTORS", "EWIS", "FTS", "ENG_RUNUP", "SMS_SECURITY"];
+  }
+  return ["RECURRENT", "SMS_SECURITY", "DG", "CRM", "FIRST_AID"];
+}
 
 export const TRAINING_RESULT = {
   PASS: {
@@ -935,7 +1355,7 @@ export const calcFlightDuty = (flight) => {
   const sta = a.sta || flight.sta;
   const blockMin = diffMinutes(std, sta);
   const flightMin = Math.max(0, blockMin - 30);
-  const nightMin = a.night || Math.round(blockMin * 0.2);
+  const nightMin = Math.max(0, Number(a.night) || 0);
   const instrumentMin = a.instrument || Math.round(flightMin * 0.3);
   return {
     blockMin,
@@ -949,14 +1369,17 @@ export const calcFlightDuty = (flight) => {
   };
 };
 
-export const calcEasaStandby = (durationMin) => {
+export const calcEasaStandby = (durationMin, ftlConfigOverride = null) => {
+  const cfg = ftlConfigOverride || getActiveFtlConfig();
   const min = Math.max(0, durationMin);
   const first6h = Math.min(min, 360);
   const after = Math.max(0, min - 360);
-  const countMin = Math.round(first6h * 0.25 + after * 0.5);
-  let factor = "25%";
-  if (min > 360) factor = "25% + 50%";
-  else if (min > 0) factor = "25%";
+  const pct1 = (Number(cfg.standbyCountPctFirst6h) || 25) / 100;
+  const pct2 = (Number(cfg.standbyCountPctAfter6h) || 50) / 100;
+  const countMin = Math.round(first6h * pct1 + after * pct2);
+  let factor = `${Math.round(pct1 * 100)}%`;
+  if (min > 360) factor = `${Math.round(pct1 * 100)}% + ${Math.round(pct2 * 100)}%`;
+  else if (min <= 0) factor = "0%";
   return {
     durationMin: min,
     countMin,
@@ -968,29 +1391,54 @@ export const calcEasaStandby = (durationMin) => {
 
 export const calcFdpLimit = (
   startTimeIso,
-  sectorsCount,
-  isNightDuty = false
+  sectorsCount = 1,
+  isNightDuty = false,
+  ftlConfigOverride = null
 ) => {
-  if (!startTimeIso) return { maxMin: 13 * 60, label: "13h" };
-  const hour = new Date(startTimeIso).getUTCHours();
+  const cfg = ftlConfigOverride || getActiveFtlConfig();
+  const baseHours = Number(cfg.maxFdpBaseHours) || 13;
+  const peakHours = Number(cfg.maxFdpPeakHours) || Math.max(baseHours, 14);
+  const nightHours = Number(cfg.nightFdpMaxHours) || Math.min(baseHours, 11);
+  const penaltyMin = Number(cfg.fdpSectorPenaltyMin ?? 30);
+  const floorHours = Number(cfg.fdpMinFloorHours) || 9;
+
+  if (!startTimeIso) {
+    const defMin = Math.round(baseHours * 60);
+    return {
+      maxMin: defMin,
+      label: fmtDutyHM(defMin),
+      isNightDuty: Boolean(isNightDuty),
+      standard: cfg.standard,
+    };
+  }
+
+  const d = new Date(startTimeIso);
+  const hour = isNaN(d.getTime()) ? 8 : d.getUTCHours();
+  const nightWindow = hour >= 22 || hour < 6;
+
   let baseMin;
-  if (hour >= 6 && hour < 8) baseMin = 13 * 60;
-  else if (hour >= 8 && hour < 13) baseMin = 14 * 60;
-  else if (hour >= 13 && hour < 17) baseMin = 13 * 60;
-  else if (hour >= 17 && hour < 22) baseMin = 12 * 60;
-  else baseMin = 11 * 60;
-  const deduction = Math.max(0, (sectorsCount - 2) * 30);
-  const maxMin = Math.max(9 * 60, baseMin - deduction);
+  if (cfg.useTimeOfDayFdpTable) {
+    if (hour >= 6 && hour < 8) baseMin = baseHours * 60;
+    else if (hour >= 8 && hour < 13) baseMin = peakHours * 60;
+    else if (hour >= 13 && hour < 17) baseMin = baseHours * 60;
+    else if (hour >= 17 && hour < 22)
+      baseMin = Math.max(nightHours, baseHours - 1) * 60;
+    else baseMin = nightHours * 60;
+  } else {
+    baseMin = nightWindow ? nightHours * 60 : baseHours * 60;
+  }
+
+  const deduction = Math.max(0, ((Number(sectorsCount) || 1) - 2) * penaltyMin);
+  const maxMin = Math.max(floorHours * 60, Math.round(baseMin - deduction));
   return {
     maxMin,
-    label: `${Math.floor(maxMin / 60)}h${
-      maxMin % 60 ? " " + (maxMin % 60) + "m" : ""
-    }`,
-    isNightDuty: hour >= 22 || hour < 6,
+    label: fmtDutyHM(maxMin),
+    isNightDuty: nightWindow,
+    standard: cfg.standard,
   };
 };
 
-/* ═══════ EASA LIMITS ═══════ */
+/* ═══════ EASA LIMITS (Fallback Defaults) ═══════ */
 export const EASA_LIMITS = {
   DUTY_7D: {
     maxMin: 60 * 60,
@@ -1014,32 +1462,84 @@ export const EASA_LIMITS = {
   },
   FLIGHT_28D: {
     maxMin: 100 * 60,
-    label_en: "Flight / 28 days",
-    label_ar: "الطيران / 28 يوم",
+    label_en: "Block / 28 days",
+    label_ar: "البلوك / 28 يوم",
   },
   FLIGHT_365D: {
     maxMin: 900 * 60,
-    label_en: "Flight / Year",
-    label_ar: "الطيران / سنة",
+    label_en: "Block / Year",
+    label_ar: "البلوك / سنة",
   },
 };
 
 export const limitStatus = (used, max) => {
-  if (used >= max) return "exceeded";
+  if (max <= 0) return "ok";
+  if (used > max) return "exceeded";
+  if (used === max && used > 0) return "critical";
   const pct = (used / max) * 100;
   if (pct >= 95) return "critical";
   if (pct >= 85) return "warning";
   return "ok";
 };
 
-const groupDutiesByDate = (crewFlights) => {
+const extractCrewFlightRecords = (crewId, flights = []) => {
+  const list = [];
+  (flights || []).forEach((f) => {
+    if (!f) return;
+    const fStd = f.actual?.std || f.std;
+    const fSta = f.actual?.sta || f.sta;
+    if (fStd && (f.crewSlots || []).some((s) => String(s?.crewId) === String(crewId))) {
+      list.push({
+        id: `${f.id}_main`,
+        flightId: f.id,
+        flightNo: f.flightNo || "FLT",
+        acft: f.acft || "—",
+        dep: f.dep || "DEP",
+        arr: f.arr || "ARR",
+        std: fStd,
+        sta: fSta,
+        actual: f.actual || null,
+        date: String(f.date || fStd).slice(0, 10),
+        rawFlight: f,
+      });
+    }
+    if (Array.isArray(f.legs)) {
+      f.legs.forEach((leg, idx) => {
+        if (!leg) return;
+        const lSlots = Array.isArray(leg.crewSlots) ? leg.crewSlots : f.crewSlots;
+        const lStd = leg.std || fStd;
+        const lSta = leg.sta || fSta;
+        if (lStd && (lSlots || []).some((s) => String(s?.crewId) === String(crewId))) {
+          list.push({
+            id: `${f.id}_leg_${idx}`,
+            flightId: f.id,
+            flightNo: leg.flightNo || f.flightNo || "FLT",
+            acft: leg.acft || f.acft || "—",
+            dep: leg.dep || "DEP",
+            arr: leg.arr || "ARR",
+            std: lStd,
+            sta: lSta,
+            actual: f.actual || null,
+            date: String(leg.date || f.date || lStd).slice(0, 10),
+            rawFlight: f,
+          });
+        }
+      });
+    }
+  });
+  return list.sort((a, b) => String(a.std).localeCompare(String(b.std)));
+};
+
+const groupDutiesByDate = (crewFlightRecords, ftlCfg, manualLogs = []) => {
+  const reportBefore = Number(ftlCfg?.reportOnBeforeMin ?? 60);
+  const reportAfter = Number(ftlCfg?.reportOffAfterMin ?? 30);
   const dutiesMap = {};
-  crewFlights.forEach((f) => {
-    const a = f.actual || {};
-    const std = a.std || f.std;
-    const sta = a.sta || f.sta;
+
+  crewFlightRecords.forEach((f) => {
+    const std = f.std;
+    const sta = f.sta;
     if (!std) return;
-    const dateKey = String(std).slice(0, 10);
+    const dateKey = String(f.date || std).slice(0, 10);
     const blockMin = diffMinutes(std, sta);
     const flightMin = Math.max(0, blockMin - 30);
     if (!dutiesMap[dateKey]) {
@@ -1051,29 +1551,63 @@ const groupDutiesByDate = (crewFlights) => {
         flightMin: 0,
         nightMin: 0,
         instrumentMin: 0,
+        manualDutyMin: 0,
         firstStd: std,
         lastSta: sta || std,
       };
     }
     const d = dutiesMap[dateKey];
-    d.flights.push(f);
+    d.flights.push(f.rawFlight || f);
     d.sectors += 1;
     d.blockMin += blockMin;
     d.flightMin += flightMin;
-    d.nightMin += a.night || Math.round(blockMin * 0.2);
-    d.instrumentMin += a.instrument || Math.round(flightMin * 0.3);
+    d.nightMin += Math.max(0, Number(f.actual?.night) || 0);
+    d.instrumentMin += f.actual?.instrument || Math.round(flightMin * 0.3);
     if (std < d.firstStd) d.firstStd = std;
     if (sta && (!d.lastSta || sta > d.lastSta)) d.lastSta = sta;
   });
+
+  // Merge manual FTL log entries
+  (manualLogs || []).forEach((log) => {
+    const dateKey = String(log?.date || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return;
+    if (!dutiesMap[dateKey]) {
+      dutiesMap[dateKey] = {
+        date: dateKey,
+        flights: [],
+        sectors: 0,
+        blockMin: 0,
+        flightMin: 0,
+        nightMin: 0,
+        instrumentMin: 0,
+        manualDutyMin: 0,
+        firstStd: `${dateKey}T08:00:00.000Z`,
+        lastSta: `${dateKey}T08:00:00.000Z`,
+        isManualOnly: true,
+      };
+    }
+    const d = dutiesMap[dateKey];
+    const logBlock = Math.max(0, Number(log.blockMin) || 0);
+    const logDuty = Math.max(logBlock, Number(log.dutyMin) || 0);
+    d.sectors += Math.max(0, Number(log.sectors) || (logBlock > 0 ? 1 : 0));
+    d.blockMin += logBlock;
+    d.flightMin += Math.max(0, logBlock - 15);
+    d.manualDutyMin += logDuty;
+  });
+
+  const maxDailyDutyMin = (Number(ftlCfg?.maxDailyDutyHours) || 14) * 60;
+
   return Object.values(dutiesMap)
     .map((d) => {
-      const dutyMin = Math.max(
-        d.blockMin,
-        diffMinutes(d.firstStd, d.lastSta) + 60
-      );
-      const fdpMin = dutyMin;
-      const fdpLimit = calcFdpLimit(d.firstStd, d.sectors);
-      const fdpExceeded = fdpMin > fdpLimit.maxMin;
+      const spanDutyMin = d.isManualOnly
+        ? 0
+        : Math.max(d.blockMin, diffMinutes(d.firstStd, d.lastSta) + reportBefore + reportAfter);
+      const dutyMin = Math.max(0, spanDutyMin + d.manualDutyMin);
+      const fdpMin = d.isManualOnly
+        ? Math.max(d.blockMin, d.manualDutyMin)
+        : Math.max(d.blockMin + reportBefore, diffMinutes(d.firstStd, d.lastSta) + reportBefore);
+      const fdpLimit = calcFdpLimit(d.firstStd, Math.max(1, d.sectors), false, ftlCfg);
+      const fdpExceeded = fdpMin > fdpLimit.maxMin || dutyMin > maxDailyDutyMin;
       const startHour = new Date(d.firstStd).getUTCHours();
       const isNightDuty = startHour >= 22 || startHour < 6;
       return {
@@ -1096,24 +1630,35 @@ const groupDutiesByDate = (crewFlights) => {
     .sort((a, b) => a.date.localeCompare(b.date));
 };
 
-const sumInWindow = (duties, days) => {
-  const cutoff = new Date();
-  cutoff.setUTCDate(cutoff.getUTCDate() - days);
+const sumInWindow = (duties, days, refDateStr) => {
+  const ref = refDateStr
+    ? new Date(`${String(refDateStr).slice(0, 10)}T00:00:00Z`)
+    : new Date();
+  const refStr = ref.toISOString().slice(0, 10);
+  const cutoff = new Date(ref.getTime());
+  cutoff.setUTCDate(cutoff.getUTCDate() - Math.max(0, days - 1));
   const cutoffStr = cutoff.toISOString().slice(0, 10);
   return duties
-    .filter((d) => d.date >= cutoffStr)
+    .filter((d) => d.date >= cutoffStr && d.date <= refStr)
     .reduce(
       (acc, d) => {
         acc.dutyMin += d.dutyMin;
+        acc.blockMin += d.blockMin;
         acc.flightMin += d.flightMin;
         acc.sectors += d.sectors;
         return acc;
       },
-      { dutyMin: 0, flightMin: 0, sectors: 0 }
+      { dutyMin: 0, blockMin: 0, flightMin: 0, sectors: 0 }
     );
 };
 
-export const calcCrewDutyEASA = (crewId, flights = [], fromDate, toDate) => {
+export const calcCrewDutyEASA = (
+  crewId,
+  flights = [],
+  fromDate,
+  toDate,
+  options = {}
+) => {
   if (!crewId)
     return {
       duties: [],
@@ -1121,33 +1666,59 @@ export const calcCrewDutyEASA = (crewId, flights = [], fromDate, toDate) => {
       limits: {},
       totalDutyMin: 0,
       totalFlightMin: 0,
+      totalBlockMin: 0,
       totalSectors: 0,
+      standard: "EASA",
     };
-  const crewFlights = flights
-    .filter((f) => {
-      if (!f.std) return false;
-      const hasSlot = (f.crewSlots || []).some((s) => s.crewId === crewId);
-      if (!hasSlot) return false;
-      const fd = String(f.std).slice(0, 10);
-      if (fromDate && fd < fromDate) return false;
-      if (toDate && fd > toDate) return false;
-      return true;
-    })
-    .sort((a, b) => String(a.std).localeCompare(String(b.std)));
-  const duties = groupDutiesByDate(crewFlights);
+
+  const cfg = getActiveFtlConfig(options?.settings);
+  const manualData = getCrewFtlManualData(options?.crewMember);
+
+  const allRecords = extractCrewFlightRecords(crewId, flights);
+  const filteredRecords = allRecords.filter((f) => {
+    const fd = String(f.date || f.std || "").slice(0, 10);
+    if (fromDate && fd < fromDate) return false;
+    if (toDate && fd > toDate) return false;
+    return true;
+  });
+
+  // Period duties for display
+  const filteredManualLogs = manualData.manualLogs.filter((l) => {
+    const fd = String(l?.date || "").slice(0, 10);
+    if (!fd) return false;
+    if (fromDate && fd < fromDate) return false;
+    if (toDate && fd > toDate) return false;
+    return true;
+  });
+  const duties = groupDutiesByDate(filteredRecords, cfg, filteredManualLogs);
+
+  // Full rolling duties up to refDate for cumulative limits
+  const allDuties = groupDutiesByDate(allRecords, cfg, manualData.manualLogs);
+  const refDate = toDate || new Date().toISOString().slice(0, 10);
+
   const totals = duties.reduce(
     (acc, d) => {
       acc.dutyMin += d.dutyMin;
+      acc.blockMin += d.blockMin;
       acc.flightMin += d.flightMin;
       acc.sectors += d.sectors;
       return acc;
     },
-    { dutyMin: 0, flightMin: 0, sectors: 0 }
+    { dutyMin: 0, blockMin: 0, flightMin: 0, sectors: 0 }
   );
-  const w7 = sumInWindow(duties, 7);
-  const w14 = sumInWindow(duties, 14);
-  const w28 = sumInWindow(duties, 28);
-  const w365 = sumInWindow(duties, 365);
+
+  const w7 = sumInWindow(allDuties, 7, refDate);
+  const w14 = sumInWindow(allDuties, 14, refDate);
+  const w28 = sumInWindow(allDuties, 28, refDate);
+  const w365 = sumInWindow(allDuties, 365, refDate);
+
+  const d7Used = w7.dutyMin + manualData.priorDuty7dMin;
+  const d14Used = w14.dutyMin + manualData.priorDuty14dMin;
+  const d28Used = w28.dutyMin + manualData.priorDuty28dMin;
+  const d365Used = w365.dutyMin + manualData.priorDutyYearMin;
+  const b28Used = w28.blockMin + manualData.priorBlock28dMin;
+  const b365Used = w365.blockMin + manualData.priorBlockYearMin;
+
   const buildLimit = (used, maxMin, label_en, label_ar) => {
     const pct = maxMin > 0 ? Math.round((used / maxMin) * 100) : 0;
     return {
@@ -1159,53 +1730,59 @@ export const calcCrewDutyEASA = (crewId, flights = [], fromDate, toDate) => {
       label_ar,
     };
   };
+
   const limits = {
     duty7: buildLimit(
-      w7.dutyMin,
-      EASA_LIMITS.DUTY_7D.maxMin,
-      EASA_LIMITS.DUTY_7D.label_en,
-      EASA_LIMITS.DUTY_7D.label_ar
+      d7Used,
+      (Number(cfg.cumDuty7dHours) || 60) * 60,
+      `Duty / 7 days (max ${cfg.cumDuty7dHours}h)`,
+      `الخدمة / 7 أيام (حد ${cfg.cumDuty7dHours}س)`
     ),
     duty14: buildLimit(
-      w14.dutyMin,
-      EASA_LIMITS.DUTY_14D.maxMin,
-      EASA_LIMITS.DUTY_14D.label_en,
-      EASA_LIMITS.DUTY_14D.label_ar
+      d14Used,
+      (Number(cfg.cumDuty14dHours) || 110) * 60,
+      `Duty / 14 days (max ${cfg.cumDuty14dHours}h)`,
+      `الخدمة / 14 يوم (حد ${cfg.cumDuty14dHours}س)`
     ),
     duty28: buildLimit(
-      w28.dutyMin,
-      EASA_LIMITS.DUTY_28D.maxMin,
-      EASA_LIMITS.DUTY_28D.label_en,
-      EASA_LIMITS.DUTY_28D.label_ar
+      d28Used,
+      (Number(cfg.cumDuty28dHours) || 190) * 60,
+      `Duty / 28 days (max ${cfg.cumDuty28dHours}h)`,
+      `الخدمة / 28 يوم (حد ${cfg.cumDuty28dHours}س)`
     ),
     duty365: buildLimit(
-      w365.dutyMin,
-      EASA_LIMITS.DUTY_365D.maxMin,
-      EASA_LIMITS.DUTY_365D.label_en,
-      EASA_LIMITS.DUTY_365D.label_ar
+      d365Used,
+      (Number(cfg.cumDutyYearHours) || 2000) * 60,
+      `Duty / Year (max ${cfg.cumDutyYearHours}h)`,
+      `الخدمة / سنة (حد ${cfg.cumDutyYearHours}س)`
     ),
     flight28: buildLimit(
-      w28.flightMin,
-      EASA_LIMITS.FLIGHT_28D.maxMin,
-      EASA_LIMITS.FLIGHT_28D.label_en,
-      EASA_LIMITS.FLIGHT_28D.label_ar
+      b28Used,
+      (Number(cfg.cumBlock28dHours) || 100) * 60,
+      `Block / 28 days (max ${cfg.cumBlock28dHours}h)`,
+      `الطيران / 28 يوم (حد ${cfg.cumBlock28dHours}س)`
     ),
     flight365: buildLimit(
-      w365.flightMin,
-      EASA_LIMITS.FLIGHT_365D.maxMin,
-      EASA_LIMITS.FLIGHT_365D.label_en,
-      EASA_LIMITS.FLIGHT_365D.label_ar
+      b365Used,
+      (Number(cfg.cumBlockYearHours) || 900) * 60,
+      `Block / Year (max ${cfg.cumBlockYearHours}h)`,
+      `الطيران / سنة (حد ${cfg.cumBlockYearHours}س)`
     ),
   };
+
   return {
     duties,
-    crewFlights,
+    crewFlights: filteredRecords.map((r) => r.rawFlight || r),
     limits,
     totalDutyMin: totals.dutyMin,
-    totalFlightMin: totals.flightMin,
+    totalFlightMin: totals.blockMin,
+    totalBlockMin: totals.blockMin,
     totalSectors: totals.sectors,
+    standard: cfg.standard,
   };
 };
+
+export const calcCrewDutyByRegulation = calcCrewDutyEASA;
 
 /* ═══════════════════════════════════════════════════════════
  * ⭐ v4.0 — GLOBAL THEMES (أنماط المنظومة وبوابة الطاقم)
@@ -1214,8 +1791,8 @@ export const GLOBAL_THEMES = {
   modern: {
     id: "modern",
     name: "Modern Indigo",
-    nameAr: "إنديغو حديث (النمط الافتراضي)",
-    tagAr: "النمط الافتراضي المستقر",
+    nameAr: "إنديغو حديث",
+    tagAr: "النمط الافتراضي المتوازن",
     badge: "الافتراضي",
     preview: "#6366f1",
     vars: {
@@ -1226,8 +1803,11 @@ export const GLOBAL_THEMES = {
       "--brand-gradient": "linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)",
       "--bg-app": "#f8fafc",
       "--bg-card": "#ffffff",
-      "--bg-header": "rgba(255, 255, 255, 0.85)",
+      "--bg-header": "rgba(255, 255, 255, 0.88)",
       "--bg-sidebar": "#ffffff",
+      "--bg-topbar": "#1b365d",
+      "--border-topbar": "#142947",
+      "--bg-topbar-active": "#162d4e",
       "--text-primary": "#0f172a",
       "--text-muted": "#64748b",
       "--border-default": "#e2e8f0",
@@ -1239,18 +1819,248 @@ export const GLOBAL_THEMES = {
     darkVars: {
       "--bg-app": "#0f172a",
       "--bg-card": "#1e293b",
-      "--bg-header": "rgba(15, 23, 42, 0.85)",
+      "--bg-header": "rgba(15, 23, 42, 0.88)",
       "--bg-sidebar": "#1e293b",
+      "--bg-topbar": "#0f1d36",
+      "--border-topbar": "#1e293b",
+      "--bg-topbar-active": "#1e293b",
       "--text-primary": "#f1f5f9",
       "--text-muted": "#94a3b8",
       "--border-default": "#334155",
       "--shadow-lg": "0 10px 25px rgba(0, 0, 0, 0.4)",
     },
   },
+  obsidianTitanium: {
+    id: "obsidianTitanium",
+    name: "Obsidian Titanium",
+    nameAr: "تيتانيوم داكن أنيق",
+    tagAr: "واجهات SaaS فائقة الدقة والتباين",
+    badge: "Modern Pro",
+    preview: "#0ea5e9",
+    vars: {
+      "--brand-primary": "#0284c7",
+      "--brand-primary-hover": "#0369a1",
+      "--brand-secondary": "#334155",
+      "--brand-accent": "#38bdf8",
+      "--brand-gradient": "linear-gradient(135deg, #0f172a 0%, #0284c7 100%)",
+      "--bg-app": "#f4f6f9",
+      "--bg-card": "#ffffff",
+      "--bg-header": "rgba(255, 255, 255, 0.90)",
+      "--bg-sidebar": "#ffffff",
+      "--bg-topbar": "#0f172a",
+      "--border-topbar": "#1e293b",
+      "--bg-topbar-active": "#1e293b",
+      "--text-primary": "#0f172a",
+      "--text-muted": "#64748b",
+      "--border-default": "#e2e8f0",
+      "--shadow-sm": "0 1px 2px rgba(15, 23, 42, 0.05)",
+      "--shadow-md": "0 4px 10px rgba(15, 23, 42, 0.08)",
+      "--shadow-lg": "0 12px 28px rgba(14, 165, 233, 0.16)",
+      "--radius": "12px",
+    },
+    darkVars: {
+      "--brand-primary": "#38bdf8",
+      "--brand-primary-hover": "#0ea5e9",
+      "--brand-secondary": "#0284c7",
+      "--brand-accent": "#7dd3fc",
+      "--brand-gradient": "linear-gradient(135deg, #0284c7 0%, #38bdf8 100%)",
+      "--bg-app": "#090d16",
+      "--bg-card": "#111827",
+      "--bg-header": "rgba(9, 13, 22, 0.90)",
+      "--bg-sidebar": "#111827",
+      "--bg-topbar": "#090d16",
+      "--border-topbar": "#1f2937",
+      "--bg-topbar-active": "#1f2937",
+      "--text-primary": "#f8fafc",
+      "--text-muted": "#94a3b8",
+      "--border-default": "#1f2937",
+      "--shadow-lg": "0 12px 28px rgba(0, 0, 0, 0.55)",
+    },
+  },
+  oceanicDeep: {
+    id: "oceanicDeep",
+    name: "Oceanic Marine",
+    nameAr: "محيطي ملاحي عميق",
+    tagAr: "عمليات عابرة للبحار والملاحة الدقيقة",
+    badge: "Oceanic",
+    preview: "#0d9488",
+    vars: {
+      "--brand-primary": "#0d9488",
+      "--brand-primary-hover": "#0f766e",
+      "--brand-secondary": "#0284c7",
+      "--brand-accent": "#2dd4bf",
+      "--brand-gradient": "linear-gradient(135deg, #0f766e 0%, #0284c7 100%)",
+      "--bg-app": "#f2fbfb",
+      "--bg-card": "#ffffff",
+      "--bg-header": "rgba(255, 255, 255, 0.90)",
+      "--bg-sidebar": "#ffffff",
+      "--bg-topbar": "#0b2c3d",
+      "--border-topbar": "#134157",
+      "--bg-topbar-active": "#113d53",
+      "--text-primary": "#0f2936",
+      "--text-muted": "#5c7482",
+      "--border-default": "#cce8eb",
+      "--shadow-sm": "0 1px 2px rgba(11, 44, 61, 0.05)",
+      "--shadow-md": "0 4px 6px rgba(11, 44, 61, 0.08)",
+      "--shadow-lg": "0 10px 25px rgba(13, 148, 136, 0.16)",
+      "--radius": "12px",
+    },
+    darkVars: {
+      "--brand-primary": "#2dd4bf",
+      "--brand-primary-hover": "#14b8a6",
+      "--brand-accent": "#5eead4",
+      "--bg-app": "#061822",
+      "--bg-card": "#0d2635",
+      "--bg-header": "rgba(6, 24, 34, 0.90)",
+      "--bg-sidebar": "#0d2635",
+      "--bg-topbar": "#04121a",
+      "--border-topbar": "#14374a",
+      "--bg-topbar-active": "#103245",
+      "--text-primary": "#ecfeff",
+      "--text-muted": "#94b8c7",
+      "--border-default": "#183e52",
+      "--shadow-lg": "0 10px 25px rgba(0, 0, 0, 0.5)",
+    },
+  },
+  graphiteCarbon: {
+    id: "graphiteCarbon",
+    name: "Graphite Carbon",
+    nameAr: "غرافيت كربون كوبالت",
+    tagAr: "غرف العمليات المركزية والقيادة",
+    badge: "Cockpit",
+    preview: "#3b82f6",
+    vars: {
+      "--brand-primary": "#2563eb",
+      "--brand-primary-hover": "#1d4ed8",
+      "--brand-secondary": "#0ea5e9",
+      "--brand-accent": "#60a5fa",
+      "--brand-gradient": "linear-gradient(135deg, #1e293b 0%, #2563eb 100%)",
+      "--bg-app": "#f5f7fa",
+      "--bg-card": "#ffffff",
+      "--bg-header": "rgba(255, 255, 255, 0.90)",
+      "--bg-sidebar": "#ffffff",
+      "--bg-topbar": "#111318",
+      "--border-topbar": "#232833",
+      "--bg-topbar-active": "#1f2430",
+      "--text-primary": "#111827",
+      "--text-muted": "#6b7280",
+      "--border-default": "#e5e7eb",
+      "--shadow-sm": "0 1px 2px rgba(0, 0, 0, 0.05)",
+      "--shadow-md": "0 4px 6px rgba(0, 0, 0, 0.07)",
+      "--shadow-lg": "0 10px 25px rgba(37, 99, 235, 0.16)",
+      "--radius": "12px",
+    },
+    darkVars: {
+      "--brand-primary": "#60a5fa",
+      "--brand-primary-hover": "#3b82f6",
+      "--brand-accent": "#93c5fd",
+      "--bg-app": "#0b0d11",
+      "--bg-card": "#141820",
+      "--bg-header": "rgba(11, 13, 17, 0.90)",
+      "--bg-sidebar": "#141820",
+      "--bg-topbar": "#08090c",
+      "--border-topbar": "#1f2430",
+      "--bg-topbar-active": "#1b202b",
+      "--text-primary": "#f3f4f6",
+      "--text-muted": "#9ca3af",
+      "--border-default": "#222733",
+      "--shadow-lg": "0 10px 25px rgba(0, 0, 0, 0.6)",
+    },
+  },
+  nordicMint: {
+    id: "nordicMint",
+    name: "Nordic Sage Mint",
+    nameAr: "نعناع نورديك هادئ",
+    tagAr: "وضوح بصري مريح للعمل الطويل",
+    badge: "Clean Mint",
+    preview: "#10b981",
+    vars: {
+      "--brand-primary": "#10b981",
+      "--brand-primary-hover": "#059669",
+      "--brand-secondary": "#14b8a6",
+      "--brand-accent": "#34d399",
+      "--brand-gradient": "linear-gradient(135deg, #059669 0%, #14b8a6 100%)",
+      "--bg-app": "#f5faf8",
+      "--bg-card": "#ffffff",
+      "--bg-header": "rgba(255, 255, 255, 0.90)",
+      "--bg-sidebar": "#ffffff",
+      "--bg-topbar": "#0b322c",
+      "--border-topbar": "#124a42",
+      "--bg-topbar-active": "#10453d",
+      "--text-primary": "#0d2924",
+      "--text-muted": "#5e7570",
+      "--border-default": "#d2eae4",
+      "--shadow-sm": "0 1px 2px rgba(11, 50, 44, 0.05)",
+      "--shadow-md": "0 4px 6px rgba(11, 50, 44, 0.07)",
+      "--shadow-lg": "0 10px 25px rgba(16, 185, 129, 0.16)",
+      "--radius": "12px",
+    },
+    darkVars: {
+      "--brand-primary": "#34d399",
+      "--brand-primary-hover": "#10b981",
+      "--brand-accent": "#6ee7b7",
+      "--bg-app": "#071916",
+      "--bg-card": "#0e2924",
+      "--bg-header": "rgba(7, 25, 22, 0.90)",
+      "--bg-sidebar": "#0e2924",
+      "--bg-topbar": "#051210",
+      "--border-topbar": "#163d36",
+      "--bg-topbar-active": "#12342e",
+      "--text-primary": "#ecfdf5",
+      "--text-muted": "#9cd6c6",
+      "--border-default": "#183e37",
+      "--shadow-lg": "0 10px 25px rgba(0, 0, 0, 0.5)",
+    },
+  },
+  bronzeExecutive: {
+    id: "bronzeExecutive",
+    name: "Executive Bronze",
+    nameAr: "برونز تنفيذي دافئ",
+    tagAr: "طيران كبار الشخصيات والضيافة الجوية",
+    badge: "Executive",
+    preview: "#b45309",
+    vars: {
+      "--brand-primary": "#b45309",
+      "--brand-primary-hover": "#92400e",
+      "--brand-secondary": "#d97706",
+      "--brand-accent": "#fbbf24",
+      "--brand-gradient": "linear-gradient(135deg, #78350f 0%, #d97706 100%)",
+      "--bg-app": "#faf8f5",
+      "--bg-card": "#ffffff",
+      "--bg-header": "rgba(255, 255, 255, 0.92)",
+      "--bg-sidebar": "#ffffff",
+      "--bg-topbar": "#271c19",
+      "--border-topbar": "#3e2c27",
+      "--bg-topbar-active": "#382824",
+      "--text-primary": "#231917",
+      "--text-muted": "#756763",
+      "--border-default": "#e6dfd9",
+      "--shadow-sm": "0 1px 2px rgba(39, 28, 25, 0.05)",
+      "--shadow-md": "0 4px 6px rgba(39, 28, 25, 0.08)",
+      "--shadow-lg": "0 10px 25px rgba(180, 83, 9, 0.16)",
+      "--radius": "12px",
+    },
+    darkVars: {
+      "--brand-primary": "#f59e0b",
+      "--brand-primary-hover": "#d97706",
+      "--brand-accent": "#fcd34d",
+      "--bg-app": "#16100e",
+      "--bg-card": "#231916",
+      "--bg-header": "rgba(22, 16, 14, 0.90)",
+      "--bg-sidebar": "#231916",
+      "--bg-topbar": "#100b0a",
+      "--border-topbar": "#382823",
+      "--bg-topbar-active": "#2f221e",
+      "--text-primary": "#faf5f2",
+      "--text-muted": "#c7b6b0",
+      "--border-default": "#3d2c27",
+      "--shadow-lg": "0 10px 25px rgba(0, 0, 0, 0.55)",
+    },
+  },
   navyGold: {
     id: "navyGold",
     name: "Executive Royal Navy & Gold",
-    nameAr: "الملكي VIP — كحلي وذهب فاخر",
+    nameAr: "الملكي VIP — كحلي وذهب",
     tagAr: "طيران خاص VIP وطائرات رجال الأعمال",
     badge: "VIP Royal",
     preview: "#d4af37",
@@ -1264,6 +2074,9 @@ export const GLOBAL_THEMES = {
       "--bg-card": "#ffffff",
       "--bg-header": "rgba(255, 255, 255, 0.90)",
       "--bg-sidebar": "#ffffff",
+      "--bg-topbar": "#0c1930",
+      "--border-topbar": "#1b2e52",
+      "--bg-topbar-active": "#16294b",
       "--text-primary": "#18181b",
       "--text-muted": "#71717a",
       "--border-default": "#e4dfd3",
@@ -1282,52 +2095,113 @@ export const GLOBAL_THEMES = {
       "--bg-card": "#132137",
       "--bg-header": "rgba(10, 19, 34, 0.88)",
       "--bg-sidebar": "#0f1c30",
+      "--bg-topbar": "#070f1d",
+      "--border-topbar": "rgba(212, 175, 55, 0.28)",
+      "--bg-topbar-active": "#132137",
       "--text-primary": "#f8fafc",
       "--text-muted": "#94a3b8",
       "--border-default": "rgba(212, 175, 55, 0.35)",
       "--shadow-lg": "0 10px 25px rgba(0, 0, 0, 0.5)",
     },
   },
+  royalObsidianGold: {
+    id: "royalObsidianGold",
+    name: "Royal Obsidian & 24K Gold",
+    nameAr: "أوبسيديان الملكي مع الذهب الخالص",
+    tagAr: "خلفيات داكنة فاخرة مع لمسات ذهبية ملكية",
+    badge: "24K Gold",
+    preview: "#ffd700",
+    vars: {
+      "--brand-primary": "#d4af37",
+      "--brand-primary-hover": "#e6be57",
+      "--brand-secondary": "#b8860b",
+      "--brand-accent": "#ffe8a3",
+      "--brand-gradient": "linear-gradient(135deg, #09090b 0%, #18181b 50%, #d4af37 100%)",
+      "--bg-app": "#09090b",
+      "--bg-card": "#121216",
+      "--bg-header": "rgba(9, 9, 11, 0.94)",
+      "--bg-sidebar": "#121216",
+      "--bg-topbar": "#050507",
+      "--border-topbar": "rgba(212, 175, 55, 0.3)",
+      "--bg-topbar-active": "#18181b",
+      "--text-primary": "#fef08a",
+      "--text-muted": "#d4d4d8",
+      "--border-default": "rgba(212, 175, 55, 0.28)",
+      "--shadow-sm": "0 1px 2px rgba(0, 0, 0, 0.5)",
+      "--shadow-md": "0 4px 12px rgba(212, 175, 55, 0.15)",
+      "--shadow-lg": "0 12px 30px rgba(212, 175, 55, 0.25)",
+      "--radius": "14px",
+    },
+    darkVars: {
+      "--brand-primary": "#ffd700",
+      "--brand-primary-hover": "#e6be57",
+      "--brand-secondary": "#d4af37",
+      "--brand-accent": "#fff6cc",
+      "--brand-gradient": "linear-gradient(135deg, #050507 0%, #121216 50%, #ffd700 100%)",
+      "--bg-app": "#050507",
+      "--bg-card": "#121216",
+      "--bg-header": "rgba(5, 5, 7, 0.95)",
+      "--bg-sidebar": "#121216",
+      "--bg-topbar": "#030304",
+      "--border-topbar": "rgba(255, 215, 0, 0.35)",
+      "--bg-topbar-active": "#16161a",
+      "--text-primary": "#fef08a",
+      "--text-muted": "#a1a1aa",
+      "--border-default": "rgba(255, 215, 0, 0.32)",
+      "--shadow-lg": "0 12px 35px rgba(0, 0, 0, 0.7)",
+    },
+  },
   aeroBlue: {
     id: "aeroBlue",
-    name: "Commercial Aero Blue",
-    nameAr: "أزرق الطيران التجاري (Aero Sky)",
-    tagAr: "الخطوط التجارية والعمليات المنتظمة",
-    badge: "Airline Blue",
-    preview: "#0284c7",
+    name: "Commercial Aero Blue (Leon Classic)",
+    nameAr: "أزرق الطيران التجاري (ليون كلاسيك)",
+    tagAr: "النمط الملاحي الأزرق المستوحى من كبرى أنظمة الطيران",
+    badge: "Aero Classic",
+    preview: "#1d467c",
     vars: {
       "--brand-primary": "#0284c7",
       "--brand-primary-hover": "#0369a1",
       "--brand-secondary": "#06b6d4",
       "--brand-accent": "#38bdf8",
-      "--brand-gradient": "linear-gradient(135deg, #0284c7 0%, #06b6d4 100%)",
+      "--brand-gradient": "linear-gradient(135deg, #1b4478 0%, #0284c7 100%)",
       "--bg-app": "#f0f7ff",
       "--bg-card": "#ffffff",
-      "--bg-header": "rgba(255, 255, 255, 0.88)",
+      "--bg-header": "rgba(255, 255, 255, 0.92)",
       "--bg-sidebar": "#ffffff",
+      "--bg-topbar": "#143765",
+      "--border-topbar": "#1c4478",
+      "--bg-topbar-active": "#1b4478",
       "--text-primary": "#0c4a6e",
       "--text-muted": "#64748b",
       "--border-default": "#bae6fd",
       "--shadow-sm": "0 1px 2px rgba(0, 0, 0, 0.05)",
       "--shadow-md": "0 4px 6px rgba(0, 0, 0, 0.07)",
       "--shadow-lg": "0 10px 25px rgba(2, 132, 199, 0.16)",
-      "--radius": "12px",
+      "--radius": "14px",
     },
     darkVars: {
-      "--bg-app": "#081a2e",
-      "--bg-card": "#0f2d4e",
-      "--bg-header": "rgba(8, 26, 46, 0.88)",
-      "--bg-sidebar": "#0f2d4e",
-      "--text-primary": "#f0f9ff",
-      "--text-muted": "#94a3b8",
-      "--border-default": "#1e3a5f",
-      "--shadow-lg": "0 10px 25px rgba(0, 0, 0, 0.45)",
+      "--brand-primary": "#38bdf8",
+      "--brand-primary-hover": "#0ea5e9",
+      "--brand-secondary": "#0284c7",
+      "--brand-accent": "#7dd3fc",
+      "--brand-gradient": "linear-gradient(135deg, #1b4478 0%, #0284c7 100%)",
+      "--bg-app": "#13315c",
+      "--bg-card": "#1b4478",
+      "--bg-header": "rgba(18, 43, 80, 0.94)",
+      "--bg-sidebar": "#163a69",
+      "--bg-topbar": "#122f56",
+      "--border-topbar": "rgba(56, 189, 248, 0.2)",
+      "--bg-topbar-active": "#1b4478",
+      "--text-primary": "#ffffff",
+      "--text-muted": "#93c5fd",
+      "--border-default": "rgba(56, 189, 248, 0.22)",
+      "--shadow-lg": "0 10px 25px rgba(0, 0, 0, 0.4)",
     },
   },
   emeraldHorizon: {
     id: "emeraldHorizon",
     name: "Emerald Green Horizon",
-    nameAr: "أخضر زمردي استراتيجي (Emerald)",
+    nameAr: "أخضر زمردي استراتيجي",
     tagAr: "الطيران البيئي والاستدامة الجوية",
     badge: "Eco Aviation",
     preview: "#059669",
@@ -1341,6 +2215,9 @@ export const GLOBAL_THEMES = {
       "--bg-card": "#ffffff",
       "--bg-header": "rgba(255, 255, 255, 0.88)",
       "--bg-sidebar": "#ffffff",
+      "--bg-topbar": "#063b2a",
+      "--border-topbar": "#0c563f",
+      "--bg-topbar-active": "#0a4c37",
       "--text-primary": "#064e3b",
       "--text-muted": "#4b5563",
       "--border-default": "#bbf7d0",
@@ -1354,6 +2231,9 @@ export const GLOBAL_THEMES = {
       "--bg-card": "#0e392b",
       "--bg-header": "rgba(6, 35, 25, 0.88)",
       "--bg-sidebar": "#0e392b",
+      "--bg-topbar": "#041811",
+      "--border-topbar": "#164d3b",
+      "--bg-topbar-active": "#0e392b",
       "--text-primary": "#ecfdf5",
       "--text-muted": "#a7f3d0",
       "--border-default": "#1c523f",
@@ -1363,7 +2243,7 @@ export const GLOBAL_THEMES = {
   crimsonFlagship: {
     id: "crimsonFlagship",
     name: "Flagship Crimson Red",
-    nameAr: "أحمر قرمزي نخبوي (Flagship Red)",
+    nameAr: "أحمر قرمزي نخبوي",
     tagAr: "الناقل الوطني والخطوط الرمزية",
     badge: "Flagship",
     preview: "#dc2626",
@@ -1377,6 +2257,9 @@ export const GLOBAL_THEMES = {
       "--bg-card": "#ffffff",
       "--bg-header": "rgba(255, 255, 255, 0.88)",
       "--bg-sidebar": "#ffffff",
+      "--bg-topbar": "#5c0d14",
+      "--border-topbar": "#7f141e",
+      "--bg-topbar-active": "#70111a",
       "--text-primary": "#450a0a",
       "--text-muted": "#64748b",
       "--border-default": "#fecaca",
@@ -1390,6 +2273,9 @@ export const GLOBAL_THEMES = {
       "--bg-card": "#341212",
       "--bg-header": "rgba(31, 7, 7, 0.88)",
       "--bg-sidebar": "#341212",
+      "--bg-topbar": "#2b070a",
+      "--border-topbar": "#52161b",
+      "--bg-topbar-active": "#421115",
       "--text-primary": "#fef2f2",
       "--text-muted": "#fca5a5",
       "--border-default": "#5c1d1d",
@@ -1399,8 +2285,8 @@ export const GLOBAL_THEMES = {
   slateStealth: {
     id: "slateStealth",
     name: "Stealth Tactical Slate",
-    nameAr: "رمادي تكتيكي احترافي (Stealth Slate)",
-    tagAr: "عمليات الشحن والمراقبة الجوية التكتيكية",
+    nameAr: "رمادي تكتيكي احترافي",
+    tagAr: "عمليات الشحن والمراقبة التكتيكية",
     badge: "Tactical",
     preview: "#475569",
     vars: {
@@ -1413,6 +2299,9 @@ export const GLOBAL_THEMES = {
       "--bg-card": "#ffffff",
       "--bg-header": "rgba(255, 255, 255, 0.88)",
       "--bg-sidebar": "#ffffff",
+      "--bg-topbar": "#1e293b",
+      "--border-topbar": "#334155",
+      "--bg-topbar-active": "#293548",
       "--text-primary": "#0f172a",
       "--text-muted": "#64748b",
       "--border-default": "#cbd5e1",
@@ -1426,6 +2315,9 @@ export const GLOBAL_THEMES = {
       "--bg-card": "#151e32",
       "--bg-header": "rgba(11, 17, 32, 0.88)",
       "--bg-sidebar": "#151e32",
+      "--bg-topbar": "#090f1c",
+      "--border-topbar": "#1f2b42",
+      "--bg-topbar-active": "#162034",
       "--text-primary": "#f8fafc",
       "--text-muted": "#94a3b8",
       "--border-default": "#26354f",
@@ -1435,8 +2327,8 @@ export const GLOBAL_THEMES = {
   midnightCyber: {
     id: "midnightCyber",
     name: "Midnight Cyber OLED",
-    nameAr: "أسود أوليد ليلي مستقبلي (Cyber OLED)",
-    tagAr: "شاشات الكوكت والعرض الليلي فائق التباين",
+    nameAr: "أسود أوليد مستقبلي",
+    tagAr: "العرض الليلي فائق التباين",
     badge: "OLED Night",
     preview: "#06b6d4",
     vars: {
@@ -1449,6 +2341,9 @@ export const GLOBAL_THEMES = {
       "--bg-card": "#ffffff",
       "--bg-header": "rgba(255, 255, 255, 0.88)",
       "--bg-sidebar": "#ffffff",
+      "--bg-topbar": "#041526",
+      "--border-topbar": "#0a2a47",
+      "--bg-topbar-active": "#08243d",
       "--text-primary": "#0f172a",
       "--text-muted": "#64748b",
       "--border-default": "#e2e8f0",
@@ -1467,6 +2362,9 @@ export const GLOBAL_THEMES = {
       "--bg-card": "#0b132b",
       "--bg-header": "rgba(2, 6, 23, 0.88)",
       "--bg-sidebar": "#0b132b",
+      "--bg-topbar": "#020617",
+      "--border-topbar": "#0f1e3a",
+      "--bg-topbar-active": "#0b1630",
       "--text-primary": "#f8fafc",
       "--text-muted": "#94a3b8",
       "--border-default": "#1e293b",
@@ -1476,8 +2374,8 @@ export const GLOBAL_THEMES = {
   desertAmber: {
     id: "desertAmber",
     name: "Gulf Desert Amber",
-    nameAr: "عنبر ورمال الصحراء (Gulf Warm Amber)",
-    tagAr: "طيران الخليج والصحراء وألوان الشرق",
+    nameAr: "عنبر ورمال الخليج",
+    tagAr: "طيران الخليج وألوان الشرق",
     badge: "Gulf Amber",
     preview: "#d97706",
     vars: {
@@ -1490,6 +2388,9 @@ export const GLOBAL_THEMES = {
       "--bg-card": "#ffffff",
       "--bg-header": "rgba(255, 255, 255, 0.88)",
       "--bg-sidebar": "#ffffff",
+      "--bg-topbar": "#451a03",
+      "--border-topbar": "#6b2b08",
+      "--bg-topbar-active": "#5c2406",
       "--text-primary": "#451a03",
       "--text-muted": "#78716c",
       "--border-default": "#fde68a",
@@ -1503,6 +2404,9 @@ export const GLOBAL_THEMES = {
       "--bg-card": "#2c1d09",
       "--bg-header": "rgba(26, 18, 5, 0.88)",
       "--bg-sidebar": "#2c1d09",
+      "--bg-topbar": "#1a1004",
+      "--border-topbar": "#452d0c",
+      "--bg-topbar-active": "#362309",
       "--text-primary": "#fef3c7",
       "--text-muted": "#fcd34d",
       "--border-default": "#543914",
@@ -1512,8 +2416,8 @@ export const GLOBAL_THEMES = {
   purpleRoyal: {
     id: "purpleRoyal",
     name: "Imperial Royal Violet",
-    nameAr: "بنفسجي إمبراطوري فاخر (Imperial Violet)",
-    tagAr: "الطيران الدبلوماسي والرئاسي الفاخر",
+    nameAr: "بنفسجي إمبراطوري فاخر",
+    tagAr: "الطيران الدبلوماسي والرئاسي",
     badge: "Diplomatic",
     preview: "#9333ea",
     vars: {
@@ -1526,6 +2430,9 @@ export const GLOBAL_THEMES = {
       "--bg-card": "#ffffff",
       "--bg-header": "rgba(255, 255, 255, 0.88)",
       "--bg-sidebar": "#ffffff",
+      "--bg-topbar": "#2e1065",
+      "--border-topbar": "#4c1d95",
+      "--bg-topbar-active": "#3f1780",
       "--text-primary": "#3b0764",
       "--text-muted": "#6b7280",
       "--border-default": "#e9d5ff",
@@ -1539,6 +2446,9 @@ export const GLOBAL_THEMES = {
       "--bg-card": "#271040",
       "--bg-header": "rgba(24, 8, 40, 0.88)",
       "--bg-sidebar": "#271040",
+      "--bg-topbar": "#140622",
+      "--border-topbar": "#3b1766",
+      "--bg-topbar-active": "#2c114c",
       "--text-primary": "#f5f3ff",
       "--text-muted": "#d8b4fe",
       "--border-default": "#4c1d95",
@@ -1548,8 +2458,8 @@ export const GLOBAL_THEMES = {
   nordicFrosted: {
     id: "nordicFrosted",
     name: "Nordic Polar Silver",
-    nameAr: "نورديك فضي قطبي (Nordic Silver)",
-    tagAr: "الطيران العابر للقارات والخطوط الشمالية",
+    nameAr: "نورديك فضي قطبي",
+    tagAr: "الخطوط العابرة للقارات",
     badge: "Polar Silver",
     preview: "#2563eb",
     vars: {
@@ -1562,6 +2472,9 @@ export const GLOBAL_THEMES = {
       "--bg-card": "#ffffff",
       "--bg-header": "rgba(255, 255, 255, 0.88)",
       "--bg-sidebar": "#ffffff",
+      "--bg-topbar": "#0f294a",
+      "--border-topbar": "#1b3f6e",
+      "--bg-topbar-active": "#16355e",
       "--text-primary": "#1e293b",
       "--text-muted": "#64748b",
       "--border-default": "#e2e8f0",
@@ -1575,6 +2488,9 @@ export const GLOBAL_THEMES = {
       "--bg-card": "#1e293b",
       "--bg-header": "rgba(15, 23, 42, 0.88)",
       "--bg-sidebar": "#1e293b",
+      "--bg-topbar": "#0a1526",
+      "--border-topbar": "#1e324d",
+      "--bg-topbar-active": "#15253b",
       "--text-primary": "#f8fafc",
       "--text-muted": "#94a3b8",
       "--border-default": "#334155",

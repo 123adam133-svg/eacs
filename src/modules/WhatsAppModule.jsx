@@ -24,7 +24,7 @@ import {
   BarChart3,
   HelpCircle,
 } from "lucide-react";
-import { useT, useAuth } from "../contexts";
+import { useT, useAuth, useBiText } from "../contexts";
 import { can as checkPerm } from "../config/permissions";
 import { sendWhatsAppMessage } from "../utils/whatsapp";
 
@@ -121,8 +121,8 @@ const COMMANDS = [
 
 export function WhatsAppModule({ crew = [], users = [], setSyncStatus }) {
   const t = useT();
+  const lbl = useBiText();
   const { user } = useAuth();
-  const lang = document.documentElement.lang || "en";
 
   // ⭐ الصلاحيات
   const canView = checkPerm(user, "whatsapp.view");
@@ -437,7 +437,7 @@ export function WhatsAppModule({ crew = [], users = [], setSyncStatus }) {
                   >
                     <TmpIcon className="w-3.5 h-3.5 shrink-0 text-green-600" />
                     <span className="truncate">
-                      {lang === "ar" ? tmp.label_ar : tmp.label_en}
+                      {lbl(tmp.label_ar, tmp.label_en)}
                     </span>
                   </button>
                 );
@@ -551,7 +551,7 @@ export function WhatsAppModule({ crew = [], users = [], setSyncStatus }) {
                       {cmd.cmd}
                     </code>
                     <span className="text-slate-600 dark:text-slate-400 flex-1 truncate">
-                      {lang === "ar" ? cmd.desc_ar : cmd.desc_en}
+                      {lbl(cmd.desc_ar, cmd.desc_en)}
                     </span>
                   </div>
                 );

@@ -5,8 +5,18 @@
 
 let audioContext = null;
 let enabled = true;
-let volume = 0.5;
+let volume = 0.7;
 let alertSoundsEnabled = true;
+let lastSoundAt = 0;
+let lastSoundKind = "";
+
+function shouldPlayDedupe(kind, windowMs = 200) {
+  const now = Date.now();
+  if (lastSoundKind === kind && now - lastSoundAt < windowMs) return false;
+  lastSoundKind = kind;
+  lastSoundAt = now;
+  return true;
+}
 
 /* ⭐ Initialize AudioContext */
 function getAudioContext() {
@@ -100,36 +110,36 @@ function playTone(frequency, duration, type = "sine", when = 0) {
  * ═══════════════════════════════════════════════════════════ */
 
 export function playSuccess() {
-  if (!enabled) return;
+  if (!enabled || !shouldPlayDedupe("success")) return;
   playTone(523.25, 0.15, "sine", 0);
   playTone(783.99, 0.25, "sine", 0.12);
 }
 
 export function playError() {
-  if (!enabled) return;
+  if (!enabled || !shouldPlayDedupe("error")) return;
   playTone(329.63, 0.15, "sawtooth", 0);
   playTone(220.0, 0.25, "sawtooth", 0.12);
 }
 
 export function playWarning() {
-  if (!enabled) return;
+  if (!enabled || !shouldPlayDedupe("warning")) return;
   playTone(587.33, 0.2, "triangle", 0);
 }
 
 export function playClick() {
-  if (!enabled) return;
+  if (!enabled || !shouldPlayDedupe("click", 60)) return;
   playTone(800, 0.05, "sine", 0);
 }
 
 export function playNotification() {
-  if (!enabled) return;
+  if (!enabled || !shouldPlayDedupe("notification")) return;
   playTone(659.25, 0.12, "sine", 0);
   playTone(783.99, 0.12, "sine", 0.13);
   playTone(1046.5, 0.18, "sine", 0.26);
 }
 
 export function playAlarm() {
-  if (!enabled) return;
+  if (!enabled || !shouldPlayDedupe("alarm", 450)) return;
   playTone(880, 0.15, "square", 0);
   playTone(880, 0.15, "square", 0.2);
   playTone(880, 0.15, "square", 0.4);
@@ -218,15 +228,15 @@ export const SOUND_TYPES = [
   },
 ];
 
-/* ⭐ Global listener — unlock on first interaction */
+/* ⭐ Global listener — unlock & keep AudioContext resumed on user interaction (mobile/iframe safe) */
 if (typeof window !== "undefined") {
   const unlock = () => {
-    unlockAudio();
-    window.removeEventListener("click", unlock);
-    window.removeEventListener("touchstart", unlock);
-    window.removeEventListener("keydown", unlock);
+    if (!audioContext || audioContext.state === "suspended") {
+      unlockAudio();
+    }
   };
-  window.addEventListener("click", unlock, { once: true });
-  window.addEventListener("touchstart", unlock, { once: true });
-  window.addEventListener("keydown", unlock, { once: true });
+  window.addEventListener("pointerdown", unlock, { passive: true });
+  window.addEventListener("click", unlock, { passive: true });
+  window.addEventListener("touchstart", unlock, { passive: true });
+  window.addEventListener("keydown", unlock, { passive: true });
 }

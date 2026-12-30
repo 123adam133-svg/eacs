@@ -4,20 +4,12 @@
  * System Settings -> Dashboards & Layout.
  * ═══════════════════════════════════════════════════════════ */
 import React, { useState, useEffect, useMemo, useCallback } from "react";
-import {
-  ShieldCheck,
-  Layers,
-  Cloud,
-  HardDrive,
-  RefreshCw,
-  SlidersHorizontal,
-} from "lucide-react";
+import { Layers } from "lucide-react";
 
-import { useT } from "../contexts/LangContext";
+import { useT, useBiText, useLangMode } from "../contexts/LangContext";
 import { useAuth } from "../contexts/AuthContext";
-import { LiveClock } from "../components/ui";
-import { can as checkPerm, getRoleLabel } from "../config/permissions";
-import { manualsAPI, flightPermitsAPI, cateringOrdersAPI } from "../api";
+import { can as checkPerm } from "../config/permissions";
+import { manualsAPI, cateringOrdersAPI } from "../api";
 
 import {
   WIDGETS_BY_ID,
@@ -52,13 +44,13 @@ export function Dashboard({
   lang: langProp,
 }) {
   const t = useT();
+  const lbl = useBiText();
+  const langMode = useLangMode();
   const { user } = useAuth();
   const lang =
     langProp ||
     t?.code ||
-    (typeof document !== "undefined" ? document.documentElement.lang : "en") ||
-    "en";
-  const isAr = lang === "ar";
+    (langMode === "en" ? "en" : "ar");
 
   /* ── Permission Evaluator ── */
   const can = useCallback(
@@ -73,9 +65,8 @@ export function Dashboard({
     [user]
   );
 
-  /* ── Supplemental Live Data (Manuals, Permits, Catering) ── */
+  /* ── Supplemental Live Data (Manuals, Catering) ── */
   const [manuals, setManuals] = useState([]);
-  const [permits, setPermits] = useState([]);
   const [cateringOrders, setCateringOrders] = useState([]);
 
   useEffect(() => {
@@ -85,17 +76,13 @@ export function Dashboard({
         can("manuals.view") || can("schedule.view")
           ? manualsAPI.list().catch(() => [])
           : Promise.resolve([]),
-        can("permits.view")
-          ? flightPermitsAPI.list().catch(() => [])
-          : Promise.resolve([]),
         can("catering.view")
           ? cateringOrdersAPI.list().catch(() => [])
           : Promise.resolve([]),
       ];
-      const [mList, pList, cList] = await Promise.all(tasks);
+      const [mList, cList] = await Promise.all(tasks);
       if (!cancelled) {
         setManuals(mList || []);
-        setPermits(pList || []);
         setCateringOrders(cList || []);
       }
     };
@@ -105,26 +92,20 @@ export function Dashboard({
     };
   }, [can]);
 
-  /* ── Permitted Named Dashboards Configured in Settings ── */
+  /* ── Assigned Dashboards for Current User Only ── */
   const {
     scopedDashboards,
     visibleDashboards,
     selectedId,
     activeDashboard,
-    syncState: namedSyncState,
-    canManage: canManageNamed,
     selectDashboard,
   } = useNamedDashboards({
     scope: "main",
     user,
     can,
     allowPersonalOption: false,
+    strictAssignedOnly: true,
   });
-
-  const canOpenSettingsDashboards =
-    canManageNamed ||
-    can("settings.dashboards_manage") ||
-    (can("settings.view") && can("dashboard.manage_named"));
 
   const activeWidgets = useMemo(() => {
     if (!activeDashboard) return [];
@@ -146,7 +127,6 @@ export function Dashboard({
       standby,
       training,
       manuals,
-      permits,
       cateringOrders,
       auditLogs,
       loginHistory,
@@ -171,7 +151,6 @@ export function Dashboard({
       standby,
       training,
       manuals,
-      permits,
       cateringOrders,
       auditLogs,
       loginHistory,
@@ -219,118 +198,24 @@ export function Dashboard({
 
   return (
     <div className="space-y-4 fade-in">
-      {/* ═══ Top Header Bar ═══ */}
-      <div
-        className="rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
-        style={{
-          backgroundColor: "var(--bg-card)",
-          border: "1px solid var(--border-default)",
-        }}
-      >
-        <div className="space-y-1">
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <h2
-              className="text-lg sm:text-xl font-bold"
-              style={{ color: "var(--text-primary)" }}
-            >
-              {activeDashboard
-                ? isAr
-                  ? activeDashboard.nameAr || activeDashboard.name
-                  : activeDashboard.name || activeDashboard.nameAr
-                : t?.dashboard || (isAr ? "لوحة التحكم" : "Dashboard")}
-            </h2>
-            <span
-              className="px-2 py-0.5 rounded text-[11px] font-semibold font-mono tabular-nums"
-              style={{
-                backgroundColor: "var(--bg-app)",
-                border: "1px solid var(--border-default)",
-                color: "var(--text-muted)",
-              }}
-            >
-              {namedSyncState === "syncing" ? (
-                <span className="inline-flex items-center gap-1">
-                  <RefreshCw className="w-3 h-3 animate-spin" />
-                  {isAr ? "مزامنة..." : "Syncing..."}
-                </span>
-              ) : namedSyncState === "synced" ? (
-                <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                  <Cloud className="w-3 h-3" />
-                  {isAr ? "متزامن سحابياً" : "Synced"}
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1">
-                  <HardDrive className="w-3 h-3" />
-                  {isAr ? "محفوظ محلياً" : "Saved locally"}
-                </span>
-              )}
-            </span>
-          </div>
+      {/* ═══ Switcher only when multiple dashboards are assigned ═══ */}
+      {visibleDashboards.length > 1 && (
+        <NamedDashboardBar
+          dashboards={visibleDashboards}
+          selectedId={selectedId}
+          onSelect={selectDashboard}
+          allowPersonalOption={false}
+          viewOnly={true}
+          activeDashboard={activeDashboard}
+          totalScopedCount={scopedDashboards.length}
+          lang={lang}
+        />
+      )}
 
-          <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-            {t?.loggedInAs || (isAr ? "المستخدم الحالي" : "Logged in as")}:{" "}
-            <strong style={{ color: "var(--text-primary)" }}>
-              {user?.fullName || user?.username || "User"}
-            </strong>{" "}
-            · {getRoleLabel(user?.role, lang)}
-            {activeDashboard?.description ? ` · ${activeDashboard.description}` : ""}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="hidden xl:block me-1">
-            <LiveClock />
-          </div>
-
-          {/* Direct Shortcut to Quality Management Module */}
-          {can("quality.view") && (
-            <button
-              type="button"
-              onClick={() => setTab?.("quality")}
-              className="px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition hover:opacity-85 whitespace-nowrap shrink-0"
-              style={{
-                backgroundColor: "var(--bg-app)",
-                border: "1px solid var(--border-default)",
-                color: "var(--text-primary)",
-              }}
-            >
-              <ShieldCheck
-                className="w-3.5 h-3.5"
-                style={{ color: "var(--brand-primary)" }}
-              />
-              {isAr ? "إدارة الجودة" : "Quality Management"}
-            </button>
-          )}
-
-          {canOpenSettingsDashboards && setTab && (
-            <button
-              type="button"
-              onClick={() => setTab("settings.dashboards")}
-              className="px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 text-white transition hover:opacity-90 whitespace-nowrap shrink-0"
-              style={{ background: "var(--brand-gradient)" }}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              {isAr ? "تخصيص من الإعدادات" : "Customize in Settings"}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* ═══ Read-Only Named Dashboards Switcher ═══ */}
-      <NamedDashboardBar
-        dashboards={visibleDashboards}
-        selectedId={selectedId}
-        onSelect={selectDashboard}
-        allowPersonalOption={false}
-        viewOnly={true}
-        activeDashboard={activeDashboard}
-        totalScopedCount={scopedDashboards.length}
-        lang={lang}
-      />
-
-      {/* ═══ Clean View-Only Widgets Grid ═══ */}
+      {/* ═══ Assigned Widgets Grid ═══ */}
       {!activeDashboard || activeWidgets.length === 0 ? (
         <div
-          className="rounded-xl p-10 text-center space-y-3"
+          className="rounded-xl p-10 text-center space-y-2"
           style={{
             backgroundColor: "var(--bg-card)",
             border: "1px dashed var(--border-default)",
@@ -345,31 +230,15 @@ export function Dashboard({
             style={{ color: "var(--text-primary)" }}
           >
             {!activeDashboard
-              ? isAr
-                ? "لا توجد لوحة تحكم مخصصة لصلاحياتك حالياً"
-                : "No dashboard assigned to your role yet"
-              : isAr
-              ? "هذه اللوحة لا تحتوي على بطاقات بعد"
-              : "This dashboard has no active widgets yet"}
+              ? lbl(
+                  "لا توجد لوحة تحكم مخصصة لحسابك حالياً",
+                  "No dashboard assigned to your account yet"
+                )
+              : lbl(
+                  "لا توجد بطاقات مخصصة في هذه اللوحة بعد",
+                  "No assigned widgets in this dashboard yet"
+                )}
           </div>
-          <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-            {isAr
-              ? "يمكن تخصيص وتسمية اللوحات وتوزيع البطاقات من قسم الإعدادات ← تخصيص وتسمية اللوحات."
-              : "Dashboards can be created, named, and customized from Settings -> Dashboards & Layout."}
-          </p>
-          {canOpenSettingsDashboards && setTab && (
-            <div className="pt-1">
-              <button
-                type="button"
-                onClick={() => setTab("settings.dashboards")}
-                className="px-4 py-2 rounded-lg text-xs font-bold text-white inline-flex items-center gap-1.5"
-                style={{ backgroundColor: "var(--brand-primary)" }}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                {isAr ? "الانتقال إلى إعدادات اللوحات" : "Open Dashboard Settings"}
-              </button>
-            </div>
-          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-4 items-stretch">

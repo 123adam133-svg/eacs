@@ -7,19 +7,35 @@ import {
   Info,
   Printer,
   Download,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import { subscribeDialogEvents, printHTMLContent } from "../../utils/dialog";
 import { toPreviewFileUrl, toDownloadFileUrl } from "../../api";
 import { PdfCanvasViewer } from "./PdfCanvasViewer";
+import { getSystemLangMode, biText } from "../../utils/langMode";
+import {
+  alertSuccess,
+  alertError,
+  alertWarning,
+  alertNotification,
+} from "../../utils/sounds";
 
 export function DialogHost() {
   const [toasts, setToasts] = useState([]);
   const [confirmState, setConfirmState] = useState(null);
   const [previewState, setPreviewState] = useState(null);
+  const [previewFullscreen, setPreviewFullscreen] = useState(false);
 
   useEffect(() => {
     return subscribeDialogEvents((ev) => {
       if (ev.kind === "toast") {
+        if (!ev.silent) {
+          if (ev.type === "success") alertSuccess();
+          else if (ev.type === "error") alertError();
+          else if (ev.type === "warning") alertWarning();
+          else alertNotification();
+        }
         setToasts((prev) => [...prev.slice(-4), ev]);
         setTimeout(() => {
           setToasts((prev) => prev.filter((t) => t.id !== ev.id));
@@ -45,9 +61,8 @@ export function DialogHost() {
     setPreviewState(null);
   };
 
-  const lang =
-    typeof document !== "undefined" ? document.documentElement.lang || "en" : "en";
-  const isRTL = lang === "ar";
+  const langMode = getSystemLangMode();
+  const lbl = (ar, en) => biText(langMode, ar, en);
 
   return (
     <>
@@ -115,8 +130,7 @@ export function DialogHost() {
               </div>
               <div className="flex-1 min-w-0">
                 <h3 className="font-bold text-base">
-                  {confirmState.title ||
-                    (isRTL ? "تأكيد الإجراء" : "Confirm Action")}
+                  {confirmState.title || lbl("تأكيد الإجراء", "Confirm Action")}
                 </h3>
                 <p
                   className="text-sm mt-1 whitespace-pre-line leading-relaxed"
@@ -135,14 +149,14 @@ export function DialogHost() {
                   color: "var(--text-muted)",
                 }}
               >
-                {isRTL ? "إلغاء" : "Cancel"}
+                {lbl("إلغاء", "Cancel")}
               </button>
               <button
                 onClick={() => handleConfirmChoice(true)}
                 className="px-5 py-2 rounded-lg text-xs font-bold text-white transition hover:opacity-90"
                 style={{ background: "var(--brand-gradient)" }}
               >
-                {isRTL ? "تأكيد" : "Confirm"}
+                {lbl("تأكيد", "Confirm")}
               </button>
             </div>
           </div>
@@ -151,25 +165,43 @@ export function DialogHost() {
 
       {/* In-App Document / PDF Preview Modal */}
       {previewState && (() => {
-        const previewUrl = toPreviewFileUrl(
-          previewState.blobUrl,
-          previewState.fileName
-        );
-        const downloadUrl = toDownloadFileUrl(
-          previewState.blobUrl,
-          previewState.fileName
-        );
+        const rawSource = previewState.blobUrl;
+        const isBinaryObj =
+          (typeof Blob !== "undefined" && rawSource instanceof Blob) ||
+          rawSource instanceof Uint8Array ||
+          rawSource instanceof ArrayBuffer;
+        const previewUrl = isBinaryObj
+          ? ""
+          : toPreviewFileUrl(rawSource, previewState.fileName);
+        const downloadUrl = isBinaryObj
+          ? ""
+          : toDownloadFileUrl(rawSource, previewState.fileName);
+        const rawStr = typeof rawSource === "string" ? rawSource : "";
         const isImage =
-          /\.(png|jpe?g|webp|gif|svg)$/i.test(previewState.fileName || "") ||
-          String(previewState.blobUrl || "").startsWith("data:image/");
+          /\.(png|jpe?g|webp|gif|svg)(\?|#|$)/i.test(previewState.fileName || "") ||
+          /\.(png|jpe?g|webp|gif|svg)(\?|#|$)/i.test(String(previewUrl || rawStr)) ||
+          rawStr.startsWith("data:image/");
+        const isHtmlFile =
+          !previewState.html &&
+          (/\.(html?|txt)(\?|#|$)/i.test(previewState.fileName || "") ||
+            /\.(html?|txt)(\?|#|$)/i.test(String(previewUrl || rawStr)) ||
+            rawStr.startsWith("data:text/html") ||
+            rawStr.startsWith("data:text/plain"));
+        const pdfSource = isBinaryObj ? rawSource : previewUrl || rawStr;
 
         return (
           <div
-            className="fixed inset-0 z-[985] bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 md:p-6 fade-in"
+            className={`fixed inset-0 z-[985] bg-black/75 backdrop-blur-xs flex items-center justify-center ${
+              previewFullscreen ? "p-0" : "p-2 md:p-3"
+            } fade-in`}
             onClick={closePreview}
           >
             <div
-              className="w-full max-w-5xl h-[90vh] rounded-2xl flex flex-col overflow-hidden shadow-2xl border"
+              className={
+                previewFullscreen
+                  ? "w-screen h-screen rounded-none flex flex-col overflow-hidden shadow-2xl border-0"
+                  : "w-[96vw] max-w-[1680px] h-[95vh] rounded-2xl flex flex-col overflow-hidden shadow-2xl border"
+              }
               style={{
                 backgroundColor: "var(--bg-card)",
                 borderColor: "var(--border-default)",
@@ -177,22 +209,22 @@ export function DialogHost() {
               onClick={(e) => e.stopPropagation()}
             >
               <div
-                className="px-4 py-3 flex items-center justify-between text-white"
+                className="px-4 py-2.5 flex items-center justify-between text-white shrink-0"
                 style={{ background: "var(--brand-gradient)" }}
               >
                 <span className="font-bold text-sm truncate">
                   {previewState.title}
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   {previewState.html && (
                     <button
                       onClick={() =>
                         printHTMLContent(previewState.html, previewState.title)
                       }
-                      className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-xs font-bold flex items-center gap-1.5 transition"
+                      className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
                     >
                       <Printer className="w-3.5 h-3.5" />
-                      {isRTL ? "طباعة" : "Print"}
+                      {lbl("طباعة", "Print")}
                     </button>
                   )}
                   {downloadUrl && (
@@ -202,12 +234,23 @@ export function DialogHost() {
                       className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-xs font-bold flex items-center gap-1.5 transition"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      {isRTL ? "تحميل الملف" : "Download"}
+                      {lbl("تحميل الملف", "Download")}
                     </a>
                   )}
                   <button
+                    type="button"
+                    onClick={() => setPreviewFullscreen((v) => !v)}
+                    className="px-2.5 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+                    title={previewFullscreen ? lbl("تصغير", "Exit Fullscreen") : lbl("شاشة كاملة", "Fullscreen")}
+                  >
+                    {previewFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                    <span className="hidden sm:inline">
+                      {previewFullscreen ? lbl("تصغير", "Restore") : lbl("شاشة كاملة", "Fullscreen")}
+                    </span>
+                  </button>
+                  <button
                     onClick={closePreview}
-                    className="p-1.5 rounded-lg hover:bg-white/20 transition"
+                    className="p-1.5 rounded-lg hover:bg-white/20 transition cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -220,6 +263,12 @@ export function DialogHost() {
                     srcDoc={previewState.html}
                     className="w-full h-full border-0 bg-white"
                   />
+                ) : isHtmlFile && (previewUrl || rawStr) ? (
+                  <iframe
+                    title={previewState.title}
+                    src={previewUrl || rawStr}
+                    className="w-full h-full border-0 bg-white"
+                  />
                 ) : previewUrl && isImage ? (
                   <div className="w-full h-full flex items-center justify-center p-4">
                     <img
@@ -228,9 +277,9 @@ export function DialogHost() {
                       className="max-w-full max-h-full object-contain rounded shadow"
                     />
                   </div>
-                ) : previewState.blobUrl || previewUrl ? (
+                ) : pdfSource ? (
                   <PdfCanvasViewer
-                    pdfData={previewState.blobUrl || previewUrl}
+                    pdfData={pdfSource}
                     title={previewState.title}
                     fileName={previewState.fileName || "document.pdf"}
                     showToolbar={false}
@@ -241,9 +290,10 @@ export function DialogHost() {
                   <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-2">
                     <AlertTriangle className="w-10 h-10 text-amber-500" />
                     <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
-                      {isRTL
-                        ? "تعذر عرض الملف — يرجى إعادة رفعه وحفظه في Google Drive."
-                        : "Unable to preview file — please re-upload and save it to Google Drive."}
+                      {lbl(
+                        "تعذر عرض الملف — يرجى إعادة رفعه وحفظه في Google Drive.",
+                        "Unable to preview file — please re-upload and save it to Google Drive."
+                      )}
                     </p>
                   </div>
                 )}

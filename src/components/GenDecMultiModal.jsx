@@ -1,25 +1,31 @@
 /* ═══════════════════════════════════════════════════════════
- * GEN DEC MULTI MODAL — v2.0
- * نافذة واحدة + صفحات (Pagination) لكل رحلة
- * كل رحلة = صفحة GenDec كاملة (بكل قطاعاتها)
+ * GEN DEC MULTI MODAL — Live Filled Form Viewer (Pagination)
+ * Displays the real filled GD form directly per flight/sector,
+ * with Stamp / No-Stamp toggle, Print, Current PDF, and All PDF Download.
  * ═══════════════════════════════════════════════════════════ */
-import { showToast } from "../utils/dialog";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   X,
   Printer,
-  Eye,
   Stamp,
   FileX,
   Lock,
   ChevronLeft,
   ChevronRight,
-  Plane,
-  Users,
+  Download,
+  Loader2,
   FileText,
 } from "lucide-react";
-import { previewGenDec, downloadMultiGenDec } from "../utils/gendecHTML";
+import { showToast } from "../utils/dialog";
+import {
+  buildFilledGenDecHTML,
+  extractSectors,
+  printGenDec,
+  downloadGenDec,
+  downloadMultiGenDec,
+} from "../utils/gendecHTML";
 import { useAuth } from "../contexts/AuthContext";
+import { useBiText } from "../contexts";
 import { can as checkPerm } from "../config/permissions";
 
 export function GenDecMultiModal({
@@ -36,11 +42,12 @@ export function GenDecMultiModal({
   const canPrintNoStamp = checkPerm(currentUser, "schedule.gendec_no_stamp");
   const canAnyPrint = canPrintStamp || canPrintNoStamp;
 
-  const [loading, setLoading] = useState(false);
-  const [showStamp, setShowStamp] = useState(() =>
-    canPrintStamp ? true : false
-  );
-  const [page, setPage] = useState(0); // 0-based
+  const [busyAction, setBusyAction] = useState("");
+  const [showStamp, setShowStamp] = useState(() => (canPrintStamp ? true : false));
+  const [page, setPage] = useState(0);
+  const [sectorIdx, setSectorIdx] = useState(0);
+  const [previewHtml, setPreviewHtml] = useState("");
+  const [loadingPreview, setLoadingPreview] = useState(false);
 
   useEffect(() => {
     if (showStamp && !canPrintStamp && canPrintNoStamp) {
@@ -50,422 +57,286 @@ export function GenDecMultiModal({
     }
   }, [canPrintStamp, canPrintNoStamp, showStamp]);
 
-  const lang = document.documentElement.lang || "en";
-  const isRTL = lang === "ar";
+  useEffect(() => {
+    setSectorIdx(0);
+  }, [page]);
 
-  if (!flights || flights.length === 0) return null;
+  const lbl = useBiText();
+  const totalPages = flights?.length || 0;
+  const flight = flights?.[page] || null;
+  const sectors = useMemo(() => (flight ? extractSectors(flight) : []), [flight]);
+  const activeSector = sectors[sectorIdx] || sectors[0] || null;
+  const effectiveShowStamp = Boolean(showStamp && canPrintStamp);
 
-  const totalPages = flights.length;
-  const flight = flights[page];
-
-  /* Roster للرحلة النشطة */
-  const roster = (flight.crewSlots || [])
-    .map((s) => ({
-      slot: s,
-      member: crew.find((c) => c.id === s.crewId),
-    }))
-    .filter((x) => x.member);
-
-  /* ⭐ عدد القطاعات لكل رحلة */
-  const getSectorsCount = (f) =>
-    1 + (Array.isArray(f.legs) ? f.legs.length : 0);
-
-  /* ⭐ قائمة القطاعات للرحلة النشطة */
-  const getSectors = (f) => {
-    const list = [
-      {
-        idx: 1,
-        dep: f.dep,
-        arr: f.arr,
-        std: f.std,
-        sta: f.sta,
-        date: f.std ? String(f.std).slice(0, 10) : "",
-        isMain: true,
-      },
-    ];
-    if (Array.isArray(f.legs)) {
-      f.legs.forEach((l, i) => {
-        list.push({
-          idx: i + 2,
-          dep: l.dep,
-          arr: l.arr,
-          std: l.std,
-          sta: l.sta,
-          date: l.date || (l.std ? String(l.std).slice(0, 10) : ""),
-          isMain: false,
-        });
+  useEffect(() => {
+    if (!flight) return;
+    let cancelled = false;
+    setLoadingPreview(true);
+    buildFilledGenDecHTML(flight, crew, settings, {
+      showStamp: effectiveShowStamp,
+      sector: activeSector,
+    })
+      .then((html) => {
+        if (!cancelled) setPreviewHtml(html);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingPreview(false);
       });
-    }
-    return list;
-  };
+    return () => {
+      cancelled = true;
+    };
+  }, [flight, crew, settings, effectiveShowStamp, sectorIdx]);
 
-  /* ⭐ معاينة الرحلة الحالية */
-  const handlePreview = () => {
-    if (showStamp && !canPrintStamp) return;
-    if (!showStamp && !canPrintNoStamp) return;
-    setLoading(true);
+  if (!flights || flights.length === 0 || !flight) return null;
+
+  const handlePrintCurrent = async () => {
+    if (!canAnyPrint) return;
+    setBusyAction("print");
     try {
-      previewGenDec(flight, crew, settings, {
-        showStamp: Boolean(showStamp && canPrintStamp),
+      await printGenDec(flight, crew, settings, {
+        showStamp: effectiveShowStamp,
+        sector: activeSector,
       });
     } catch (e) {
-      console.error(e);
+      showToast(e?.message || "Print failed", "error");
     } finally {
-      setTimeout(() => setLoading(false), 500);
+      setBusyAction("");
     }
   };
 
-  /* ⭐ طباعة الكل (PDF واحد بكل الرحلات) */
-  const handlePrintAll = async () => {
-    if (showStamp && !canPrintStamp) return;
-    if (!showStamp && !canPrintNoStamp) return;
-    setLoading(true);
+  const handleDownloadCurrent = async () => {
+    if (!canAnyPrint) return;
+    setBusyAction("download_one");
+    try {
+      await downloadGenDec(flight, crew, settings, {
+        showStamp: effectiveShowStamp,
+        sector: activeSector,
+      });
+    } catch (e) {
+      showToast(e?.message || "Download failed", "error");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleDownloadAll = async () => {
+    if (!canAnyPrint) return;
+    setBusyAction("download_all");
     try {
       await downloadMultiGenDec(flights, crew, settings, {
-        showStamp: Boolean(showStamp && canPrintStamp),
+        showStamp: effectiveShowStamp,
       });
     } catch (e) {
-      console.error(e);
-      showToast("فشل: " + e.message);
+      showToast(e?.message || "Download failed", "error");
     } finally {
-      setLoading(false);
+      setBusyAction("");
     }
   };
-
-  /* ⭐ طباعة الصفحة الحالية فقط */
-  const handlePrintCurrent = async () => {
-    if (showStamp && !canPrintStamp) return;
-    if (!showStamp && !canPrintNoStamp) return;
-    setLoading(true);
-    try {
-      await downloadMultiGenDec([flight], crew, settings, {
-        showStamp: Boolean(showStamp && canPrintStamp),
-      });
-    } catch (e) {
-      console.error(e);
-      showToast("فشل: " + e.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const sectors = getSectors(flight);
 
   return (
     <div
-      className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[120] flex items-center justify-center p-2 md:p-4 backdrop-blur-xs"
+      style={{ backgroundColor: "rgba(0,0,0,0.72)" }}
       onClick={onClose}
     >
       <div
-        className="bg-white dark:bg-slate-800 rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col"
+        className="rounded-2xl w-[96vw] max-w-[1440px] h-[94vh] flex flex-col overflow-hidden shadow-2xl border"
+        style={{
+          backgroundColor: "var(--bg-card)",
+          borderColor: "var(--border-default)",
+        }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* ═══ Header ═══ */}
-        <div className="flex justify-between items-start p-4 border-b border-slate-200 dark:border-slate-700">
-          <div>
-            <h2 className="text-lg font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-              <FileText className="w-5 h-5 text-sky-600" />
-              {isRTL ? "التصريح العام" : "General Declaration"}
-            </h2>
-            <p className="text-xs text-slate-500">
-              {isRTL
-                ? `${totalPages} صفحات — كل رحلة في صفحة منفصلة`
-                : `${totalPages} pages — one flight per page`}
-            </p>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* ═══ Page Navigation ═══ */}
-        <div className="flex items-center justify-between px-4 py-2 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700">
-          <button
-            onClick={() => setPage((p) => Math.max(0, p - 1))}
-            disabled={page === 0}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-bold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
-          >
-            <ChevronLeft className="w-4 h-4" />
-            {isRTL ? "السابق" : "Prev"}
-          </button>
-
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
-              {isRTL ? "صفحة" : "Page"} {page + 1} / {totalPages}
-            </span>
-            <div className="flex gap-1">
-              {flights.map((_, idx) => (
-                <button
-                  key={idx}
-                  onClick={() => setPage(idx)}
-                  className={`w-2 h-2 rounded-full transition ${
-                    idx === page
-                      ? "bg-sky-600 scale-125"
-                      : "bg-slate-300 dark:bg-slate-600 hover:bg-slate-400"
-                  }`}
-                  title={`${isRTL ? "صفحة" : "Page"} ${idx + 1}`}
-                />
-              ))}
+        {/* ═══ HEADER ═══ */}
+        <div
+          className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
+          style={{ borderColor: "var(--border-default)" }}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0"
+              style={{ background: "var(--brand-gradient)" }}
+            >
+              <FileText className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm md:text-base font-bold truncate" style={{ color: "var(--text-primary)" }}>
+                {lbl("التصريح العام", "General Declaration")} ({page + 1}/{totalPages})
+              </h2>
+              <div className="text-xs font-mono tabular-nums truncate" style={{ color: "var(--text-muted)" }}>
+                {activeSector?.flightNo || flight.flightNo || "—"} ·{" "}
+                {activeSector?.dep || flight.dep || "—"} → {activeSector?.arr || flight.arr || "—"} ·{" "}
+                {activeSector?.acft || flight.acft || "—"}
+              </div>
             </div>
           </div>
 
-          <button
-            onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-            disabled={page === totalPages - 1}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-bold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
-          >
-            {isRTL ? "التالي" : "Next"}
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* ═══ Scrollable content — Page view ═══ */}
-        <div className="flex-1 overflow-y-auto p-4">
-          <div className="border-2 border-slate-300 dark:border-slate-600 rounded-lg p-5 bg-slate-50 dark:bg-slate-900">
-            {/* Page Header */}
-            <div className="flex justify-between items-start mb-3 pb-2 border-b border-slate-300 dark:border-slate-600">
-              <div>
-                <div className="text-xs text-slate-500 uppercase tracking-wider">
-                  {isRTL ? "صفحة" : "PAGE"} {page + 1}
-                </div>
-                <div className="text-lg font-black text-slate-800 dark:text-slate-100">
-                  {flight.flightNo || "—"}
-                </div>
-              </div>
-              <div className="text-xs text-slate-500 text-end">
-                ICAO Annex 9
-                <br />
-                {flight.std
-                  ? new Date(flight.std).toISOString().slice(0, 10)
-                  : "—"}
-              </div>
-            </div>
-
-            {/* Summary */}
-            <div className="grid grid-cols-3 gap-3 text-xs mb-3">
-              <div>
-                <b>{isRTL ? "الطائرة:" : "Aircraft:"}</b> {flight.acft || "—"}
-              </div>
-              <div>
-                <b>{isRTL ? "الركاب:" : "PAX:"}</b> {flight.pax || 0}
-              </div>
-              <div>
-                <b>{isRTL ? "الطاقم:" : "Crew:"}</b> {roster.length}
-              </div>
-            </div>
-
-            {/* Sectors */}
-            <div className="mb-3">
-              <div className="text-xs font-bold text-slate-700 dark:text-slate-200 mb-1 flex items-center gap-1">
-                <Plane className="w-3.5 h-3.5 text-sky-600" />
-                {isRTL ? "القطاعات" : "Sectors"} ({sectors.length})
-              </div>
-              <table className="w-full text-[11px] border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800">
-                <thead className="bg-slate-100 dark:bg-slate-700">
-                  <tr>
-                    <th className="p-1.5 text-start">#</th>
-                    <th className="p-1.5 text-start">
-                      {isRTL ? "من" : "From"}
-                    </th>
-                    <th className="p-1.5 text-start">{isRTL ? "إلى" : "To"}</th>
-                    <th className="p-1.5 text-start">STD</th>
-                    <th className="p-1.5 text-start">STA</th>
-                    <th className="p-1.5 text-start">
-                      {isRTL ? "التاريخ" : "Date"}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sectors.map((s) => (
-                    <tr
-                      key={s.idx}
-                      className={`border-t border-slate-200 dark:border-slate-600 ${
-                        s.isMain ? "font-bold" : ""
-                      }`}
-                    >
-                      <td className="p-1.5">{s.idx}</td>
-                      <td className="p-1.5 font-mono">{s.dep}</td>
-                      <td className="p-1.5 font-mono">{s.arr}</td>
-                      <td className="p-1.5 font-mono">
-                        {s.std ? String(s.std).slice(11, 16) : "—"}
-                      </td>
-                      <td className="p-1.5 font-mono">
-                        {s.sta ? String(s.sta).slice(11, 16) : "—"}
-                      </td>
-                      <td className="p-1.5 text-slate-500">{s.date || "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Crew */}
-            <div>
-              <div className="text-xs font-bold text-slate-700 dark:text-slate-200 mb-1 flex items-center gap-1">
-                <Users className="w-3.5 h-3.5 text-sky-600" />
-                {isRTL ? "الطاقم" : "Crew"} ({roster.length})
-              </div>
-              {roster.length === 0 ? (
-                <div className="text-xs text-slate-400 text-center p-2 border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800">
-                  {isRTL ? "لا يوجد طاقم معيّن" : "No crew assigned"}
-                </div>
-              ) : (
-                <table className="w-full text-[11px] border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800">
-                  <thead className="bg-slate-100 dark:bg-slate-700">
-                    <tr>
-                      <th className="p-1.5 text-start">#</th>
-                      <th className="p-1.5 text-start">
-                        {isRTL ? "الوظيفة" : "Position"}
-                      </th>
-                      <th className="p-1.5 text-start">
-                        {isRTL ? "الاسم" : "Name"}
-                      </th>
-                      <th className="p-1.5 text-start">
-                        {isRTL ? "الجواز" : "Passport"}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {roster.map((x, i) => (
-                      <tr
-                        key={i}
-                        className="border-t border-slate-200 dark:border-slate-600"
-                      >
-                        <td className="p-1.5">
-                          {String(i + 1).padStart(2, "0")}
-                        </td>
-                        <td className="p-1.5 font-bold">{x.slot.position}</td>
-                        <td className="p-1.5">{x.member.fullName}</td>
-                        <td className="p-1.5 text-slate-500 font-mono text-[10px]">
-                          {x.member.passportNo || "—"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-
-            {/* Page footer */}
-            <div className="mt-3 pt-2 border-t border-slate-300 dark:border-slate-600 text-[10px] text-slate-500 flex justify-between">
-              <span>
-                {isRTL ? "صفحة" : "Page"} {page + 1} / {totalPages}
-              </span>
-              <span>
-                {showStamp
-                  ? isRTL
-                    ? "✅ بختم"
-                    : "✅ Stamped"
-                  : isRTL
-                  ? "❌ بدون ختم"
-                  : "❌ No Stamp"}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* ═══ Footer — Actions ═══ */}
-        <div className="border-t border-slate-200 dark:border-slate-700 p-3 bg-slate-50 dark:bg-slate-900/40 rounded-b-2xl">
-          {/* Stamp Mode Selector (Granular Permissions) */}
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-            <div className="flex items-center gap-2">
-              <Stamp className="w-4 h-4 text-emerald-600" />
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                {isRTL ? "صلاحيات الختم والطباعة:" : "Stamp & Print Mode:"}
-              </span>
-            </div>
-            <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-600 overflow-hidden bg-white dark:bg-slate-800">
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Stamp / No-Stamp Toggle */}
+            <div
+              className="inline-flex rounded-xl border overflow-hidden"
+              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
+            >
               <button
                 type="button"
                 disabled={!canPrintStamp}
                 onClick={() => canPrintStamp && setShowStamp(true)}
-                className={`px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 transition ${
-                  showStamp && canPrintStamp
+                className={`px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                  effectiveShowStamp
                     ? "bg-emerald-600 text-white"
                     : canPrintStamp
-                    ? "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
-                    : "opacity-45 cursor-not-allowed text-slate-400 bg-slate-50 dark:bg-slate-900"
+                    ? "hover:opacity-80"
+                    : "opacity-45 cursor-not-allowed"
                 }`}
-                title={!canPrintStamp ? "يتطلب صلاحية طباعة GenDec بالختم الرسمي" : ""}
+                style={effectiveShowStamp ? undefined : { color: "var(--text-primary)" }}
               >
                 <Stamp className="w-3.5 h-3.5" />
-                <span>{isRTL ? "بالختم الرسمي" : "With Stamp"}</span>
+                <span>{lbl("بالختم", "With Stamp")}</span>
                 {!canPrintStamp && <Lock className="w-3 h-3" />}
               </button>
               <button
                 type="button"
                 disabled={!canPrintNoStamp}
                 onClick={() => canPrintNoStamp && setShowStamp(false)}
-                className={`px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 border-s border-slate-300 dark:border-slate-600 transition ${
-                  !showStamp && canPrintNoStamp
+                className={`px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 border-s transition cursor-pointer ${
+                  !effectiveShowStamp && canPrintNoStamp
                     ? "bg-slate-700 text-white"
                     : canPrintNoStamp
-                    ? "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
-                    : "opacity-45 cursor-not-allowed text-slate-400 bg-slate-50 dark:bg-slate-900"
+                    ? "hover:opacity-80"
+                    : "opacity-45 cursor-not-allowed"
                 }`}
-                title={!canPrintNoStamp ? "يتطلب صلاحية طباعة GenDec بدون ختم" : ""}
+                style={{
+                  borderColor: "var(--border-default)",
+                  ...(!effectiveShowStamp && canPrintNoStamp ? {} : { color: "var(--text-primary)" }),
+                }}
               >
                 <FileX className="w-3.5 h-3.5" />
-                <span>{isRTL ? "بدون ختم" : "Without Stamp"}</span>
+                <span>{lbl("بدون ختم", "No Stamp")}</span>
                 {!canPrintNoStamp && <Lock className="w-3 h-3" />}
               </button>
             </div>
-          </div>
-
-          {/* Buttons */}
-          <div className="flex flex-wrap justify-end gap-2">
-            <button
-              onClick={onClose}
-              className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
-            >
-              {isRTL ? "إغلاق" : "Close"}
-            </button>
 
             <button
-              onClick={handlePreview}
-              disabled={loading || !canAnyPrint}
-              className="px-3 py-1.5 rounded-lg bg-slate-600 hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs flex items-center gap-1.5 transition"
-            >
-              <Eye className="w-3.5 h-3.5" />
-              {isRTL ? "معاينة الحالية" : "Preview Current"}
-              {!canAnyPrint && <Lock className="w-3 h-3" />}
-            </button>
-
-            <button
+              type="button"
               onClick={handlePrintCurrent}
-              disabled={loading || !canAnyPrint}
-              className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs flex items-center gap-1.5 transition"
-              title={isRTL ? "طباعة الصفحة الحالية" : "Print current page only"}
+              disabled={!canAnyPrint || Boolean(busyAction)}
+              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              <Printer className="w-3.5 h-3.5" />
-              {isRTL ? "طباعة الحالية" : "Print Current"}
-              {!canAnyPrint && <Lock className="w-3 h-3" />}
+              {busyAction === "print" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
+              <span>{lbl("طباعة الحالية", "Print Current")}</span>
             </button>
 
             <button
-              onClick={handlePrintAll}
-              disabled={loading || !canAnyPrint}
-              className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs flex items-center gap-1.5 font-bold transition"
-              title={
-                isRTL
-                  ? `طباعة كل ${totalPages} صفحات في PDF واحد`
-                  : `Print all ${totalPages} pages in one PDF`
-              }
+              type="button"
+              onClick={handleDownloadCurrent}
+              disabled={!canAnyPrint || Boolean(busyAction)}
+              className="px-3.5 py-2 rounded-xl text-xs font-bold border flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+              style={{
+                backgroundColor: "var(--bg-app)",
+                borderColor: "var(--border-default)",
+                color: "var(--text-primary)",
+              }}
             >
-              <Printer className="w-3.5 h-3.5" />
-              {loading
-                ? isRTL
-                  ? "جاري..."
-                  : "..."
-                : isRTL
-                ? `طباعة الكل (${totalPages} صفحات)`
-                : `Print All (${totalPages} pages)`}
-              {!canAnyPrint && <Lock className="w-3 h-3" />}
+              {busyAction === "download_one" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5 text-sky-500" />}
+              <span>{lbl("تحميل الحالية PDF", "Download Current")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadAll}
+              disabled={!canAnyPrint || Boolean(busyAction)}
+              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              {busyAction === "download_all" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+              <span>{lbl(`تحميل الكل (${totalPages}) PDF`, `Download All (${totalPages})`)}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-xl border transition hover:opacity-80 cursor-pointer"
+              style={{ borderColor: "var(--border-default)", color: "var(--text-muted)" }}
+            >
+              <X className="w-4 h-4" />
             </button>
           </div>
+        </div>
+
+        {/* ═══ FLIGHT & SECTOR NAVIGATION BAR ═══ */}
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b shrink-0"
+          style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
+        >
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              disabled={page === 0}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border disabled:opacity-40 cursor-pointer"
+              style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}
+            >
+              <ChevronLeft className="w-4 h-4" />
+              {lbl("السابق", "Prev")}
+            </button>
+            <span className="text-xs font-mono font-bold tabular-nums" style={{ color: "var(--text-primary)" }}>
+              {lbl("رحلة", "Flight")} {page + 1} / {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+              disabled={page === totalPages - 1}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border disabled:opacity-40 cursor-pointer"
+              style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}
+            >
+              {lbl("التالي", "Next")}
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          {sectors.length > 1 && (
+            <div className="flex items-center gap-1 flex-wrap">
+              {sectors.map((sec, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setSectorIdx(idx)}
+                  className={`px-2 py-1 rounded-lg text-xs font-mono font-bold border transition cursor-pointer ${
+                    idx === sectorIdx ? "bg-sky-600 text-white border-sky-600" : "hover:opacity-80"
+                  }`}
+                  style={
+                    idx === sectorIdx
+                      ? undefined
+                      : { backgroundColor: "var(--bg-card)", borderColor: "var(--border-default)", color: "var(--text-primary)" }
+                  }
+                >
+                  S{idx + 1}: {sec.dep}→{sec.arr}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* ═══ DIRECT FILLED GENDEC PREVIEW ═══ */}
+        <div
+          className="flex-1 overflow-hidden p-2 md:p-3 flex flex-col min-h-0"
+          style={{ backgroundColor: "var(--bg-app)" }}
+        >
+          {loadingPreview && !previewHtml ? (
+            <div className="h-full flex flex-col items-center justify-center gap-2">
+              <Loader2 className="w-8 h-8 animate-spin text-sky-500" />
+              <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+                {lbl("جاري تجهيز التصريح العام...", "Loading General Declaration...")}
+              </span>
+            </div>
+          ) : (
+            <iframe
+              title="Multi Flight General Declaration Live Form"
+              srcDoc={previewHtml}
+              className="w-full h-full rounded-xl border bg-white shadow-sm"
+              style={{ borderColor: "var(--border-default)" }}
+            />
+          )}
         </div>
       </div>
     </div>

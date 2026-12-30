@@ -33,8 +33,9 @@ import {
   UserCheck,
   Clock,
   Sparkles,
+  Wand2,
 } from "lucide-react";
-import { useT } from "../contexts";
+import { useT, useBiText, useLangMode } from "../contexts";
 import { useAuth } from "../contexts/AuthContext";
 import { rosterAPI } from "../api";
 import { fmtDate } from "../utils/helpers";
@@ -57,6 +58,7 @@ import {
   GROUP_COLOR_THEMES,
   canUserEditRosterGroup,
 } from "./RosterGroupsModal";
+import { AutoRosterModal } from "../components/AutoRosterModal";
 
 export function RosterModule({
   crew = [],
@@ -66,6 +68,8 @@ export function RosterModule({
   setStandby,
   leave = [],
   setLeave,
+  flights = [],
+  training = [],
   currentUser,
   user: propUser,
   users = [],
@@ -74,17 +78,12 @@ export function RosterModule({
   setSyncStatus,
   initialSubTab = "roster",
   onSubTabChange,
-  lang: propLang,
 }) {
   const t = useT();
+  const lbl = useBiText();
+  const langMode = useLangMode();
   const { user: authUser } = useAuth();
   const activeUser = currentUser || propUser || authUser;
-
-  const lang =
-    propLang ||
-    (typeof document !== "undefined" ? document.documentElement.lang : "en") ||
-    "en";
-  const isAr = lang === "ar";
 
   /* ═══ 1. Unified Sub-Tab Navigation (Roster | Standby | Leave) ═══ */
   const [subTab, setSubTab] = useState(() => {
@@ -190,6 +189,7 @@ export function RosterModule({
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState(null);
   const [draft, setDraft] = useState({});
+  const [autoRosterOpen, setAutoRosterOpen] = useState(false);
 
   const getWeekDates = (dateStr) => {
     const d = new Date(dateStr + "T00:00:00Z");
@@ -307,7 +307,7 @@ export function RosterModule({
         const next = [...roster, { ...draft, id: created.id }];
         setRoster(next);
         showToast(
-          isAr ? "✅ تمت إضافة الجدول ومزامنته" : "✅ Roster entry added",
+          lbl("✅ تمت إضافة الجدول ومزامنته", "✅ Roster entry added"),
           "success"
         );
       } else {
@@ -317,7 +317,7 @@ export function RosterModule({
         );
         setRoster(next);
         showToast(
-          isAr ? "✅ تم تحديث الجدول ومزامنته" : "✅ Roster entry updated",
+          lbl("✅ تم تحديث الجدول ومزامنته", "✅ Roster entry updated"),
           "success"
         );
       }
@@ -332,7 +332,7 @@ export function RosterModule({
   const remove = async (id) => {
     if (
       !(await confirmAction(
-        isAr ? "هل أنت متأكد من حذف هذا الإدخال؟" : t.confirmDelete
+        lbl("هل أنت متأكد من حذف هذا الإدخال؟", t.confirmDelete || "Delete this entry?")
       ))
     )
       return;
@@ -342,7 +342,7 @@ export function RosterModule({
       setRoster(roster.filter((r) => r.id !== id));
       setEditing(null);
       setSyncStatus?.("synced");
-      showToast(isAr ? "تم الحذف" : "Deleted", "success");
+      showToast(lbl("تم الحذف", "Deleted"), "success");
     } catch (e) {
       showToast("Delete failed: " + e.message, "error");
       setSyncStatus?.("error");
@@ -372,14 +372,20 @@ export function RosterModule({
   const fmtDateShort = (iso) => {
     if (!iso) return "";
     const d = new Date(iso + "T00:00:00Z");
-    const days = isAr ? DAYS_AR : DAYS_EN;
-    return `${days[d.getUTCDay()]} ${String(d.getUTCDate()).padStart(2, "0")}`;
+    const dayIdx = d.getUTCDay();
+    const dayLabel =
+      langMode === "bi"
+        ? `${DAYS_AR[dayIdx]}/${DAYS_EN[dayIdx]}`
+        : langMode === "en"
+        ? DAYS_EN[dayIdx]
+        : DAYS_AR[dayIdx];
+    return `${dayLabel} ${String(d.getUTCDate()).padStart(2, "0")}`;
   };
 
   const monthTitle = () => {
     const d = new Date(currentDate + "T00:00:00Z");
-    const months = isAr ? MONTHS_AR : MONTHS_EN;
-    return `${months[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+    const mIdx = d.getUTCMonth();
+    return `${lbl(MONTHS_AR[mIdx], MONTHS_EN[mIdx])} ${d.getUTCFullYear()}`;
   };
 
   return (
@@ -413,18 +419,20 @@ export function RosterModule({
               style={{ color: "var(--text-primary)" }}
             >
               <span>
-                {isAr
-                  ? "إدارة الجداول والمناوبات والراحات (Roster & Planning)"
-                  : "Crew Roster, Standby & Leave Hub"}
+                {lbl(
+                  "إدارة الجداول والمناوبات والراحات (Roster & Planning)",
+                  "Crew Roster, Standby & Leave Hub"
+                )}
               </span>
               <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500">
-                {isAr ? "قسم موحد" : "Unified Hub"}
+                {lbl("قسم موحد", "Unified Hub")}
               </span>
             </h2>
             <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
-              {isAr
-                ? "إدارة جداول الأطقم متعدّدة المجموعات (طاقم جوي، ضيافة، ترحيل، صيانة) والمناوبات الاحتياطية وإجازات الطواقم"
-                : "Multi-group crew roster scheduling, EASA standby management and leave approvals"}
+              {lbl(
+                "إدارة جداول الأطقم متعدّدة المجموعات (طاقم جوي، ضيافة، ترحيل، صيانة) والمناوبات الاحتياطية وإجازات الطواقم",
+                "Multi-group crew roster scheduling, EASA standby management and leave approvals"
+              )}
             </p>
           </div>
         </div>
@@ -453,7 +461,7 @@ export function RosterModule({
             }
           >
             <CalendarDays className="w-4 h-4" />
-            <span>{isAr ? "الروستر والجداول" : "Crew Roster"}</span>
+            <span>{lbl("الروستر والجداول", "Crew Roster")}</span>
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-slate-500/15">
               {roster.length}
             </span>
@@ -475,7 +483,7 @@ export function RosterModule({
             }
           >
             <Zap className="w-4 h-4" />
-            <span>{isAr ? "الاحتياطي (Standby)" : "Standby & On-Call"}</span>
+            <span>{lbl("الاحتياطي (Standby)", "Standby & On-Call")}</span>
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-slate-500/15">
               {standby.length}
             </span>
@@ -497,7 +505,7 @@ export function RosterModule({
             }
           >
             <Plane className="w-4 h-4" />
-            <span>{isAr ? "الإجازات والراحات" : "Crew Leave"}</span>
+            <span>{lbl("الإجازات والراحات", "Crew Leave")}</span>
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-slate-500/15">
               {leave.length}
             </span>
@@ -524,7 +532,7 @@ export function RosterModule({
                 style={{ color: "var(--text-muted)" }}
               >
                 <Layers className="w-3.5 h-3.5" />
-                {isAr ? "مجموعات الروستر:" : "Roster Groups:"}
+                {lbl("مجموعات الروستر:", "Roster Groups:")}
               </span>
 
               {canViewAll && (
@@ -547,7 +555,7 @@ export function RosterModule({
                   }
                 >
                   <Globe className="w-3.5 h-3.5" />
-                  <span>{isAr ? "كافة الأطقم" : "All Crew"}</span>
+                  <span>{lbl("كافة الأطقم", "All Crew")}</span>
                   <span className="text-[10px] px-1 rounded-full opacity-80">
                     ({crew.filter((c) => c.status !== "inactive").length})
                   </span>
@@ -590,7 +598,7 @@ export function RosterModule({
                       }}
                     />
                     <span>
-                      {isAr ? grp.nameAr || grp.name : grp.name || grp.nameAr}
+                      {lbl(grp.nameAr || grp.name, grp.name || grp.nameAr)}
                     </span>
                     <span
                       className="text-[10px] font-mono px-1 rounded-full"
@@ -619,7 +627,7 @@ export function RosterModule({
                 style={{ backgroundColor: "var(--brand-primary)" }}
               >
                 <Plus className="w-3.5 h-3.5" />
-                {isAr ? "+ إضافة مجموعة" : "+ Add Group"}
+                {lbl("+ إضافة مجموعة", "+ Add Group")}
               </button>
 
               <button
@@ -631,14 +639,13 @@ export function RosterModule({
                   border: "1px solid var(--border-default)",
                   color: "var(--text-primary)",
                 }}
-                title={
-                  isAr
-                    ? "إدارة مجموعات الروستر وتخصيص صلاحيات الوصول"
-                    : "Manage Roster Groups & Permissions"
-                }
+                title={lbl(
+                  "إدارة مجموعات الروستر وتخصيص صلاحيات الوصول",
+                  "Manage Roster Groups & Permissions"
+                )}
               >
                 <Settings className="w-3.5 h-3.5" />
-                {isAr ? "المجموعات والصلاحيات" : "Groups & Access"}
+                {lbl("المجموعات والصلاحيات", "Groups & Access")}
               </button>
             </div>
           </div>
@@ -661,9 +668,10 @@ export function RosterModule({
                   }}
                 />
                 <span className="font-bold text-sm">
-                  {isAr
-                    ? activeGroup.nameAr || activeGroup.name
-                    : activeGroup.name || activeGroup.nameAr}
+                  {lbl(
+                    activeGroup.nameAr || activeGroup.name,
+                    activeGroup.name || activeGroup.nameAr
+                  )}
                 </span>
                 {activeGroup.description && (
                   <span
@@ -680,9 +688,10 @@ export function RosterModule({
                     color: "var(--brand-primary)",
                   }}
                 >
-                  {isAr
-                    ? `${groupFilteredCrew.length} عضو طاقم في هذه المجموعة`
-                    : `${groupFilteredCrew.length} crew in this group`}
+                  {lbl(
+                    `${groupFilteredCrew.length} عضو طاقم في هذه المجموعة`,
+                    `${groupFilteredCrew.length} crew in this group`
+                  )}
                 </span>
               </div>
 
@@ -693,12 +702,11 @@ export function RosterModule({
                 >
                   <Shield className="w-3 h-3 text-emerald-500" />
                   {activeGroup.visibility === "all"
-                    ? isAr
-                      ? "متاحة للجميع"
-                      : "Public access"
-                    : isAr
-                    ? `صلاحية: ${(activeGroup.viewRoles || []).join(", ") || "مخصصة"}`
-                    : `Access: ${(activeGroup.viewRoles || []).join(", ")}`}
+                    ? lbl("متاحة للجميع", "Public access")
+                    : lbl(
+                        `صلاحية: ${(activeGroup.viewRoles || []).join(", ") || "مخصصة"}`,
+                        `Access: ${(activeGroup.viewRoles || []).join(", ")}`
+                      )}
                 </span>
 
                 {canEditCurrentGroup && (
@@ -713,7 +721,7 @@ export function RosterModule({
                     }}
                   >
                     <Edit className="w-3 h-3" />
-                    {isAr ? "تعديل الصلاحيات" : "Edit Access"}
+                    {lbl("تعديل الصلاحيات", "Edit Access")}
                   </button>
                 )}
               </div>
@@ -782,9 +790,7 @@ export function RosterModule({
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder={
-                  isAr ? "بحث في الطاقم..." : t.search || "Search crew..."
-                }
+                placeholder={lbl("بحث في الطاقم...", t.search || "Search crew...")}
                 className="ps-9 pe-3 py-2 border rounded-lg text-xs outline-none w-48"
                 style={{
                   backgroundColor: "var(--bg-app)",
@@ -805,7 +811,7 @@ export function RosterModule({
               }}
             >
               <option value="">
-                {isAr ? "كافة أفراد هذه المجموعة" : t.allCrew}
+                {lbl("كافة أفراد هذه المجموعة", t.allCrew || "All Group Crew")}
               </option>
               {groupFilteredCrew.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -854,6 +860,27 @@ export function RosterModule({
               </button>
             </div>
 
+            {(can("roster.create") || can("roster.edit")) && canEditCurrentGroup && (
+              <button
+                type="button"
+                onClick={() => setAutoRosterOpen(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white transition hover:opacity-90 whitespace-nowrap shadow-xs"
+                style={{ backgroundColor: "var(--brand-primary)" }}
+                title={lbl(
+                  "توزيع الطاقم أوتوماتيكياً حسب لوائح الطيران EASA ORO.FTL",
+                  "Auto-distribute crew according to EASA ORO.FTL rules"
+                )}
+              >
+                <Wand2 className="w-3.5 h-3.5" />
+                <span>
+                  {lbl(
+                    "توزيع أوتوماتيكي (لوائح الطيران)",
+                    "Auto-Distribute (FTL)"
+                  )}
+                </span>
+              </button>
+            )}
+
             <button
               onClick={() => window.print()}
               className="flex items-center gap-1 px-3 py-1.5 rounded text-xs font-bold transition hover:opacity-80"
@@ -877,7 +904,7 @@ export function RosterModule({
                 <div className="text-[10px] font-bold uppercase opacity-80 flex items-center gap-1">
                   <span>{v.icon}</span>
                   <span className="truncate">
-                    {lang === "ar" ? v.label_ar : v.label_en}
+                    {lbl(v.label_ar, v.label_en)}
                   </span>
                 </div>
                 <div className="text-xl font-bold font-mono tabular-nums mt-0.5">
@@ -914,7 +941,7 @@ export function RosterModule({
                     >
                       <div className="flex items-center gap-1.5">
                         <Users className="w-4 h-4 text-sky-500" />
-                        <span>{isAr ? "عضو الطاقم" : t.crew}</span>
+                        <span>{lbl("عضو الطاقم", t.crew || "Crew")}</span>
                         <span
                           className="text-[10px] font-mono px-1.5 py-0.5 rounded"
                           style={{
@@ -970,9 +997,10 @@ export function RosterModule({
                         <div className="flex flex-col items-center justify-center gap-2">
                           <Users className="w-8 h-8 opacity-40" />
                           <p className="font-semibold">
-                            {isAr
-                              ? "لا يوجد أفراد طاقم في هذه المجموعة أو مطابقة للبحث"
-                              : t.noCrewMembers}
+                            {lbl(
+                              "لا يوجد أفراد طاقم في هذه المجموعة أو مطابقة للبحث",
+                              t.noCrewMembers || "No crew members in this group"
+                            )}
                           </p>
                           {canManageGroups && activeGroup && (
                             <button
@@ -983,9 +1011,10 @@ export function RosterModule({
                                 backgroundColor: "var(--brand-primary)",
                               }}
                             >
-                              {isAr
-                                ? "تعديل وظائف وأعضاء هذه المجموعة"
-                                : "Edit Group Membership"}
+                              {lbl(
+                                "تعديل وظائف وأعضاء هذه المجموعة",
+                                "Edit Group Membership"
+                              )}
                             </button>
                           )}
                         </div>
@@ -1075,11 +1104,7 @@ export function RosterModule({
                                 <button
                                   onClick={() => openNew(c.id, d)}
                                   className="w-full py-1 text-slate-400 hover:text-sky-600 rounded text-base transition hover:bg-slate-500/10 font-mono"
-                                  title={
-                                    isAr
-                                      ? "إضافة واجب للروستر"
-                                      : "Add roster duty"
-                                  }
+                                  title={lbl("إضافة واجب للروستر", "Add roster duty")}
                                 >
                                   +
                                 </button>
@@ -1144,12 +1169,8 @@ export function RosterModule({
                 <CalendarDays className="w-5 h-5 text-sky-500" />
                 <span>
                   {editing === "new"
-                    ? isAr
-                      ? "إضافة واجب جديد للروستر"
-                      : t.addRoster
-                    : isAr
-                    ? "تعديل واجب الروستر"
-                    : t.editRoster}
+                    ? lbl("إضافة واجب جديد للروستر", t.addRoster || "Add Roster Duty")
+                    : lbl("تعديل واجب الروستر", t.editRoster || "Edit Roster Duty")}
                 </span>
               </h3>
               <button
@@ -1170,7 +1191,7 @@ export function RosterModule({
                   className="text-xs font-bold block"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  {isAr ? "عضو الطاقم" : t.crew}
+                  {lbl("عضو الطاقم", t.crew || "Crew")}
                 </label>
                 <input
                   value={draft.crewName || ""}
@@ -1189,7 +1210,7 @@ export function RosterModule({
                   className="text-xs font-bold block"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  {isAr ? "التاريخ" : t.date}
+                  {lbl("التاريخ", t.date || "Date")}
                 </label>
                 <input
                   type="date"
@@ -1209,7 +1230,7 @@ export function RosterModule({
                   className="text-xs font-bold block"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  {isAr ? "نوع الواجب (Duty Type)" : t.type}
+                  {lbl("نوع الواجب (Duty Type)", t.type || "Duty Type")}
                 </label>
                 <select
                   value={draft.type || "FLIGHT"}
@@ -1223,7 +1244,7 @@ export function RosterModule({
                 >
                   {Object.entries(ROSTER_TYPES).map(([k, v]) => (
                     <option key={k} value={k}>
-                      {v.icon} {lang === "ar" ? v.label_ar : v.label_en}
+                      {v.icon} {lbl(v.label_ar, v.label_en)}
                     </option>
                   ))}
                 </select>
@@ -1235,7 +1256,7 @@ export function RosterModule({
                     className="text-xs font-bold block"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    {isAr ? "وقت البدء (UTC)" : t.startTime}
+                    {lbl("وقت البدء (UTC)", t.startTime || "Start Time (UTC)")}
                   </label>
                   <input
                     type="time"
@@ -1256,7 +1277,7 @@ export function RosterModule({
                     className="text-xs font-bold block"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    {isAr ? "وقت الانتهاء (UTC)" : t.endTime}
+                    {lbl("وقت الانتهاء (UTC)", t.endTime || "End Time (UTC)")}
                   </label>
                   <input
                     type="time"
@@ -1279,7 +1300,7 @@ export function RosterModule({
                   className="text-xs font-bold block"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  {isAr ? "ملاحظات وتفاصيل الواجب" : t.notes}
+                  {lbl("ملاحظات وتفاصيل الواجب", t.notes || "Notes")}
                 </label>
                 <textarea
                   value={draft.notes || ""}
@@ -1287,11 +1308,10 @@ export function RosterModule({
                     setDraft({ ...draft, notes: e.target.value })
                   }
                   rows="2"
-                  placeholder={
-                    isAr
-                      ? "رقم الرحلة، قطاع الرحلة، أو تعليمات خاصة..."
-                      : "Flight numbers, route, or special remarks..."
-                  }
+                  placeholder={lbl(
+                    "رقم الرحلة، قطاع الرحلة، أو تعليمات خاصة...",
+                    "Flight numbers, route, or special remarks..."
+                  )}
                   className="w-full mt-1 px-3 py-2 border rounded-lg text-xs outline-none"
                   style={{
                     backgroundColor: "var(--bg-app)",
@@ -1312,7 +1332,7 @@ export function RosterModule({
                   onClick={() => remove(draft.id)}
                   className="px-4 py-2 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-bold border border-rose-500/25 transition me-auto"
                 >
-                  {isAr ? "حذف الواجب" : t.delete}
+                  {lbl("حذف الواجب", t.delete || "Delete")}
                 </button>
               )}
               <button
@@ -1359,7 +1379,24 @@ export function RosterModule({
         onUpdateGroup={updateGroup}
         onDeleteGroup={deleteGroup}
         onClose={() => setGroupsModalOpen(false)}
-        lang={lang}
+      />
+
+      {/* ═══════════════════════════════════════════════════════════
+       * EASA FTL AUTOMATIC ROSTER DISTRIBUTION MODAL
+       * ═══════════════════════════════════════════════════════════ */}
+      <AutoRosterModal
+        open={autoRosterOpen}
+        onClose={() => setAutoRosterOpen(false)}
+        crewList={groupFilteredCrew}
+        allRoster={roster}
+        setRoster={setRoster}
+        flights={flights}
+        standby={standby}
+        leave={leave}
+        activeGroup={activeGroup}
+        activeGroupId={activeGroupId}
+        currentDate={currentDate}
+        setSyncStatus={setSyncStatus}
       />
     </div>
   );

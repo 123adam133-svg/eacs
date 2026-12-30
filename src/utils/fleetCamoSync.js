@@ -3,6 +3,12 @@
  * Unifies aircraft records and attachments by registration (reg)
  * ═══════════════════════════════════════════════════════════ */
 import { fleetAPI, camoAPI } from "../api";
+import {
+  AIRCRAFT_FIELD_LABELS,
+  appendUpdateHistory,
+  computeRecordDiff,
+  mergeUpdateHistories,
+} from "./updateHistory";
 
 export function normalizeReg(reg) {
   return String(reg || "").trim().toUpperCase();
@@ -65,6 +71,7 @@ export function parseDocsList(raw) {
   }
   if (!Array.isArray(arr)) return [];
   return arr
+    .filter((item) => !(item && typeof item === "object" && item.__aeroMeta === true))
     .map((item, idx) => normalizeDocItem(item, idx))
     .filter(Boolean);
 }
@@ -110,12 +117,33 @@ export function buildUnifiedFleetAndCamo(fleet = [], camoList = []) {
     new Set([...fleetByReg.keys(), ...camoByReg.keys()])
   );
 
+  const pickLatestAudit = (a, b) => {
+    const hist = mergeUpdateHistories(a?.updateHistory, b?.updateHistory);
+    const tA = a?.lastUpdatedAt ? String(a.lastUpdatedAt) : "";
+    const tB = b?.lastUpdatedAt ? String(b.lastUpdatedAt) : "";
+    const newer = tB && (!tA || tB > tA) ? b : a;
+    const latestHist = hist[0];
+    return {
+      updateHistory: hist,
+      lastUpdatedAt:
+        newer?.lastUpdatedAt || latestHist?.timestamp || a?.lastUpdatedAt || b?.lastUpdatedAt || "",
+      lastUpdatedBy:
+        newer?.lastUpdatedBy || latestHist?.updatedByName || a?.lastUpdatedBy || b?.lastUpdatedBy || b?.updatedBy || "",
+      lastUpdatedByUsername:
+        newer?.lastUpdatedByUsername || latestHist?.updatedByUsername || a?.lastUpdatedByUsername || b?.lastUpdatedByUsername || "",
+      lastUpdatedSource:
+        newer?.lastUpdatedSource || latestHist?.sourceModule || a?.lastUpdatedSource || b?.lastUpdatedSource || "",
+    };
+  };
+
   const unifiedFleet = allRegs.map((regKey) => {
     const f = fleetByReg.get(regKey);
     const c = camoByReg.get(regKey);
     const mergedDocs = mergeDocsLists(f?.attachments, c?.attachments);
+    const audit = pickLatestAudit(f, c);
 
     return {
+      ...(c || {}),
       ...(f || {}),
       id: f?.id || `camo_virtual_${c?.id || regKey}`,
       _fleetId: f?.id || null,
@@ -129,17 +157,48 @@ export function buildUnifiedFleetAndCamo(fleet = [], camoList = []) {
       lastCheck:
         (f?.lastCheck ? String(f.lastCheck).slice(0, 10) : "") ||
         (c?.lastCheckDate ? String(c.lastCheckDate).slice(0, 10) : ""),
+      lastCheckType: f?.lastCheckType || c?.lastCheckType || "A",
       nextCheck:
         (f?.nextCheck ? String(f.nextCheck).slice(0, 10) : "") ||
         (c?.nextCheckDate ? String(c.nextCheckDate).slice(0, 10) : ""),
-      coaExpiry: c?.coaExpiry ? String(c.coaExpiry).slice(0, 10) : "",
-      insuranceExpiry: c?.insuranceExpiry
-        ? String(c.insuranceExpiry).slice(0, 10)
-        : "",
-      noiseCertExpiry: c?.noiseCertExpiry
-        ? String(c.noiseCertExpiry).slice(0, 10)
-        : "",
+      nextCheckType: f?.nextCheckType || c?.nextCheckType || "A",
+      coaExpiry:
+        (f?.coaExpiry ? String(f.coaExpiry).slice(0, 10) : "") ||
+        (c?.coaExpiry ? String(c.coaExpiry).slice(0, 10) : ""),
+      insuranceExpiry:
+        (f?.insuranceExpiry ? String(f.insuranceExpiry).slice(0, 10) : "") ||
+        (c?.insuranceExpiry ? String(c.insuranceExpiry).slice(0, 10) : ""),
+      noiseCertExpiry:
+        (f?.noiseCertExpiry ? String(f.noiseCertExpiry).slice(0, 10) : "") ||
+        (c?.noiseCertExpiry ? String(c.noiseCertExpiry).slice(0, 10) : ""),
+      arcExpiry:
+        (f?.arcExpiry ? String(f.arcExpiry).slice(0, 10) : "") ||
+        (c?.arcExpiry ? String(c.arcExpiry).slice(0, 10) : ""),
+      radioLicenseExpiry:
+        (f?.radioLicenseExpiry ? String(f.radioLicenseExpiry).slice(0, 10) : "") ||
+        (c?.radioLicenseExpiry ? String(c.radioLicenseExpiry).slice(0, 10) : ""),
+      icaoCode: f?.icaoCode || c?.icaoCode || "",
+      manufacturer: f?.manufacturer || c?.manufacturer || "",
+      msn: f?.msn || f?.serialNo || c?.msn || c?.serialNo || "",
+      yearBuilt: f?.yearBuilt || c?.yearBuilt || "",
+      homeBase: f?.homeBase || c?.homeBase || "",
+      maxPax: f?.maxPax || c?.maxPax || "",
+      rangeNm: f?.rangeNm || c?.rangeNm || "",
+      mtowKg: f?.mtowKg || c?.mtowKg || "",
+      fuelCapacity: f?.fuelCapacity || c?.fuelCapacity || "",
+      cruiseSpeed: f?.cruiseSpeed || c?.cruiseSpeed || "",
+      operatorName: f?.operatorName || c?.operatorName || "",
+      engine1Hours: f?.engine1Hours ?? c?.engine1Hours ?? 0,
+      engine1Cycles: f?.engine1Cycles ?? c?.engine1Cycles ?? 0,
+      engine2Hours: f?.engine2Hours ?? c?.engine2Hours ?? 0,
+      engine2Cycles: f?.engine2Cycles ?? c?.engine2Cycles ?? 0,
+      apuHours: f?.apuHours ?? c?.apuHours ?? 0,
+      apuCycles: f?.apuCycles ?? c?.apuCycles ?? 0,
+      llpHours: f?.llpHours ?? c?.llpHours ?? 0,
+      llpCycles: f?.llpCycles ?? c?.llpCycles ?? 0,
+      notes: f?.notes || c?.notes || "",
       attachments: mergedDocs,
+      ...audit,
     };
   });
 
@@ -147,8 +206,10 @@ export function buildUnifiedFleetAndCamo(fleet = [], camoList = []) {
     const c = camoByReg.get(regKey);
     const f = fleetByReg.get(regKey);
     const mergedDocs = mergeDocsLists(c?.attachments, f?.attachments);
+    const audit = pickLatestAudit(c, f);
 
     return {
+      ...(f || {}),
       ...(c || {}),
       id: c?.id || `fleet_virtual_${f?.id || regKey}`,
       _camoId: c?.id || null,
@@ -162,31 +223,57 @@ export function buildUnifiedFleetAndCamo(fleet = [], camoList = []) {
       lastCheckDate:
         (c?.lastCheckDate ? String(c.lastCheckDate).slice(0, 10) : "") ||
         (f?.lastCheck ? String(f.lastCheck).slice(0, 10) : ""),
-      lastCheckType: c?.lastCheckType || "A",
+      lastCheck:
+        (f?.lastCheck ? String(f.lastCheck).slice(0, 10) : "") ||
+        (c?.lastCheckDate ? String(c.lastCheckDate).slice(0, 10) : ""),
+      lastCheckType: c?.lastCheckType || f?.lastCheckType || "A",
       nextCheckDate:
         (c?.nextCheckDate ? String(c.nextCheckDate).slice(0, 10) : "") ||
         (f?.nextCheck ? String(f.nextCheck).slice(0, 10) : ""),
-      nextCheckType: c?.nextCheckType || "A",
-      coaExpiry: c?.coaExpiry ? String(c.coaExpiry).slice(0, 10) : "",
-      insuranceExpiry: c?.insuranceExpiry
-        ? String(c.insuranceExpiry).slice(0, 10)
-        : "",
-      noiseCertExpiry: c?.noiseCertExpiry
-        ? String(c.noiseCertExpiry).slice(0, 10)
-        : "",
-      engine1Hours: c?.engine1Hours ?? 0,
-      engine1Cycles: c?.engine1Cycles ?? 0,
-      engine2Hours: c?.engine2Hours ?? 0,
-      engine2Cycles: c?.engine2Cycles ?? 0,
-      apuHours: c?.apuHours ?? 0,
-      apuCycles: c?.apuCycles ?? 0,
-      llpHours: c?.llpHours ?? 0,
-      llpCycles: c?.llpCycles ?? 0,
+      nextCheck:
+        (f?.nextCheck ? String(f.nextCheck).slice(0, 10) : "") ||
+        (c?.nextCheckDate ? String(c.nextCheckDate).slice(0, 10) : ""),
+      nextCheckType: c?.nextCheckType || f?.nextCheckType || "A",
+      coaExpiry:
+        (c?.coaExpiry ? String(c.coaExpiry).slice(0, 10) : "") ||
+        (f?.coaExpiry ? String(f.coaExpiry).slice(0, 10) : ""),
+      insuranceExpiry:
+        (c?.insuranceExpiry ? String(c.insuranceExpiry).slice(0, 10) : "") ||
+        (f?.insuranceExpiry ? String(f.insuranceExpiry).slice(0, 10) : ""),
+      noiseCertExpiry:
+        (c?.noiseCertExpiry ? String(c.noiseCertExpiry).slice(0, 10) : "") ||
+        (f?.noiseCertExpiry ? String(f.noiseCertExpiry).slice(0, 10) : ""),
+      arcExpiry:
+        (f?.arcExpiry ? String(f.arcExpiry).slice(0, 10) : "") ||
+        (c?.arcExpiry ? String(c.arcExpiry).slice(0, 10) : ""),
+      radioLicenseExpiry:
+        (f?.radioLicenseExpiry ? String(f.radioLicenseExpiry).slice(0, 10) : "") ||
+        (c?.radioLicenseExpiry ? String(c.radioLicenseExpiry).slice(0, 10) : ""),
+      icaoCode: c?.icaoCode || f?.icaoCode || "",
+      manufacturer: c?.manufacturer || f?.manufacturer || "",
+      msn: c?.msn || c?.serialNo || f?.msn || f?.serialNo || "",
+      yearBuilt: c?.yearBuilt || f?.yearBuilt || "",
+      homeBase: c?.homeBase || f?.homeBase || "",
+      maxPax: c?.maxPax || f?.maxPax || "",
+      rangeNm: c?.rangeNm || f?.rangeNm || "",
+      mtowKg: c?.mtowKg || f?.mtowKg || "",
+      fuelCapacity: c?.fuelCapacity || f?.fuelCapacity || "",
+      cruiseSpeed: c?.cruiseSpeed || f?.cruiseSpeed || "",
+      operatorName: c?.operatorName || f?.operatorName || "",
+      engine1Hours: c?.engine1Hours ?? f?.engine1Hours ?? 0,
+      engine1Cycles: c?.engine1Cycles ?? f?.engine1Cycles ?? 0,
+      engine2Hours: c?.engine2Hours ?? f?.engine2Hours ?? 0,
+      engine2Cycles: c?.engine2Cycles ?? f?.engine2Cycles ?? 0,
+      apuHours: c?.apuHours ?? f?.apuHours ?? 0,
+      apuCycles: c?.apuCycles ?? f?.apuCycles ?? 0,
+      llpHours: c?.llpHours ?? f?.llpHours ?? 0,
+      llpCycles: c?.llpCycles ?? f?.llpCycles ?? 0,
       adCompliance: c?.adCompliance || [],
       sbCompliance: c?.sbCompliance || [],
       damageList: c?.damageList || [],
-      notes: c?.notes || "",
+      notes: c?.notes || f?.notes || "",
       attachments: mergedDocs,
+      ...audit,
     };
   });
 
@@ -205,6 +292,7 @@ export async function saveAircraftFromFleet({
   camoList,
   setCamoList,
   userName = "",
+  updateContext = null,
 }) {
   const regClean = String(draft.reg || "").trim().toUpperCase();
   const lookupKey = normalizeReg(beforeReg || regClean);
@@ -227,15 +315,98 @@ export async function saveAircraftFromFleet({
       mergeDocsLists(existingFleet?.attachments, existingCamo?.attachments)
   );
 
-  const fleetPayload = {
+  const mergedPrevHistory = mergeUpdateHistories(
+    existingFleet?.updateHistory,
+    existingCamo?.updateHistory
+  );
+
+  const lastCheckVal = draft.lastCheck || draft.lastCheckDate || existingFleet?.lastCheck || existingCamo?.lastCheckDate || "";
+  const nextCheckVal = draft.nextCheck || draft.nextCheckDate || existingFleet?.nextCheck || existingCamo?.nextCheckDate || "";
+
+  const fleetPayloadBase = {
+    ...(existingFleet || {}),
     reg: regClean,
-    type: draft.type || existingCamo?.type || "",
+    type: draft.type ?? existingFleet?.type ?? existingCamo?.type ?? "",
+    icaoCode: draft.icaoCode ?? existingFleet?.icaoCode ?? existingCamo?.icaoCode ?? "",
+    manufacturer: draft.manufacturer ?? existingFleet?.manufacturer ?? existingCamo?.manufacturer ?? "",
+    msn: draft.msn ?? existingFleet?.msn ?? existingCamo?.msn ?? existingCamo?.serialNo ?? "",
+    yearBuilt: draft.yearBuilt ?? existingFleet?.yearBuilt ?? existingCamo?.yearBuilt ?? "",
+    homeBase: draft.homeBase ?? existingFleet?.homeBase ?? existingCamo?.homeBase ?? "",
+    maxPax: draft.maxPax ?? existingFleet?.maxPax ?? existingCamo?.maxPax ?? "",
+    rangeNm: draft.rangeNm ?? existingFleet?.rangeNm ?? existingCamo?.rangeNm ?? "",
+    mtowKg: draft.mtowKg ?? existingFleet?.mtowKg ?? existingCamo?.mtowKg ?? "",
+    fuelCapacity: draft.fuelCapacity ?? existingFleet?.fuelCapacity ?? existingCamo?.fuelCapacity ?? "",
+    cruiseSpeed: draft.cruiseSpeed ?? existingFleet?.cruiseSpeed ?? existingCamo?.cruiseSpeed ?? "",
+    operatorName: draft.operatorName ?? existingFleet?.operatorName ?? existingCamo?.operatorName ?? "",
+    coaExpiry: draft.coaExpiry ?? existingFleet?.coaExpiry ?? existingCamo?.coaExpiry ?? "",
+    insuranceExpiry: draft.insuranceExpiry ?? existingFleet?.insuranceExpiry ?? existingCamo?.insuranceExpiry ?? "",
+    noiseCertExpiry: draft.noiseCertExpiry ?? existingFleet?.noiseCertExpiry ?? existingCamo?.noiseCertExpiry ?? "",
+    arcExpiry: draft.arcExpiry ?? existingFleet?.arcExpiry ?? existingCamo?.arcExpiry ?? "",
+    radioLicenseExpiry: draft.radioLicenseExpiry ?? existingFleet?.radioLicenseExpiry ?? existingCamo?.radioLicenseExpiry ?? "",
+    notes: draft.notes ?? existingFleet?.notes ?? existingCamo?.notes ?? "",
     status: draft.status || "AIRWORTHY",
     tah: Number(draft.tah) || 0,
     tac: Number(draft.tac) || 0,
-    lastCheck: draft.lastCheck || "",
-    nextCheck: draft.nextCheck || "",
+    lastCheck: lastCheckVal,
+    nextCheck: nextCheckVal,
+    lastCheckType: draft.lastCheckType ?? existingFleet?.lastCheckType ?? existingCamo?.lastCheckType ?? "A",
+    nextCheckType: draft.nextCheckType ?? existingFleet?.nextCheckType ?? existingCamo?.nextCheckType ?? "A",
+    engine1Hours: Number(draft.engine1Hours ?? existingFleet?.engine1Hours ?? existingCamo?.engine1Hours ?? 0) || 0,
+    engine1Cycles: Number(draft.engine1Cycles ?? existingFleet?.engine1Cycles ?? existingCamo?.engine1Cycles ?? 0) || 0,
+    engine2Hours: Number(draft.engine2Hours ?? existingFleet?.engine2Hours ?? existingCamo?.engine2Hours ?? 0) || 0,
+    engine2Cycles: Number(draft.engine2Cycles ?? existingFleet?.engine2Cycles ?? existingCamo?.engine2Cycles ?? 0) || 0,
+    apuHours: Number(draft.apuHours ?? existingFleet?.apuHours ?? existingCamo?.apuHours ?? 0) || 0,
+    apuCycles: Number(draft.apuCycles ?? existingFleet?.apuCycles ?? existingCamo?.apuCycles ?? 0) || 0,
+    llpHours: Number(draft.llpHours ?? existingFleet?.llpHours ?? existingCamo?.llpHours ?? 0) || 0,
+    llpCycles: Number(draft.llpCycles ?? existingFleet?.llpCycles ?? existingCamo?.llpCycles ?? 0) || 0,
     attachments: docs,
+  };
+
+  const actorUser = updateContext?.user || (userName ? { fullName: userName } : null);
+  const sourceMod = updateContext?.sourceModule || "Settings:Fleet";
+  const changes = isNew
+    ? []
+    : computeRecordDiff(
+        { ...(existingCamo || {}), ...(existingFleet || {}) },
+        fleetPayloadBase,
+        AIRCRAFT_FIELD_LABELS
+      );
+
+  const shouldLogHistory =
+    isNew || changes.length > 0 || Boolean(updateContext?.reason?.trim());
+  const historyPack = shouldLogHistory
+    ? {
+        ...appendUpdateHistory({
+          existingHistory: mergedPrevHistory,
+          user: actorUser,
+          sourceModule: sourceMod,
+          reason: updateContext?.reason || "",
+          changes,
+          actionType: isNew ? "CREATE" : "UPDATE",
+          noteAr: isNew ? "تسجيل طائرة جديدة بالمنظومة" : "",
+          noteEn: isNew ? "Registered new aircraft" : "",
+        }).metaFields,
+        lastUpdatedSource: sourceMod,
+      }
+    : {
+        updateHistory: mergedPrevHistory,
+        lastUpdatedAt: existingFleet?.lastUpdatedAt || existingCamo?.lastUpdatedAt || new Date().toISOString(),
+        lastUpdatedBy:
+          actorUser?.fullName ||
+          existingFleet?.lastUpdatedBy ||
+          existingCamo?.lastUpdatedBy ||
+          userName,
+        lastUpdatedByUsername:
+          actorUser?.username ||
+          existingFleet?.lastUpdatedByUsername ||
+          existingCamo?.lastUpdatedByUsername ||
+          "",
+        lastUpdatedSource: sourceMod,
+      };
+
+  const fleetPayload = {
+    ...fleetPayloadBase,
+    ...historyPack,
   };
 
   let savedFleetId = existingFleet?.id;
@@ -250,20 +421,41 @@ export async function saveAircraftFromFleet({
     ...(existingCamo || {}),
     reg: regClean,
     type: fleetPayload.type,
-    status: fleetPayload.status === "GROUNDED" ? "GROUNDED" : "AIRWORTHY",
+    icaoCode: fleetPayload.icaoCode,
+    manufacturer: fleetPayload.manufacturer,
+    msn: fleetPayload.msn,
+    yearBuilt: fleetPayload.yearBuilt,
+    homeBase: fleetPayload.homeBase,
+    maxPax: fleetPayload.maxPax,
+    rangeNm: fleetPayload.rangeNm,
+    mtowKg: fleetPayload.mtowKg,
+    fuelCapacity: fleetPayload.fuelCapacity,
+    cruiseSpeed: fleetPayload.cruiseSpeed,
+    operatorName: fleetPayload.operatorName,
+    status: fleetPayload.status || "AIRWORTHY",
     tah: fleetPayload.tah,
     tac: fleetPayload.tac,
-    lastCheckDate: fleetPayload.lastCheck || existingCamo?.lastCheckDate || "",
-    lastCheckType: existingCamo?.lastCheckType || "A",
-    nextCheckDate: fleetPayload.nextCheck || existingCamo?.nextCheckDate || "",
-    nextCheckType: existingCamo?.nextCheckType || "A",
-    coaExpiry: draft.coaExpiry ?? existingCamo?.coaExpiry ?? "",
-    insuranceExpiry:
-      draft.insuranceExpiry ?? existingCamo?.insuranceExpiry ?? "",
-    noiseCertExpiry:
-      draft.noiseCertExpiry ?? existingCamo?.noiseCertExpiry ?? "",
+    lastCheckDate: lastCheckVal,
+    lastCheckType: fleetPayload.lastCheckType,
+    nextCheckDate: nextCheckVal,
+    nextCheckType: fleetPayload.nextCheckType,
+    coaExpiry: fleetPayload.coaExpiry,
+    insuranceExpiry: fleetPayload.insuranceExpiry,
+    noiseCertExpiry: fleetPayload.noiseCertExpiry,
+    arcExpiry: fleetPayload.arcExpiry,
+    radioLicenseExpiry: fleetPayload.radioLicenseExpiry,
+    engine1Hours: fleetPayload.engine1Hours,
+    engine1Cycles: fleetPayload.engine1Cycles,
+    engine2Hours: fleetPayload.engine2Hours,
+    engine2Cycles: fleetPayload.engine2Cycles,
+    apuHours: fleetPayload.apuHours,
+    apuCycles: fleetPayload.apuCycles,
+    llpHours: fleetPayload.llpHours,
+    llpCycles: fleetPayload.llpCycles,
+    notes: fleetPayload.notes,
     attachments: docs,
-    updatedBy: userName,
+    updatedBy: historyPack.lastUpdatedBy || userName,
+    ...historyPack,
   };
 
   let savedCamoId = existingCamo?.id;
@@ -309,7 +501,7 @@ export async function saveAircraftFromFleet({
 }
 
 /**
- * Save aircraft from CAMO view -> updates BOTH CAMO and Fleet
+ * Save aircraft from CAMO view -> updates BOTH CAMO and Fleet (Settings)
  */
 export async function saveAircraftFromCamo({
   draft,
@@ -320,6 +512,7 @@ export async function saveAircraftFromCamo({
   camoList,
   setCamoList,
   userName = "",
+  updateContext = null,
 }) {
   const regClean = String(draft.reg || "").trim().toUpperCase();
   const lookupKey = normalizeReg(beforeReg || regClean);
@@ -342,14 +535,79 @@ export async function saveAircraftFromCamo({
       mergeDocsLists(existingCamo?.attachments, existingFleet?.attachments)
   );
 
-  const camoPayload = {
+  const mergedPrevHistory = mergeUpdateHistories(
+    existingCamo?.updateHistory,
+    existingFleet?.updateHistory
+  );
+
+  const lastCheckVal =
+    draft.lastCheckDate || draft.lastCheck || existingCamo?.lastCheckDate || existingFleet?.lastCheck || "";
+  const nextCheckVal =
+    draft.nextCheckDate || draft.nextCheck || existingCamo?.nextCheckDate || existingFleet?.nextCheck || "";
+
+  const camoPayloadBase = {
+    ...(existingFleet || {}),
     ...(existingCamo || {}),
     ...draft,
     reg: regClean,
+    lastCheckDate: lastCheckVal,
+    lastCheck: lastCheckVal,
+    nextCheckDate: nextCheckVal,
+    nextCheck: nextCheckVal,
     tah: Number(draft.tah) || 0,
     tac: Number(draft.tac) || 0,
+    engine1Hours: Number(draft.engine1Hours ?? existingCamo?.engine1Hours ?? 0) || 0,
+    engine1Cycles: Number(draft.engine1Cycles ?? existingCamo?.engine1Cycles ?? 0) || 0,
+    engine2Hours: Number(draft.engine2Hours ?? existingCamo?.engine2Hours ?? 0) || 0,
+    engine2Cycles: Number(draft.engine2Cycles ?? existingCamo?.engine2Cycles ?? 0) || 0,
+    apuHours: Number(draft.apuHours ?? existingCamo?.apuHours ?? 0) || 0,
+    apuCycles: Number(draft.apuCycles ?? existingCamo?.apuCycles ?? 0) || 0,
+    llpHours: Number(draft.llpHours ?? existingCamo?.llpHours ?? 0) || 0,
+    llpCycles: Number(draft.llpCycles ?? existingCamo?.llpCycles ?? 0) || 0,
     attachments: docs,
-    updatedBy: userName,
+  };
+
+  const actorUser = updateContext?.user || (userName ? { fullName: userName } : null);
+  const sourceMod = updateContext?.sourceModule || "CAMO";
+  const changes = computeRecordDiff(
+    { ...(existingFleet || {}), ...(existingCamo || {}) },
+    camoPayloadBase,
+    AIRCRAFT_FIELD_LABELS
+  );
+  const shouldLogHistory =
+    isNew || changes.length > 0 || Boolean(updateContext?.reason?.trim());
+  const historyPack = shouldLogHistory
+    ? {
+        ...appendUpdateHistory({
+          existingHistory: mergedPrevHistory,
+          user: actorUser,
+          sourceModule: sourceMod,
+          reason: updateContext?.reason || "",
+          changes,
+          actionType: isNew ? "CREATE" : "UPDATE",
+        }).metaFields,
+        lastUpdatedSource: sourceMod,
+      }
+    : {
+        updateHistory: mergedPrevHistory,
+        lastUpdatedAt: existingCamo?.lastUpdatedAt || existingFleet?.lastUpdatedAt || new Date().toISOString(),
+        lastUpdatedBy:
+          actorUser?.fullName ||
+          existingCamo?.lastUpdatedBy ||
+          existingFleet?.lastUpdatedBy ||
+          userName,
+        lastUpdatedByUsername:
+          actorUser?.username ||
+          existingCamo?.lastUpdatedByUsername ||
+          existingFleet?.lastUpdatedByUsername ||
+          "",
+        lastUpdatedSource: sourceMod,
+      };
+
+  const camoPayload = {
+    ...camoPayloadBase,
+    updatedBy: historyPack.lastUpdatedBy || userName,
+    ...historyPack,
   };
 
   let savedCamoId = existingCamo?.id;
@@ -360,23 +618,44 @@ export async function saveAircraftFromCamo({
     savedCamoId = createdCamo.id;
   }
 
-  const fleetStatus =
-    camoPayload.status === "GROUNDED"
-      ? "GROUNDED"
-      : existingFleet?.status && existingFleet.status !== "GROUNDED"
-      ? existingFleet.status
-      : "AIRWORTHY";
-
   const fleetPayload = {
     ...(existingFleet || {}),
     reg: regClean,
     type: camoPayload.type || existingFleet?.type || "",
-    status: fleetStatus,
+    icaoCode: camoPayload.icaoCode ?? existingFleet?.icaoCode ?? "",
+    manufacturer: camoPayload.manufacturer ?? existingFleet?.manufacturer ?? "",
+    msn: camoPayload.msn ?? existingFleet?.msn ?? "",
+    yearBuilt: camoPayload.yearBuilt ?? existingFleet?.yearBuilt ?? "",
+    homeBase: camoPayload.homeBase ?? existingFleet?.homeBase ?? "",
+    maxPax: camoPayload.maxPax ?? existingFleet?.maxPax ?? "",
+    rangeNm: camoPayload.rangeNm ?? existingFleet?.rangeNm ?? "",
+    mtowKg: camoPayload.mtowKg ?? existingFleet?.mtowKg ?? "",
+    fuelCapacity: camoPayload.fuelCapacity ?? existingFleet?.fuelCapacity ?? "",
+    cruiseSpeed: camoPayload.cruiseSpeed ?? existingFleet?.cruiseSpeed ?? "",
+    operatorName: camoPayload.operatorName ?? existingFleet?.operatorName ?? "",
+    status: camoPayload.status || existingFleet?.status || "AIRWORTHY",
     tah: camoPayload.tah,
     tac: camoPayload.tac,
-    lastCheck: camoPayload.lastCheckDate || existingFleet?.lastCheck || "",
-    nextCheck: camoPayload.nextCheckDate || existingFleet?.nextCheck || "",
+    lastCheck: lastCheckVal,
+    nextCheck: nextCheckVal,
+    lastCheckType: camoPayload.lastCheckType || existingFleet?.lastCheckType || "A",
+    nextCheckType: camoPayload.nextCheckType || existingFleet?.nextCheckType || "A",
+    coaExpiry: camoPayload.coaExpiry ?? existingFleet?.coaExpiry ?? "",
+    insuranceExpiry: camoPayload.insuranceExpiry ?? existingFleet?.insuranceExpiry ?? "",
+    noiseCertExpiry: camoPayload.noiseCertExpiry ?? existingFleet?.noiseCertExpiry ?? "",
+    arcExpiry: camoPayload.arcExpiry ?? existingFleet?.arcExpiry ?? "",
+    radioLicenseExpiry: camoPayload.radioLicenseExpiry ?? existingFleet?.radioLicenseExpiry ?? "",
+    engine1Hours: camoPayload.engine1Hours,
+    engine1Cycles: camoPayload.engine1Cycles,
+    engine2Hours: camoPayload.engine2Hours,
+    engine2Cycles: camoPayload.engine2Cycles,
+    apuHours: camoPayload.apuHours,
+    apuCycles: camoPayload.apuCycles,
+    llpHours: camoPayload.llpHours,
+    llpCycles: camoPayload.llpCycles,
+    notes: camoPayload.notes ?? existingFleet?.notes ?? "",
     attachments: docs,
+    ...historyPack,
   };
 
   let savedFleetId = existingFleet?.id;
@@ -434,6 +713,7 @@ export async function saveAircraftDocsBothWays({
   camoList,
   setCamoList,
   userName = "",
+  updateContext = null,
 }) {
   const regKey = normalizeReg(reg);
   if (!regKey) throw new Error("Aircraft registration is required");
@@ -451,7 +731,13 @@ export async function saveAircraftDocsBothWays({
       normalizeReg(c.reg) === regKey
   );
 
-  const fleetPayload = {
+  const mergedPrevHistory = mergeUpdateHistories(
+    existingFleet?.updateHistory,
+    existingCamo?.updateHistory
+  );
+
+  const fleetPayloadBase = {
+    ...(existingFleet || {}),
     reg: existingFleet?.reg || existingCamo?.reg || regKey,
     type: existingFleet?.type || existingCamo?.type || "",
     status: existingFleet?.status || existingCamo?.status || "AIRWORTHY",
@@ -461,7 +747,49 @@ export async function saveAircraftDocsBothWays({
       existingFleet?.lastCheck || existingCamo?.lastCheckDate || "",
     nextCheck:
       existingFleet?.nextCheck || existingCamo?.nextCheckDate || "",
+    ...(certDates?.coaExpiry !== undefined ? { coaExpiry: certDates.coaExpiry } : {}),
+    ...(certDates?.insuranceExpiry !== undefined ? { insuranceExpiry: certDates.insuranceExpiry } : {}),
+    ...(certDates?.noiseCertExpiry !== undefined ? { noiseCertExpiry: certDates.noiseCertExpiry } : {}),
     attachments: normalizedDocs,
+  };
+
+  const actorUser = updateContext?.user || (userName ? { fullName: userName } : null);
+  const changes = computeRecordDiff(
+    {
+      ...(existingCamo || {}),
+      ...(existingFleet || {}),
+      attachments: mergeDocsLists(existingFleet?.attachments, existingCamo?.attachments),
+    },
+    fleetPayloadBase,
+    AIRCRAFT_FIELD_LABELS
+  );
+  const sourceMod = updateContext?.sourceModule || "Documents & Certificates";
+  const historyPack =
+    changes.length > 0 || updateContext?.reason
+      ? {
+          ...appendUpdateHistory({
+            existingHistory: mergedPrevHistory,
+            user: actorUser,
+            sourceModule: sourceMod,
+            reason: updateContext?.reason || "",
+            changes,
+            actionType: "UPDATE",
+          }).metaFields,
+          lastUpdatedSource: sourceMod,
+        }
+      : {
+          updateHistory: mergedPrevHistory,
+          lastUpdatedAt: existingFleet?.lastUpdatedAt || existingCamo?.lastUpdatedAt || "",
+          lastUpdatedBy: existingFleet?.lastUpdatedBy || existingCamo?.lastUpdatedBy || userName,
+          lastUpdatedByUsername:
+            existingFleet?.lastUpdatedByUsername || existingCamo?.lastUpdatedByUsername || "",
+          lastUpdatedSource:
+            existingFleet?.lastUpdatedSource || existingCamo?.lastUpdatedSource || sourceMod,
+        };
+
+  const fleetPayload = {
+    ...fleetPayloadBase,
+    ...historyPack,
   };
 
   let savedFleetId = existingFleet?.id;
@@ -500,7 +828,8 @@ export async function saveAircraftDocsBothWays({
         ? certDates.noiseCertExpiry
         : existingCamo?.noiseCertExpiry || "",
     attachments: normalizedDocs,
-    updatedBy: userName,
+    updatedBy: historyPack.lastUpdatedBy || userName,
+    ...historyPack,
   };
 
   let savedCamoId = existingCamo?.id;

@@ -11,6 +11,13 @@
 import { buildPermitAutoData } from "./pdfFiller";
 import { PERMIT_FIELD_CATALOG } from "../config/permitCatalog";
 import { toDisplayImageUrl } from "../api";
+import { findAirport } from "../airports";
+import { findAirportDetails } from "./airportDatabase";
+import { getCountryFromAirport } from "../config/airportCountries";
+import { getPositionOptions } from "../config/constants";
+
+import { DATE_FORMAT_OPTIONS, formatDateWithPreset } from "./dateFormatPresets";
+export { DATE_FORMAT_OPTIONS, formatDateWithPreset };
 
 export const SYSTEM_DATA_CATALOG = [
   ...PERMIT_FIELD_CATALOG,
@@ -32,16 +39,53 @@ export const SYSTEM_DATA_CATALOG = [
   { key: "sectorsTableHtml", label: "Flight Sectors Table (HTML) / جدول قطاعات الرحلة", group: "Flight", auto: true, isHtml: true },
   { key: "permitsNotes", label: "Flight Permits Text / ملاحظات التصاريح", group: "Flight", auto: true },
   { key: "logoUrl", label: "Company Logo URL / رابط شعار الشركة", group: "Operator", auto: true },
+  { key: "jlCompanyHeader", label: "System Name (EN) / اسم المنظومة بالإنجليزية", group: "Operator", auto: true },
+  { key: "jlCompanyHeaderAr", label: "System Name (AR) / اسم المنظومة بالعربية", group: "Operator", auto: true },
   { key: "preparedBy", label: "Prepared By / أُعد بواسطة", group: "Operator", auto: true },
+  // Journey Log (LWA/FO/F03) Manual/Editable Primary Keys
+  { key: "tflNo", label: "TFL / Journey Log No / رقم سجل الرحلة", group: "Journey Log", auto: true },
+  { key: "acftType", label: "A/C Type / طراز الطائرة", group: "Journey Log", auto: true },
+  { key: "jlRemarks", label: "Journey Log Remarks / ملاحظات سجل الرحلة", group: "Journey Log", auto: true },
+  { key: "picSig", label: "PIC Signature / توقيع قائد الطائرة", group: "Journey Log", auto: false },
+  // Flight Permit & PPR Request (RQST) Fields
+  { key: "rqstPermitType", label: "Permit Type (LND / OVF / PPR) / نوع التصريح", group: "Permit", auto: true },
+  { key: "rqstTargetState", label: "CAA State / الدولة المخاطبة (مثال: EGYPT)", group: "Permit", auto: true },
+  { key: "rqstSpareAcft", label: "Spare Aircraft Registration / الطائرة الاحتياطية", group: "Aircraft", auto: false },
+  { key: "out_dep", label: "Outbound Departure A/D / مطار مغادرة الذهاب", group: "Flight", auto: true },
+  { key: "out_std", label: "Outbound STD (DTG) / موعد مغادرة الذهاب", group: "Flight", auto: true },
+  { key: "out_route", label: "Outbound Route (Itinerary) / مسار الذهاب", group: "Flight", auto: true },
+  { key: "out_firEet", label: "Outbound FIR Entry & Exit + EET / نقاط العبور والزمن (ذهاب)", group: "Flight", auto: false },
+  { key: "out_arr", label: "Outbound Destination A/D / مطار وصول الذهاب", group: "Flight", auto: true },
+  { key: "out_sta", label: "Outbound STA (DTG) / موعد وصول الذهاب", group: "Flight", auto: true },
+  { key: "out_nature", label: "Outbound Nature of Flight / طبيعة رحلة الذهاب", group: "Flight", auto: true },
+  { key: "ret_dep", label: "Return Departure A/D / مطار مغادرة العودة", group: "Flight", auto: true },
+  { key: "ret_std", label: "Return STD (DTG) / موعد مغادرة العودة", group: "Flight", auto: true },
+  { key: "ret_route", label: "Return Route (Itinerary) / مسار العودة", group: "Flight", auto: true },
+  { key: "ret_firEet", label: "Return FIR Entry & Exit + EET / نقاط العبور والزمن (عودة)", group: "Flight", auto: false },
+  { key: "ret_arr", label: "Return Destination A/D / مطار وصول العودة", group: "Flight", auto: true },
+  { key: "ret_sta", label: "Return STA (DTG) / موعد وصول العودة", group: "Flight", auto: true },
+  { key: "ret_nature", label: "Return Nature of Flight / طبيعة رحلة العودة", group: "Flight", auto: true },
 ];
 
 function logoToDirectDisplay(url) {
   return toDisplayImageUrl(url);
 }
 
+function extractHHMM(val) {
+  if (val === undefined || val === null || val === "") return "";
+  const s = String(val).trim();
+  if (!s) return "";
+  const isoMatch = s.match(/T(\d{2}):(\d{2})/);
+  if (isoMatch) return `${isoMatch[1]}:${isoMatch[2]}`;
+  const colonMatch = s.match(/^(\d{1,2}):(\d{2})/);
+  if (colonMatch) return `${colonMatch[1].padStart(2, "0")}:${colonMatch[2]}`;
+  if (/^\d{4}$/.test(s)) return `${s.slice(0, 2)}:${s.slice(2, 4)}`;
+  return "";
+}
+
 function calcBlock24(stdIso, staIso) {
-  const s = stdIso ? String(stdIso).slice(11, 16) : "";
-  const e = staIso ? String(staIso).slice(11, 16) : "";
+  const s = extractHHMM(stdIso);
+  const e = extractHHMM(staIso);
   if (!s.includes(":") || !e.includes(":")) return "";
   const [sh, sm] = s.split(":").map(Number);
   const [eh, em] = e.split(":").map(Number);
@@ -51,6 +95,47 @@ function calcBlock24(stdIso, staIso) {
   return `${String(Math.floor(diff / 60)).padStart(2, "0")}:${String(
     diff % 60
   ).padStart(2, "0")}`;
+}
+
+function fmtDdMmFromIso(isoOrDate) {
+  if (!isoOrDate) return "";
+  const s = String(isoOrDate).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+    return `${s.slice(8, 10)}/${s.slice(5, 7)}`;
+  }
+  return s.slice(0, 5);
+}
+
+function minsToHhmm(mins) {
+  const n = Number(mins);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const h = Math.floor(n / 60);
+  const m = Math.round(n % 60);
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+const ICAO_MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+function fmtDtgUtc(iso) {
+  if (!iso) return "";
+  const s = String(iso).trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/);
+  if (m) {
+    const yy = m[1].slice(2);
+    const mon = ICAO_MONTHS[Math.max(0, Math.min(11, Number(m[2]) - 1))] || m[2];
+    const dd = m[3];
+    const time = m[4] && m[5] ? ` ${m[4]}${m[5]}Z` : "";
+    return `${dd}${mon}${yy}${time}`;
+  }
+  return s;
+}
+
+function fmtRqstAerodrome(icao) {
+  if (!icao) return "";
+  const code = String(icao).trim().toUpperCase();
+  const ap = findAirportDetails(code) || findAirport(code);
+  if (ap?.city) return `${code} (${ap.city}${ap.country ? `, ${ap.country}` : ""})`;
+  if (ap?.name) return `${code} (${ap.name})`;
+  return code;
 }
 
 /**
@@ -90,24 +175,70 @@ export function buildSystemAutoData({
   const fo = foEntry?.member || null;
 
   const actual = flight?.actual || {};
-  const actualStd = actual.std ? String(actual.std).slice(11, 16) : "";
-  const actualSta = actual.sta ? String(actual.sta).slice(11, 16) : "";
-  const takeoff = actual.takeoff ? String(actual.takeoff).slice(11, 16) : "";
-  const landing = actual.landing ? String(actual.landing).slice(11, 16) : "";
-  const blockTime = calcBlock24(actual.std || flight?.std, actual.sta || flight?.sta);
+  const rawActStd = actual.std || actual.bloff || actual.blockOff || "";
+  const rawActSta = actual.sta || actual.blon || actual.blockOn || "";
+  const rawActTo = actual.takeoff || actual.to || actual.takeOff || "";
+  const rawActLdg = actual.landing || actual.ldg || actual.land || "";
+  const actualStd = extractHHMM(rawActStd);
+  const actualSta = extractHHMM(rawActSta);
+  const takeoff = extractHHMM(rawActTo);
+  const landing = extractHHMM(rawActLdg);
+  const blockTime = calcBlock24(rawActStd || flight?.std, rawActSta || flight?.sta);
+
+  const configuredPositions = getPositionOptions(settings);
+  const normPosToken = (v) => String(v || "").replace(/[\s_-]+/g, "").toUpperCase();
+  const findConfiguredPos = (rawPos) => {
+    const clean = normPosToken(rawPos);
+    if (!clean) return null;
+    const direct = configuredPositions.find((p) => {
+      const pShort = normPosToken(p.short);
+      const pKey = normPosToken(p.key);
+      const pPlace = normPosToken(p.defaultPlace);
+      return clean === pShort || clean === pKey || (pPlace && clean === pPlace);
+    });
+    if (direct) return direct;
+    const aliasGroups = {
+      CPT: ["CAPTAIN", "PIC"],
+      CAPTAIN: ["CPT", "PIC"],
+      FO: ["FIRSTOFFICER", "COPILOT"],
+      FIRSTOFFICER: ["FO", "COPILOT"],
+      ENG: ["ENG1", "ENGINEER"],
+      ENG1: ["ENG", "ENGINEER"],
+      ENGINEER: ["ENG", "ENG1"],
+      LTC: ["LMC", "LOADMASTER"],
+      LMC: ["LTC", "LOADMASTER"],
+      LOADMASTER: ["LTC", "LMC"],
+      FA1: ["FLIGHTATTENDANT", "FA", "CC"],
+      FA2: ["FLIGHTATTENDANT", "CC"],
+      TRI: ["INS", "INSTRUCTOR"],
+      FD: ["FLIGHTDISPATCHER"],
+      OBS: ["OBSERVER"],
+      SEC: ["SECURITY"],
+    };
+    const equivs = aliasGroups[clean] || [];
+    if (equivs.length === 0) return null;
+    return configuredPositions.find((p) => {
+      const pShort = normPosToken(p.short);
+      const pKey = normPosToken(p.key);
+      return equivs.includes(pShort) || equivs.includes(pKey);
+    }) || null;
+  };
 
   const crewTableRows = resolvedCrew
-    .map(
-      (x, idx) =>
-        `<tr>
+    .map((x, idx) => {
+      const matchedPos = findConfiguredPos(x.slot.position || x.member?.role);
+      const posLabel = matchedPos
+        ? matchedPos.short || matchedPos.key.toUpperCase()
+        : String(x.slot.position || "").toUpperCase();
+      return `<tr>
           <td style="border:1px solid #334155;padding:4px 8px;text-align:center;">${idx + 1}</td>
-          <td style="border:1px solid #334155;padding:4px 8px;font-weight:bold;">${String(x.slot.position || "").toUpperCase()}</td>
+          <td style="border:1px solid #334155;padding:4px 8px;font-weight:bold;">${posLabel}</td>
           <td style="border:1px solid #334155;padding:4px 8px;">${x.member.fullName || "—"}</td>
           <td style="border:1px solid #334155;padding:4px 8px;">${x.member.nationality || "—"}</td>
           <td style="border:1px solid #334155;padding:4px 8px;font-family:monospace;">${x.member.passportNo || "—"}</td>
           <td style="border:1px solid #334155;padding:4px 8px;font-family:monospace;">${x.member.licenseNo || "—"}</td>
-        </tr>`
-    )
+        </tr>`;
+    })
     .join("");
 
   const crewTableHtml =
@@ -179,19 +310,277 @@ export function buildSystemAutoData({
     </tbody>
   </table>`;
 
+  /* ═══ Journey Log (LWA/FO/F03 REV 00) Auto-Mapping ═══ */
+  const jlExtraData = {};
+  const jlFlightsSource =
+    Array.isArray(selectedFlights) && selectedFlights.length > 0
+      ? selectedFlights
+      : flight
+      ? [flight]
+      : [];
+
+  const jlRawSectors = [];
+  jlFlightsSource.forEach((flt) => {
+    if (!flt) return;
+    jlRawSectors.push(flt);
+    if (Array.isArray(flt.legs)) {
+      flt.legs.forEach((leg) => {
+        if (leg && (leg.dep || leg.arr || leg.flightNo)) {
+          jlRawSectors.push({
+            ...leg,
+            flightNo: leg.flightNo || flt.flightNo,
+            acft: leg.acft || flt.acft,
+            date: leg.date || (leg.std ? String(leg.std).slice(0, 10) : String(flt.std || "").slice(0, 10)),
+          });
+        }
+      });
+    }
+  });
+
+  const hasNumVal = (v) => v !== undefined && v !== null && String(v).trim() !== "";
+  let firstSectorActual = actual;
+  for (let i = 0; i < 5; i++) {
+    const n = i + 1;
+    const sec = jlRawSectors[i];
+    if (!sec) continue;
+    const sAct = sec.actual || {};
+    if (
+      i === 0 ||
+      (Object.keys(firstSectorActual || {}).length === 0 && Object.keys(sAct).length > 0)
+    ) {
+      firstSectorActual = sAct;
+    }
+    const sDate = sec.std || sec.date || flight?.std || "";
+    const sActStd = sAct.std || sAct.bloff || sAct.blockOff || "";
+    const sActTo = sAct.takeoff || sAct.to || sAct.takeOff || "";
+    const sActLdg = sAct.landing || sAct.ldg || sAct.land || "";
+    const sActSta = sAct.sta || sAct.blon || sAct.blockOn || "";
+    const hasActualTimes = Boolean(sActStd || sActSta || sActTo || sActLdg);
+
+    jlExtraData[`sec${n}_dateDdMm`] = fmtDdMmFromIso(sDate);
+    jlExtraData[`sec${n}_flightNo`] = sec.flightNo || "";
+    jlExtraData[`sec${n}_dep`] = sec.dep || "";
+    jlExtraData[`sec${n}_arr`] = sec.arr || "";
+    jlExtraData[`sec${n}_std`] = extractHHMM(sec.std);
+    jlExtraData[`sec${n}_sta`] = extractHHMM(sec.sta);
+    jlExtraData[`sec${n}_offBk`] = extractHHMM(sActStd);
+    jlExtraData[`sec${n}_takeoff`] = extractHHMM(sActTo);
+    jlExtraData[`sec${n}_landing`] = extractHHMM(sActLdg);
+    jlExtraData[`sec${n}_onBk`] = extractHHMM(sActSta);
+    jlExtraData[`sec${n}_bbTime`] = hasActualTimes ? calcBlock24(sActStd, sActSta) : "";
+    jlExtraData[`sec${n}_abTime`] =
+      sActTo && sActLdg ? calcBlock24(sActTo, sActLdg) : "";
+    jlExtraData[`sec${n}_nightTime`] =
+      sAct.nightTime && sAct.nightTime !== "00:00"
+        ? sAct.nightTime
+        : Number(sAct.night) > 0
+        ? minsToHhmm(sAct.night)
+        : "";
+
+    const rawPaxAdult = sAct.paxCount ?? sAct.pax ?? sec.pax;
+    const rawPaxChild = sAct.childrenCount;
+    const rawPaxInf = sAct.infantsCount;
+    const rawFreight = sAct.cargoWeight ?? sAct.cargo ?? sec.cargo;
+
+    jlExtraData[`sec${n}_paxAdult`] = "";
+    jlExtraData[`sec${n}_paxChild`] = hasNumVal(rawPaxChild) ? String(rawPaxChild) : "";
+    jlExtraData[`sec${n}_paxInf`] = hasNumVal(rawPaxInf) ? String(rawPaxInf) : "";
+    jlExtraData[`sec${n}_freight`] = "";
+
+    const rawBlockFuel = sAct.blockFuel ?? sec.fuel?.blockFuel;
+    const rawFuelUsed =
+      sAct.fuelUsed ??
+      (hasNumVal(rawBlockFuel) && hasNumVal(sAct.fuelRemaining)
+        ? Math.max(0, Number(rawBlockFuel) - Number(sAct.fuelRemaining))
+        : undefined);
+    const rawFuelRem =
+      sAct.fuelRemaining ??
+      (hasNumVal(rawBlockFuel) && hasNumVal(rawFuelUsed)
+        ? Math.max(0, Number(rawBlockFuel) - Number(rawFuelUsed))
+        : undefined);
+
+    jlExtraData[`sec${n}_fuelInitial`] = hasNumVal(sAct.initialFuel) ? String(sAct.initialFuel) : "";
+    jlExtraData[`sec${n}_fuelUplift`] = hasNumVal(sAct.uplift) ? String(sAct.uplift) : "";
+    jlExtraData[`sec${n}_fuelDensity`] = hasNumVal(sAct.fuelDensity) ? String(sAct.fuelDensity) : "";
+    jlExtraData[`sec${n}_fuelDepart`] = hasNumVal(rawBlockFuel) ? String(rawBlockFuel) : "";
+    jlExtraData[`sec${n}_fuelArrival`] = hasNumVal(rawFuelRem) ? String(rawFuelRem) : "";
+    jlExtraData[`sec${n}_fuelUsage`] = hasNumVal(rawFuelUsed) ? String(rawFuelUsed) : "";
+
+    jlExtraData[`sec${n}_delayCode`] = sAct.delayCode || "";
+    jlExtraData[`sec${n}_delayTime`] =
+      hasNumVal(sAct.delayMinutes) && Number(sAct.delayMinutes) > 0
+        ? String(sAct.delayMinutes)
+        : "";
+    jlExtraData[`sec${n}_delayTotal`] =
+      sAct.delayTotal || jlExtraData[`sec${n}_delayTime`] || "";
+  }
+
+  // Crew allocation onto LWA/FO/F03 rows 1..10 using ONLY roles from settings.positions
+  const usedCrewIndices = new Set();
+  const matchedEntries = configuredPositions.map((pos) => {
+    const posTokens = new Set(
+      [pos.short, pos.key, pos.defaultPlace].map(normPosToken).filter(Boolean)
+    );
+    const foundIdx = resolvedCrew.findIndex((entry, idx) => {
+      if (usedCrewIndices.has(idx)) return false;
+      const slotPos = findConfiguredPos(entry.slot?.position);
+      if (slotPos && normPosToken(slotPos.key) === normPosToken(pos.key)) return true;
+      if (posTokens.has(normPosToken(entry.slot?.position))) return true;
+      if (!entry.slot?.position && posTokens.has(normPosToken(entry.member?.role))) return true;
+      return false;
+    });
+    if (foundIdx >= 0) {
+      usedCrewIndices.add(foundIdx);
+      return { pos, entry: resolvedCrew[foundIdx] };
+    }
+    return { pos, entry: null };
+  });
+
+  // Show ONLY assigned crew members at the bottom (no unassigned slots/names)
+  const assignedMatched = matchedEntries.filter((item) => Boolean(item.entry));
+  const extraAssigned = resolvedCrew
+    .filter((_, idx) => !usedCrewIndices.has(idx))
+    .map((entry) => {
+      const matchedPos = findConfiguredPos(entry.slot?.position || entry.member?.role);
+      return {
+        pos: matchedPos || {
+          key: entry.slot?.position || "",
+          short: entry.slot?.position || "",
+        },
+        entry,
+      };
+    });
+  const displayRows = [...assignedMatched, ...extraAssigned].slice(0, 10);
+
+  const dutyRefDate = fmtDdMmFromIso(rawActStd || flight?.std);
+  const dutyOnTimeVal = extractHHMM(actual.dutyOn || rawActStd || firstSectorActual?.std);
+  const dutyOffTimeVal = extractHHMM(actual.dutyOff || rawActSta || firstSectorActual?.sta);
+  const dutyNightVal = jlExtraData.sec1_nightTime || "";
+  const dutyTotalVal = jlExtraData.sec1_bbTime || blockTime || "";
+  for (let r = 1; r <= 10; r++) {
+    const rowItem = displayRows[r - 1];
+    if (!rowItem || !rowItem.entry) {
+      jlExtraData[`crew${r}_rank`] = "";
+      jlExtraData[`crew${r}_name`] = "";
+      jlExtraData[`crew${r}_code`] = "";
+      jlExtraData[`crew${r}_staffNo`] = "";
+      continue;
+    }
+    const { pos, entry } = rowItem;
+    jlExtraData[`crew${r}_rank`] = String(pos.short || pos.key || "").trim().toUpperCase();
+
+    const m = entry.member || {};
+    jlExtraData[`crew${r}_name`] = m.fullName || "";
+    jlExtraData[`crew${r}_code`] = m.empNo || m.code || "";
+    jlExtraData[`crew${r}_staffNo`] = "";
+    if (rawActStd || actual.dutyOn || firstSectorActual?.std) {
+      jlExtraData[`crew${r}_dutyOnDate`] = dutyRefDate;
+      if (dutyOnTimeVal) jlExtraData[`crew${r}_dutyOnTime`] = dutyOnTimeVal;
+    }
+    if (rawActSta || actual.dutyOff || firstSectorActual?.sta) {
+      jlExtraData[`crew${r}_dutyOffDate`] = dutyRefDate;
+      if (dutyOffTimeVal) jlExtraData[`crew${r}_dutyOffTime`] = dutyOffTimeVal;
+      if (dutyNightVal) jlExtraData[`crew${r}_dutyOffNight`] = dutyNightVal;
+      if (dutyTotalVal) jlExtraData[`crew${r}_dutyOffTotal`] = dutyTotalVal;
+    }
+  }
+
+  // System Header Name (English & Arabic) for Journey Log & Official Forms
+  const rawCompEn = String(settings?.companyName || base.operatorName || "").trim();
+  const rawOpCode = String(settings?.operatorCode || base.operatorCode || "").trim();
+  const jlCompanyHeader = rawCompEn
+    ? rawOpCode && !rawCompEn.toUpperCase().includes(rawOpCode.toUpperCase())
+      ? `${rawCompEn} (${rawOpCode})`
+      : rawCompEn
+    : rawOpCode;
+  const jlCompanyHeaderAr = String(settings?.companyNameAr || base.operatorNameAr || "").trim();
+
+  // Flight Permit & PPR Request (RQST) Auto-Mapping
+  const outFlt = jlRawSectors[0] || flight || null;
+  const retFlt = jlRawSectors[1] || null;
+  const arrApOut = findAirportDetails(outFlt?.arr) || findAirport(outFlt?.arr);
+  const detectedOutCountry =
+    arrApOut?.country ||
+    (outFlt?.arr ? getCountryFromAirport(outFlt.arr) : "");
+  const resolvedOutCountry =
+    detectedOutCountry && detectedOutCountry !== outFlt?.arr
+      ? String(detectedOutCountry).toUpperCase()
+      : "";
+  const resolveNature = (f) => {
+    if (!f) return "";
+    if (f.flightNature || f.nature) return String(f.flightNature || f.nature).toUpperCase();
+    const rawP = f.actual?.pax ?? f.pax;
+    if (Number(rawP) > 0) return "PAX / NON-SCHEDULED";
+    if (String(f.flightType || "").toUpperCase() === "CARGO") return "CARGO";
+    return String(f.flightType || "SPECIAL FLIGHT").toUpperCase();
+  };
+
+  const rqstExtraData = {
+    rqstPermitType: outFlt?.permitType || "LND / PPR",
+    rqstTargetState: outFlt?.targetState || resolvedOutCountry,
+    rqstSpareAcft: outFlt?.spareAcft || "",
+    out_dep: fmtRqstAerodrome(outFlt?.dep),
+    out_std: fmtDtgUtc(outFlt?.std),
+    out_route: outFlt?.route || (outFlt?.dep && outFlt?.arr ? `${outFlt.dep} - ${outFlt.arr}` : ""),
+    out_firEet: outFlt?.firEet || outFlt?.eet || "",
+    out_arr: fmtRqstAerodrome(outFlt?.arr),
+    out_sta: fmtDtgUtc(outFlt?.sta),
+    out_nature: resolveNature(outFlt),
+    ret_dep: retFlt ? fmtRqstAerodrome(retFlt.dep) : "",
+    ret_std: retFlt ? fmtDtgUtc(retFlt.std) : "",
+    ret_route: retFlt ? (retFlt.route || (retFlt.dep && retFlt.arr ? `${retFlt.dep} - ${retFlt.arr}` : "")) : "",
+    ret_firEet: retFlt ? (retFlt.firEet || retFlt.eet || "") : "",
+    ret_arr: retFlt ? fmtRqstAerodrome(retFlt.arr) : "",
+    ret_sta: retFlt ? fmtDtgUtc(retFlt.sta) : "",
+    ret_nature: retFlt ? resolveNature(retFlt) : "",
+  };
+
+  const picMemberEntry = resolvedCrew.find((x) => {
+    const p = normPosToken(x.slot?.position || x.member?.role);
+    return p === "CPT" || p === "CAPTAIN" || p === "PIC" || p === "TRI";
+  });
+  const resolvedPicName =
+    actual.pic ||
+    firstSectorActual?.pic ||
+    picMemberEntry?.member?.fullName ||
+    (flight ? "" : base.picName || "");
+  const resolvedFoName = actual.sic || firstSectorActual?.sic || fo?.fullName || "";
+  const resolvedRemarks = [
+    ...new Set(
+      [flight?.notes, actual.notes, firstSectorActual?.notes]
+        .map((v) => String(v || "").trim())
+        .filter(Boolean)
+    ),
+  ].join(" | ");
+
   return {
     ...base,
+    ...jlExtraData,
+    ...rqstExtraData,
+    jlCompanyHeader,
+    jlCompanyHeaderAr,
+    picName: resolvedPicName,
+    acftType: base.aircraftType || "",
+    tflNo: actual.flightLogRef || firstSectorActual?.flightLogRef || flight?.tflNo || "",
+    jlRemarks: resolvedRemarks,
+    picSig: "",
     status: flight?.status || "SCHEDULED",
-    actualStd,
-    takeoff,
-    landing,
-    actualSta,
-    blockTime,
-    blockFuel: actual.blockFuel ? String(actual.blockFuel) : "",
-    fuelUsed: actual.fuelUsed ? String(actual.fuelUsed) : "",
-    fuelRemaining: actual.fuelRemaining ? String(actual.fuelRemaining) : "",
-    delayCode: actual.delayCode || "",
-    foName: fo?.fullName || "",
+    actualStd: actualStd || jlExtraData.sec1_offBk || "",
+    takeoff: takeoff || jlExtraData.sec1_takeoff || "",
+    landing: landing || jlExtraData.sec1_landing || "",
+    actualSta: actualSta || jlExtraData.sec1_onBk || "",
+    blockTime: blockTime || jlExtraData.sec1_bbTime || "",
+    blockFuel: hasNumVal(actual.blockFuel)
+      ? String(actual.blockFuel)
+      : jlExtraData.sec1_fuelDepart || "",
+    fuelUsed: hasNumVal(actual.fuelUsed)
+      ? String(actual.fuelUsed)
+      : jlExtraData.sec1_fuelUsage || "",
+    fuelRemaining: hasNumVal(actual.fuelRemaining)
+      ? String(actual.fuelRemaining)
+      : jlExtraData.sec1_fuelArrival || "",
+    delayCode: actual.delayCode || jlExtraData.sec1_delayCode || "",
+    foName: resolvedFoName,
     foLicense: fo?.licenseNo || "",
     foPassport: fo?.passportNo || "",
     crewTableHtml,
@@ -768,19 +1157,26 @@ export function fillHtmlTemplate(
 
   const resolveValueForField = (f) => {
     if (!f) return "";
+    if (f.isStaticText || (f.staticText !== undefined && String(f.staticText) !== "")) {
+      return String(f.staticText ?? "");
+    }
+    let raw = "";
     if (f.systemKey && data[f.systemKey] !== undefined && data[f.systemKey] !== "") {
-      return data[f.systemKey];
+      raw = data[f.systemKey];
+    } else if (f.key && data[f.key] !== undefined && data[f.key] !== "") {
+      raw = data[f.key];
+    } else {
+      const matched = matchLabelOrTokenToSystemKey(
+        f.systemKey || f.key || f.label || f.rawLabel || f.token
+      );
+      if (matched && data[matched] !== undefined && data[matched] !== "") {
+        raw = data[matched];
+      }
     }
-    if (f.key && data[f.key] !== undefined && data[f.key] !== "") {
-      return data[f.key];
+    if (raw !== "" && f.dateFormat) {
+      return formatDateWithPreset(raw, f.dateFormat);
     }
-    const matched = matchLabelOrTokenToSystemKey(
-      f.systemKey || f.key || f.label || f.rawLabel || f.token
-    );
-    if (matched && data[matched] !== undefined && data[matched] !== "") {
-      return data[matched];
-    }
-    return "";
+    return raw;
   };
 
   // 1. Replace explicit mapped placeholder tokens first
@@ -846,9 +1242,14 @@ export function fillHtmlTemplate(
         } else if (val !== "") {
           el.textContent = String(val);
         } else if (options.highlightEmpty) {
-          el.innerHTML = `<span style="background:#fef3c7;color:#b45309;padding:1px 6px;border-radius:3px;font-size:11px;">[${
-            f.label || f.rawLabel || "—"
-          }]</span>`;
+          el.textContent = "";
+          const badge = doc.createElement("span");
+          badge.setAttribute(
+            "style",
+            "background:#fef3c7;color:#b45309;padding:1px 6px;border-radius:3px;font-size:11px;"
+          );
+          badge.textContent = `[${f.label || f.rawLabel || "—"}]`;
+          el.appendChild(badge);
         }
       });
 

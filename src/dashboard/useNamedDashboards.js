@@ -289,6 +289,31 @@ export function buildDefaultSeededDashboards() {
       createdAt: now,
       updatedAt: now,
     },
+    {
+      id: "tm_gm_executive",
+      name: "General Manager Executive Board",
+      nameAr: "لوحة المدير العام والإدارة العليا",
+      description:
+        "Executive command board aggregating operations, commercial charter sales, fleet readiness, and safety compliance",
+      scope: "top_management",
+      widgets: [
+        { id: "gm-executive-pulse", size: "large" },
+        { id: "ops-kpi-overview", size: "large" },
+        { id: "sales-kpi-summary", size: "large" },
+        { id: "compliance-score", size: "medium" },
+        { id: "fleet-readiness", size: "small" },
+        { id: "expiring-docs-radar", size: "small" },
+      ],
+      visibility: "restricted",
+      viewRoles: ["superAdmin", "dispatcher"],
+      editRoles: ["superAdmin", "dispatcher"],
+      viewUsers: [],
+      editUsers: [],
+      isDefault: true,
+      createdBy: "system",
+      createdAt: now,
+      updatedAt: now,
+    },
   ];
 }
 
@@ -297,7 +322,7 @@ function mergeMissingScopeSeedDashboards(list = []) {
   if (arr.length === 0) return buildDefaultSeededDashboards();
   const defaults = buildDefaultSeededDashboards();
   const existingIds = new Set(arr.map((d) => d?.id).filter(Boolean));
-  const requiredScopes = ["main", "sales", "quality", "camo", "training"];
+  const requiredScopes = ["main", "sales", "top_management", "quality", "camo", "training"];
   let changed = false;
   requiredScopes.forEach((sc) => {
     const hasScope = arr.some((d) => d?.scope === sc || d?.scope === "both");
@@ -360,6 +385,12 @@ export function canUserManageDashboardsInScope(scope, user, canFn) {
   }
   if (scope === "training") {
     return canFn("training.manage_dashboards") || canFn("dashboard.manage_named");
+  }
+  if (scope === "sales") {
+    return canFn("sales.manage_dashboards") || canFn("dashboard.manage_named");
+  }
+  if (scope === "top_management") {
+    return canFn("top_management.manage_dashboards") || canFn("dashboard.manage_named");
   }
   return canFn("dashboard.manage_named") || canFn("quality.manage_dashboards");
 }
@@ -465,6 +496,7 @@ export function useNamedDashboards({
   user,
   can,
   allowPersonalOption = false,
+  strictAssignedOnly = false,
 }) {
   const userKey = normalizeStr(user?.username || user?.id || "guest");
   const selectionStorageKey = `${ACTIVE_SELECTION_PREFIX}${scope}.${userKey}`;
@@ -562,14 +594,46 @@ export function useNamedDashboards({
     [allDashboards, scope]
   );
 
-  // Dashboards visible to current user
-  const visibleDashboards = useMemo(
-    () =>
-      scopedDashboards.filter((d) =>
+  // Dashboards visible / assigned to current user
+  const visibleDashboards = useMemo(() => {
+    if (!strictAssignedOnly) {
+      return scopedDashboards.filter((d) =>
         canUserViewNamedDashboard(d, user, can)
-      ),
-    [scopedDashboards, user, can]
-  );
+      );
+    }
+    if (!user) return [];
+
+    // 1. User-explicitly assigned dashboards take priority when present
+    const directUserAssigned = scopedDashboards.filter(
+      (d) =>
+        userMatchesList(user, d.viewUsers) || userMatchesList(user, d.editUsers)
+    );
+    if (directUserAssigned.length > 0) {
+      return directUserAssigned;
+    }
+
+    // 2. Role or dynamic dashboard-permission assigned dashboards
+    const roleAssigned = scopedDashboards.filter((d) => {
+      if (roleMatchesList(user, d.viewRoles) || roleMatchesList(user, d.editRoles)) {
+        return true;
+      }
+      if (typeof can === "function") {
+        const dynKeys = getNamedDashboardPermKeys(d.id);
+        if (can(dynKeys.view) || can(dynKeys.edit)) return true;
+      }
+      return d.visibility === "all";
+    });
+    if (roleAssigned.length > 0) {
+      return roleAssigned;
+    }
+
+    // 3. Fallback for admin accounts only if no explicit assignment exists
+    if (isAdminUser(user)) {
+      const def = scopedDashboards.find((d) => d.isDefault) || scopedDashboards[0];
+      return def ? [def] : [];
+    }
+    return [];
+  }, [scopedDashboards, user, can, strictAssignedOnly]);
 
   // Ensure selectedId points to a valid permitted dashboard (or __personal__)
   useEffect(() => {
@@ -638,7 +702,7 @@ export function useNamedDashboards({
         name: rawName || "Custom Dashboard",
         nameAr: rawNameAr || rawName || "لوحة مخصصة",
         description: String(payload.description || "").trim(),
-        scope: ["main", "quality", "camo", "training", "both"].includes(
+        scope: ["main", "sales", "top_management", "quality", "camo", "training", "both"].includes(
           payload.scope
         )
           ? payload.scope

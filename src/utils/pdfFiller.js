@@ -4,14 +4,104 @@
  * - Auto-detects & maps AcroForm fields
  * - Supports Coordinate-mapped fields with Arabic + English rendering
  * ═══════════════════════════════════════════════════════════ */
-import { API_URL } from "../api";
+import { API_URL, toDisplayImageUrl } from "../api";
 import { findAirport } from "../airports";
+import { findAirportDetails } from "./airportDatabase";
+import { formatDateWithPreset } from "./dateFormatPresets";
 import { openPreviewModal } from "./dialog";
 
 /* ═══════════════════════════════════════════════════════════
  * MASTER FIELD CATALOG FOR PERMIT TEMPLATES
  * ═══════════════════════════════════════════════════════════ */
 import { PERMIT_FIELD_CATALOG } from "../config/permitCatalog";
+
+function decodeBase64ToUint8Array(base64Str) {
+  const binaryString = atob(base64Str);
+  const bytes = new Uint8Array(binaryString.length);
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function rasterizeImageToPngBytes(imgSourceUrl) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const w = Math.max(1, img.naturalWidth || img.width || 240);
+        const h = Math.max(1, img.naturalHeight || img.height || 120);
+        const canvas = document.createElement("canvas");
+        canvas.width = w * 2;
+        canvas.height = h * 2;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const pngDataUrl = canvas.toDataURL("image/png");
+        const b64 = pngDataUrl.split(",")[1];
+        resolve(decodeBase64ToUint8Array(b64));
+      } catch (err) {
+        reject(err);
+      }
+    };
+    img.onerror = () => reject(new Error("Image load failed"));
+    img.src = imgSourceUrl;
+  });
+}
+
+async function loadImageForPdfDoc(pdfDoc, rawUrl) {
+  if (!rawUrl) return null;
+  const resolved = toDisplayImageUrl(rawUrl) || String(rawUrl).trim();
+  if (!resolved || resolved.includes("[Data URL")) return null;
+
+  let bytes = null;
+  if (resolved.startsWith("data:")) {
+    const commaIdx = resolved.indexOf(",");
+    if (commaIdx >= 0) {
+      const meta = resolved.slice(0, commaIdx).toLowerCase();
+      const b64 = resolved.slice(commaIdx + 1);
+      if (meta.includes("image/png") || meta.includes("image/jpeg") || meta.includes("image/jpg")) {
+        bytes = decodeBase64ToUint8Array(b64);
+      } else {
+        bytes = await rasterizeImageToPngBytes(resolved);
+      }
+    }
+  } else {
+    try {
+      const res = await fetch(resolved);
+      if (res.ok) {
+        bytes = new Uint8Array(await res.arrayBuffer());
+      }
+    } catch {
+      // Fall back to Image/Canvas rasterization below
+    }
+  }
+
+  if (bytes && bytes.length > 4) {
+    const isPng = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+    const isJpg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    try {
+      if (isPng) return await pdfDoc.embedPng(bytes);
+      if (isJpg) return await pdfDoc.embedJpg(bytes);
+    } catch {
+      // Fallback to canvas rasterization
+    }
+    try {
+      const blobUrl = URL.createObjectURL(new Blob([bytes]));
+      try {
+        const pngBytes = await rasterizeImageToPngBytes(blobUrl);
+        return await pdfDoc.embedPng(pngBytes);
+      } finally {
+        URL.revokeObjectURL(blobUrl);
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  const pngBytes = await rasterizeImageToPngBytes(resolved);
+  return await pdfDoc.embedPng(pngBytes);
+}
 
 /**
  * Heuristic matcher to map AcroForm PDF field names automatically to our known keys
@@ -72,8 +162,8 @@ function extractSingleFlightData(f, idx, fleet, camoList, crew, settings, isPrim
     (c) => String(c.reg || "").trim().toUpperCase() === regNorm
   );
 
-  const depAp = findAirport(f?.dep);
-  const arrAp = findAirport(f?.arr);
+  const depAp = findAirportDetails(f?.dep) || findAirport(f?.dep);
+  const arrAp = findAirportDetails(f?.arr) || findAirport(f?.arr);
 
   const resolvedCrew = (f?.crewSlots || [])
     .map((s) => {
@@ -197,8 +287,8 @@ export function buildPermitAutoData({
     (c) => String(c.reg || "").trim().toUpperCase() === regNorm
   );
 
-  const depAp = findAirport(f1?.dep);
-  const arrAp = findAirport(f1?.arr);
+  const depAp = findAirportDetails(f1?.dep) || findAirport(f1?.dep);
+  const arrAp = findAirportDetails(f1?.arr) || findAirport(f1?.arr);
 
   // Build full sectors string including multi-sector legs
   const sectorParts = [];
@@ -386,17 +476,24 @@ export function buildPermitAutoData({
     sita: settings?.sita || "TIPOWLN",
     contactPerson: settings?.contactPerson || fallbackPicName,
 
-    // Crew
-    picName: pic?.fullName || fallbackPicName,
+    // Crew (only show assigned crew when a real flight is loaded; keep fallback only for blank template preview)
+    picName: pic?.fullName || (flightList.length > 0 || Boolean(f1) ? "" : fallbackPicName),
     picLicense: pic?.licenseNo || "ATPL-784920",
     picPassport: pic?.passportNo || "A98765432",
     picNationality: pic?.nationality || "LIBYAN",
-    crewCount: resolvedCrew.length > 0 ? String(resolvedCrew.length) : "6",
+    crewCount:
+      resolvedCrew.length > 0
+        ? String(resolvedCrew.length)
+        : flightList.length > 0 || Boolean(f1)
+        ? "0"
+        : "6",
     crew:
       resolvedCrew.length > 0
         ? resolvedCrew
             .map((x) => `${x.slot.position}: ${x.member.fullName}`)
             .join(", ")
+        : flightList.length > 0 || Boolean(f1)
+        ? ""
         : `PIC: ${fallbackPicName}, FO: FO. OMAR EL-SHARIF`,
 
     // Handling from flight if entered
@@ -603,7 +700,10 @@ export async function fillPermitPDF(
         const dataKey = mapped?.key || smartMatchAcroFieldKey(rawName) || rawName;
         const val = data[dataKey] ?? data[rawName];
         if (val === undefined || val === null || val === "") return;
-        const strVal = String(val);
+        let strVal = String(val);
+        if (mapped?.dateFormat) {
+          strVal = formatDateWithPreset(strVal, mapped.dateFormat);
+        }
 
         try {
           const typeName = pdfField.constructor.name;
@@ -629,38 +729,111 @@ export async function fillPermitPDF(
 
   // 2. Fill Coordinate-mapped fields (supports both English & Arabic!)
   for (const field of fields || []) {
-    const value =
-      data[field.key] !== undefined && data[field.key] !== ""
-        ? data[field.key]
-        : field.systemKey
-        ? data[field.systemKey]
-        : undefined;
-    if (value === undefined || value === null || value === "") continue;
+    const isStatic =
+      field.isStaticText ||
+      (field.staticText !== undefined && String(field.staticText) !== "");
+    const rawValue = isStatic
+      ? field.staticText ?? ""
+      : data[field.key] !== undefined && data[field.key] !== ""
+      ? data[field.key]
+      : field.systemKey
+      ? data[field.systemKey]
+      : undefined;
+    const hasValue = rawValue !== undefined && rawValue !== null && rawValue !== "";
+    if (!hasValue && !(field.alwaysMask && field.bgColor)) continue;
 
     const pageIndex = field.page || 0;
     const page = pages[pageIndex];
     if (!page) continue;
 
-    const strVal = String(value);
-    const fontSize = Number(field.fontSize) || 11;
     // Note: PDFFieldMapper stores pdfY from bottom (0..842) or top; let's check how PDFFieldMapper saved it!
     // In PDFFieldMapper: pdfY = Math.round(((pageSize.height - y) / pageSize.height) * 842) -> bottom-up PDF coordinates!
     // Scale to actual page dimensions (in case page is not 595x842)
     const actualW = page.getWidth();
     const actualH = page.getHeight();
-    const boxX = (Number(field.x || 0) / 595) * actualW;
-    const boxHeight = (Number(field.height || 22) / 842) * actualH;
-    const boxY =
-      field.coordOrigin === "top"
-        ? actualH - (Number(field.y || 0) / 842) * actualH
-        : (Number(field.y || 0) / 842) * actualH;
+    let boxX, boxY, boxHeight, targetBoxWidth;
+    if (field.coordUnit === "css_px_075") {
+      const pxScale = 0.75 * (actualW / 841.889764);
+      const rawH = Number(field.height || 18);
+      boxX = Number(field.x || 0) * pxScale;
+      targetBoxWidth = Number(field.width || field.maxWidth || 80) * pxScale;
+      boxHeight = rawH * pxScale;
+      boxY = actualH - (Number(field.y || 0) + rawH) * pxScale;
+    } else if (field.coordUnit === "pdf_pt") {
+      boxX = Number(field.x || 0);
+      boxY = Number(field.y || 0);
+      targetBoxWidth = Number(field.width || field.maxWidth || 120);
+      boxHeight = Number(field.height || 14);
+    } else {
+      const baseW = Number(field.coordBaseWidth) || 595;
+      const baseH = Number(field.coordBaseHeight) || 842;
+      boxX = (Number(field.x || 0) / baseW) * actualW;
+      boxHeight = (Number(field.height || 22) / baseH) * actualH;
+      boxY =
+        field.coordOrigin === "top"
+          ? actualH - (Number(field.y || 0) / baseH) * actualH
+          : (Number(field.y || 0) / baseH) * actualH;
+      targetBoxWidth = (Number(field.width || field.maxWidth || 120) / baseW) * actualW;
+    }
 
-    const targetBoxWidth = (Number(field.width || field.maxWidth || 120) / 595) * actualW;
+    if (field.bgColor) {
+      page.drawRectangle({
+        x: boxX + 0.9,
+        y: boxY + 0.9,
+        width: Math.max(0, targetBoxWidth - 1.8),
+        height: Math.max(0, boxHeight - 1.8),
+        color: rgb(1, 1, 1),
+      });
+    }
+    if (!hasValue) continue;
+
+    let strVal = String(rawValue);
+    if (field.dateFormat) {
+      strVal = formatDateWithPreset(strVal, field.dateFormat);
+    }
+    if (!isStatic && (field.prefix || field.suffix)) {
+      const cleanTrim = strVal.trim();
+      const pfx = field.prefix || "";
+      const sfx = field.suffix || "";
+      const pfxToken = pfx.trim();
+      const sfxToken = sfx.replace(/[()\-\s]+/g, "").trim().toUpperCase();
+      const hasPrefix = pfxToken && cleanTrim.startsWith(pfxToken);
+      const hasSuffix = sfxToken && cleanTrim.toUpperCase().includes(sfxToken);
+      strVal = `${hasPrefix ? "" : pfx}${cleanTrim}${hasSuffix ? "" : sfx}`;
+    }
+    const fontSize = Number(field.fontSize) || 11;
     const alignMode = field.align || "center"; // "center" | "left" | "right"
     const vAlignMode = field.valign || "middle"; // "middle" | "top" | "bottom"
 
     try {
-      if (hasNonWinAnsi(strVal)) {
+      if (field.type === "image") {
+        const embeddedImg = await loadImageForPdfDoc(pdfDoc, strVal);
+        if (embeddedImg) {
+          const natW = embeddedImg.width || 100;
+          const natH = embeddedImg.height || 40;
+          const scale = Math.min(targetBoxWidth / natW, boxHeight / natH);
+          const drawW = natW * scale;
+          const drawH = natH * scale;
+          let drawX = boxX;
+          if (alignMode === "center") {
+            drawX = boxX + Math.max(0, (targetBoxWidth - drawW) / 2);
+          } else if (alignMode === "right") {
+            drawX = boxX + Math.max(0, targetBoxWidth - drawW);
+          }
+          let drawY = boxY;
+          if (vAlignMode === "middle" || !vAlignMode) {
+            drawY = boxY + Math.max(0, (boxHeight - drawH) / 2);
+          } else if (vAlignMode === "top") {
+            drawY = boxY + Math.max(0, boxHeight - drawH);
+          }
+          page.drawImage(embeddedImg, {
+            x: drawX,
+            y: drawY,
+            width: drawW,
+            height: drawH,
+          });
+        }
+      } else if (hasNonWinAnsi(strVal)) {
         const rendered = renderUnicodeTextToPngBytes(strVal, fontSize, !!field.bold);
         const pngImg = await pdfDoc.embedPng(rendered.bytes);
 
@@ -737,6 +910,20 @@ export async function fillPermitPDF(
           color: rgb(0, 0, 0),
           maxWidth: targetBoxWidth,
         });
+
+        if (field.underline) {
+          const lineY = Number(field.underlineY ?? boxY + 3.28);
+          const lineH = Number(field.underlineHeight ?? 1.2);
+          const minW = Number(field.underlineMinWidth || 0);
+          const lineW = Math.max(minW, drawX - boxX + finalWidth + 4);
+          page.drawRectangle({
+            x: boxX,
+            y: lineY,
+            width: lineW,
+            height: lineH,
+            color: rgb(0, 0, 0),
+          });
+        }
       }
     } catch (err) {
       console.warn(`Failed drawing field ${field.key}:`, err);

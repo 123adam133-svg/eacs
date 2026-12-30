@@ -3,7 +3,8 @@
  * Multi-Sector: Separate page per sector
  * ═══════════════════════════════════════════════════════════ */
 
-import { findAirport } from "../airports.js";
+import { extractDriveFileId } from "../api";
+import { findAirportDetails } from "./airportDatabase";
 import { openPreviewModal, printHTMLContent, showToast } from "./dialog";
 
 const fmtDateLong = (iso) => {
@@ -39,21 +40,47 @@ const fmtDateParts = (iso) => {
   };
 };
 
-const roleToPlace = (role) =>
-  ({
-    captain: "PIC",
-    firstOfficer: "FO",
-    observer: "ACM",
-    tri: "TRI",
-    flightAttendant: "FA",
-    fa1: "FA",
-    fa2: "CC",
-    engineer: "ENG1",
-    security: "SEC",
-    loadmaster: "LMC",
-    flightDispatcher: "FD",
-    dispatcher: "FD",
-  }[role] || "");
+const roleToPlace = (slotPos, fallbackRole = "") => {
+  const candidates = [slotPos, fallbackRole];
+  const map = {
+    CAPTAIN: "PIC",
+    CPT: "PIC",
+    PIC: "PIC",
+    FIRSTOFFICER: "FO",
+    FIRST_OFFICER: "FO",
+    FO: "FO",
+    SIC: "FO",
+    OBSERVER: "ACM",
+    OBS: "ACM",
+    ACM: "ACM",
+    TRI: "TRI",
+    FLIGHTATTENDANT: "FA",
+    FLIGHT_ATTENDANT: "FA",
+    FA: "FA",
+    FA1: "FA",
+    FA2: "CC",
+    CC: "CC",
+    ENGINEER: "ENG1",
+    ENG: "ENG1",
+    ENG1: "ENG1",
+    SECURITY: "SEC",
+    SEC: "SEC",
+    LOADMASTER: "LMC",
+    LTC: "LMC",
+    LMC: "LMC",
+    FLIGHTDISPATCHER: "FD",
+    FLIGHT_DISPATCHER: "FD",
+    DISPATCHER: "FD",
+    FD: "FD",
+  };
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const norm = String(raw).toUpperCase().replace(/[^A-Z0-9_]/g, "").trim();
+    if (map[norm]) return map[norm];
+  }
+  const first = String(slotPos || fallbackRole || "").trim().toUpperCase();
+  return first ? first.slice(0, 5) : "";
+};
 
 const natShort = (nat) => {
   if (!nat) return "LBY";
@@ -92,31 +119,33 @@ const natShort = (nat) => {
 
 const logoToDisplayUrl = (url) => {
   if (!url) return "";
-  if (url.startsWith("data:")) return url;
-  const match = url.match(/[?&]id=([^&]+)/);
-  if (match) return `https://lh3.googleusercontent.com/d/${match[1]}`;
-  const pathMatch = url.match(/\/d\/([^/]+)/);
-  if (pathMatch) return `https://lh3.googleusercontent.com/d/${pathMatch[1]}`;
-  return url;
+  const str = String(url).trim().replace(/^'/, "");
+  if (!str || str === "undefined" || str === "null") return "";
+  if (str.startsWith("data:") || str.startsWith("blob:")) return str;
+  const fileId = extractDriveFileId(str);
+  if (fileId) return `/api/drive-file/${fileId}`;
+  return str;
 };
 
 const getAirportInfo = (code) => {
   if (!code) return { code: "", city: "", country: "", full: "", iata: "" };
-  const ap = findAirport(code);
+  const ap = findAirportDetails(code);
   if (!ap) {
     const upper = String(code).toUpperCase().trim();
     return { code: upper, city: upper, country: "", full: upper, iata: "" };
   }
+  const city = String(ap.city || ap.cityAr || ap.icao || code).toUpperCase().trim();
+  const country = String(ap.country || ap.countryAr || "").toUpperCase().trim();
   return {
-    code: ap.icao,
-    iata: ap.iata,
-    city: ap.city.toUpperCase(),
-    country: ap.country.toUpperCase(),
-    full: `${ap.city.toUpperCase()} / ${ap.country.toUpperCase()}`,
+    code: ap.icao || String(code).toUpperCase().trim(),
+    iata: ap.iata || "",
+    city,
+    country,
+    full: country ? `${city} / ${country}` : city,
   };
 };
 
-function extractSectors(flight) {
+export function extractSectors(flight) {
   const sectors = [
     {
       index: 1,
@@ -176,34 +205,46 @@ function fillTemplateDoc(doc, flight, crew, settings = {}, options = {}) {
   const companyNameAr =
     settings.companyNameAr || "الجهاز التنفيذي للطيران الخاص";
   const operatorCode = (settings.operatorCode || "EACS").toUpperCase().trim();
+  const countryDisplay = String(settings.country || "LIBYA").trim();
 
   const logoUrl = settings.logo ? logoToDisplayUrl(settings.logo) : "";
-  const stampUrl = settings.stamp ? logoToDisplayUrl(settings.stamp) : "";
+  const stampUrl = (settings.stampEnabled !== false && settings.stamp) ? logoToDisplayUrl(settings.stamp) : "";
   const flightNo = (sector && sector.flightNo) || flight.flightNo || "";
   const dateParts = fmtDateParts(sectorDate);
 
   const depInfo = getAirportInfo(sectorDep);
   const arrInfo = getAirportInfo(sectorArr);
 
-  const set = (id, v) => {
+  const setFitted = (id, v, basePt, minPt, softLimit) => {
     const el = doc.getElementById(id);
-    if (el) el.textContent = v || "";
+    if (!el) return;
+    const text = v ? String(v).trim() : "";
+    el.textContent = text;
+    if (basePt && minPt && softLimit && text.length > softLimit) {
+      const ratio = softLimit / text.length;
+      const computed = Math.max(minPt, Math.round(basePt * Math.max(0.65, ratio) * 10) / 10);
+      el.style.fontSize = `${computed}pt`;
+    } else if (basePt) {
+      el.style.fontSize = `${basePt}pt`;
+    }
   };
 
-  set("fld-company-en", companyNameEn);
-  set("fld-company-ar", companyNameAr);
-  set("fld-operator-code", operatorCode);
-  set("fld-marks", sectorAcft);
-  set("fld-flightno", flightNo);
-  set("fld-date-d", dateParts.d);
-  set("fld-date-m", dateParts.m);
-  set("fld-date-y", dateParts.y);
-  set("fld-dep", depInfo.full);
-  set("fld-dep-code", depInfo.code);
-  set("fld-arr", arrInfo.full);
-  set("fld-arr-code", arrInfo.code);
-  set("fld-dep-place", depInfo.code);
-  set("fld-arr-place", arrInfo.code);
+  setFitted("fld-company-en", companyNameEn, 11.5, 8.5, 34);
+  setFitted("fld-company-en-op", companyNameEn, 10.5, 8, 36);
+  setFitted("fld-company-ar", companyNameAr, 11.5, 8.5, 32);
+  setFitted("fld-operator-code", operatorCode, 13, 9, 6);
+  setFitted("fld-country", countryDisplay, 10.5, 8, 16);
+  setFitted("fld-marks", sectorAcft, 15, 10, 10);
+  setFitted("fld-flightno", flightNo, 15, 10, 10);
+  setFitted("fld-date-d", dateParts.d, 14, 11, 4);
+  setFitted("fld-date-m", dateParts.m, 14, 11, 4);
+  setFitted("fld-date-y", dateParts.y, 14, 11, 4);
+  setFitted("fld-dep", depInfo.full, 13.5, 9, 22);
+  setFitted("fld-dep-code", depInfo.code, 13, 9.5, 8);
+  setFitted("fld-arr", arrInfo.full, 13.5, 9, 22);
+  setFitted("fld-arr-code", arrInfo.code, 13, 9.5, 8);
+  setFitted("fld-dep-place", depInfo.code, 13.5, 9.5, 6);
+  setFitted("fld-arr-place", arrInfo.code, 13.5, 9.5, 6);
 
   if (logoUrl) {
     const img = doc.getElementById("fld-logo");
@@ -218,14 +259,34 @@ function fillTemplateDoc(doc, flight, crew, settings = {}, options = {}) {
     tbody.innerHTML = "";
     const MAX_ROWS = 10;
 
+    const makeCell = (text, optsCell = {}) => {
+      const td = doc.createElement("td");
+      if (optsCell.bold) {
+        const strong = doc.createElement("strong");
+        strong.textContent = text;
+        td.appendChild(strong);
+      } else {
+        td.textContent = text;
+      }
+      if (optsCell.alignLeft) {
+        td.style.textAlign = "left";
+        td.style.paddingLeft = "1.5mm";
+        td.style.paddingRight = "1mm";
+      }
+      if (optsCell.fontSize) {
+        td.style.fontSize = optsCell.fontSize;
+      }
+      return td;
+    };
+
     roster.forEach((r, i) => {
       if (i >= MAX_ROWS) return;
       const m = r.member;
       const no = String(i + 1).padStart(2, "0");
-      const place = roleToPlace(m.role);
-      const name = m.fullName || "";
-      const passport = m.passportNo || "////////////";
-      const eacNo = m.eNumber || "////////////";
+      const place = roleToPlace(r.slot?.position, m.role);
+      const name = String(m.fullName || m.name || "").trim();
+      const passport = String(m.passportNo || "////////////").trim();
+      const eacNo = String(m.eNumber || "////////////").trim();
       const dob = m.dob ? fmtDateLong(m.dob) : "////////////";
       const expiry = m.passportExpiry
         ? fmtDateLong(m.passportExpiry)
@@ -233,16 +294,18 @@ function fillTemplateDoc(doc, flight, crew, settings = {}, options = {}) {
       const nat = natShort(m.nationality);
 
       const tr = doc.createElement("tr");
-      tr.innerHTML = `
-        <td><strong>${no}</strong></td>
-        <td><strong>${place}</strong></td>
-        <td style="text-align: left; padding-left: 4px;">${name}</td>
-        <td>${passport}</td>
-        <td>${eacNo}</td>
-        <td>${dob}</td>
-        <td>${expiry}</td>
-        <td><strong>${nat}</strong></td>
-      `;
+      const namePt = name.length > 28 ? "7.5pt" : name.length > 20 ? "8.2pt" : "9pt";
+      const passPt = passport.length > 12 ? "7.8pt" : "8.8pt";
+      const eacPt = eacNo.length > 12 ? "7.8pt" : "8.8pt";
+
+      tr.appendChild(makeCell(no, { bold: true }));
+      tr.appendChild(makeCell(place, { bold: true, fontSize: place.length > 4 ? "7.8pt" : "8.8pt" }));
+      tr.appendChild(makeCell(name, { alignLeft: true, fontSize: namePt }));
+      tr.appendChild(makeCell(passport, { fontSize: passPt }));
+      tr.appendChild(makeCell(eacNo, { fontSize: eacPt }));
+      tr.appendChild(makeCell(dob, { fontSize: "8.2pt" }));
+      tr.appendChild(makeCell(expiry, { fontSize: "8.2pt" }));
+      tr.appendChild(makeCell(nat, { bold: true, fontSize: nat.length > 4 ? "7.8pt" : "8.8pt" }));
       tbody.appendChild(tr);
     });
 
@@ -251,16 +314,14 @@ function fillTemplateDoc(doc, flight, crew, settings = {}, options = {}) {
       const no = String(i + 1).padStart(2, "0");
       const tr = doc.createElement("tr");
       tr.className = "empty-row";
-      tr.innerHTML = `
-        <td><strong>${no}</strong></td>
-        <td>/////</td>
-        <td>//////////////////</td>
-        <td>/////////////</td>
-        <td>/////////////</td>
-        <td>/////////////</td>
-        <td>/////////////</td>
-        <td>/////</td>
-      `;
+      tr.appendChild(makeCell(no, { bold: true }));
+      tr.appendChild(makeCell("/////"));
+      tr.appendChild(makeCell("//////////////////"));
+      tr.appendChild(makeCell("/////////////"));
+      tr.appendChild(makeCell("/////////////"));
+      tr.appendChild(makeCell("/////////////"));
+      tr.appendChild(makeCell("/////////////"));
+      tr.appendChild(makeCell("/////"));
       tbody.appendChild(tr);
     }
   }
@@ -271,13 +332,13 @@ function fillTemplateDoc(doc, flight, crew, settings = {}, options = {}) {
     if (stampUrl && showStamp) {
       stampArea.style.cssText = `
         display: flex; align-items: center; justify-content: center;
-        padding: 1.5mm; min-height: 55mm;
-        height: calc(100% - 12mm); border: 0;
+        padding: 1.5mm; min-height: 44mm;
+        height: auto; border: 0;
       `;
       const img = doc.createElement("img");
       img.src = stampUrl;
       img.style.cssText = `
-        max-width: 45mm; max-height: 45mm;
+        max-width: 40mm; max-height: 40mm;
         object-fit: contain; opacity: 0.9;
       `;
       stampArea.appendChild(img);
@@ -289,21 +350,26 @@ const PRINT_CSS = `
   <style id="print-force-a4">
     @page { size: 210mm 297mm !important; margin: 0 !important; }
     html, body {
-      width: 210mm !important; height: 297mm !important;
-      margin: 0 auto !important; padding: 0 !important;
+      width: 210mm !important;
+      height: 297mm !important;
+      margin: 0 auto !important;
+      padding: 0 !important;
       background: #fff !important;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
     .page {
-      width: 210mm !important; height: 297mm !important;
+      width: 210mm !important;
+      height: 297mm !important;
+      min-height: 297mm !important;
       margin: 0 auto !important;
-      padding: 3mm !important; padding-top: 8mm !important;
+      padding: 4mm 5mm !important;
       box-sizing: border-box !important;
-      background: #fff !important; position: relative !important;
-      overflow: visible !important;
-      transform: scale(0.92) !important;
-      transform-origin: top center !important;
+      background: #fff !important;
+      box-shadow: none !important;
+      position: relative !important;
+      overflow: hidden !important;
+      transform: none !important;
       page-break-after: avoid !important;
       page-break-inside: avoid !important;
     }
@@ -327,7 +393,45 @@ const PRINT_CSS = `
   </style>
 `;
 
-async function buildFilledGenDecHTML(flight, crew, settings = {}, options = {}) {
+async function waitForGenDecIframeReady(iframe) {
+  const doc = iframe?.contentDocument;
+  const win = iframe?.contentWindow;
+  if (!doc || !win) return;
+
+  await new Promise((r) => setTimeout(r, 120));
+
+  try {
+    if (doc.fonts?.ready) {
+      await Promise.race([
+        doc.fonts.ready,
+        new Promise((r) => setTimeout(r, 1500)),
+      ]);
+    }
+  } catch {}
+
+  const imgs = Array.from(doc.images || []).filter((img) => img.src);
+  if (imgs.length > 0) {
+    await Promise.race([
+      Promise.all(
+        imgs.map(
+          (img) =>
+            new Promise((resolve) => {
+              if (img.complete) return resolve();
+              img.addEventListener("load", resolve, { once: true });
+              img.addEventListener("error", resolve, { once: true });
+            })
+        )
+      ),
+      new Promise((r) => setTimeout(r, 2500)),
+    ]);
+  }
+
+  await new Promise((r) =>
+    win.requestAnimationFrame(() => win.requestAnimationFrame(r))
+  );
+}
+
+export async function buildFilledGenDecHTML(flight, crew, settings = {}, options = {}) {
   const res = await fetch("/templates/gendec-template.html");
   if (!res.ok) throw new Error("Template not found");
   let html = await res.text();
@@ -364,6 +468,7 @@ export async function printGenDec(flight, crew, settings = {}, options = {}) {
 }
 
 export async function downloadGenDec(flight, crew, settings = {}, options = {}) {
+  let iframe = null;
   try {
     const jspdfModule = await import("jspdf");
     const html2canvasModule = await import("html2canvas");
@@ -373,15 +478,18 @@ export async function downloadGenDec(flight, crew, settings = {}, options = {}) 
 
     const fullHtml = await buildFilledGenDecHTML(flight, crew, settings, options);
 
-    const iframe = document.createElement("iframe");
+    iframe = document.createElement("iframe");
     iframe.style.cssText = `
       position: fixed;
-      left: -9999px;
+      left: -12000px;
       top: 0;
-      width: 210mm;
-      height: 297mm;
+      width: 794px;
+      height: 1123px;
       border: 0;
-      visibility: hidden;
+      opacity: 1;
+      visibility: visible;
+      background: #ffffff;
+      pointer-events: none;
     `;
     document.body.appendChild(iframe);
 
@@ -389,11 +497,10 @@ export async function downloadGenDec(flight, crew, settings = {}, options = {}) 
     iframe.contentDocument.write(fullHtml);
     iframe.contentDocument.close();
 
-    await new Promise((r) => setTimeout(r, 1200));
+    await waitForGenDecIframeReady(iframe);
 
     const element = iframe.contentDocument.querySelector(".page");
     if (!element) {
-      document.body.removeChild(iframe);
       throw new Error("Page element not found");
     }
 
@@ -403,8 +510,12 @@ export async function downloadGenDec(flight, crew, settings = {}, options = {}) 
       allowTaint: true,
       backgroundColor: "#ffffff",
       logging: false,
-      windowWidth: 210 * 3.7795,
-      windowHeight: 297 * 3.7795,
+      width: 794,
+      height: 1123,
+      windowWidth: 794,
+      windowHeight: 1123,
+      scrollX: 0,
+      scrollY: 0,
     });
 
     const imgData = canvas.toDataURL("image/jpeg", 0.98);
@@ -424,17 +535,104 @@ export async function downloadGenDec(flight, crew, settings = {}, options = {}) 
       pdf.internal.pageSize.getHeight()
     );
 
+    const sec = options.sector || flight;
     const stampSuffix = options.showStamp === false ? "_NoStamp" : "_Stamped";
-    const fileName = `GD_${flight.flightNo || "flight"}_${flight.dep || ""}-${
-      flight.arr || ""
-    }_${(flight.std || "").slice(0, 10)}${stampSuffix}.pdf`;
+    const fileName = `GD_${sec.flightNo || flight.flightNo || "flight"}_${sec.dep || flight.dep || ""}-${
+      sec.arr || flight.arr || ""
+    }_${(sec.date || sec.std || flight.std || "").slice(0, 10)}${stampSuffix}.pdf`;
 
     pdf.save(fileName);
-    document.body.removeChild(iframe);
     showToast(`✅ PDF downloaded: ${fileName}`, "success");
   } catch (e) {
     showToast("Download failed: " + e.message, "error");
     console.error("Download error:", e);
+  } finally {
+    if (iframe && iframe.parentNode) {
+      iframe.parentNode.removeChild(iframe);
+    }
+  }
+}
+
+export async function buildGenDecPdfBlob(flight, crew, settings = {}, options = {}) {
+  let iframe = null;
+  try {
+    const jspdfModule = await import("jspdf");
+    const html2canvasModule = await import("html2canvas");
+
+    const jsPDF = jspdfModule.jsPDF || jspdfModule.default;
+    const html2canvas = html2canvasModule.default || html2canvasModule;
+
+    const fullHtml = await buildFilledGenDecHTML(flight, crew, settings, options);
+
+    iframe = document.createElement("iframe");
+    iframe.style.cssText = `
+      position: fixed;
+      left: -12000px;
+      top: 0;
+      width: 794px;
+      height: 1123px;
+      border: 0;
+      opacity: 1;
+      visibility: visible;
+      background: #ffffff;
+      pointer-events: none;
+    `;
+    document.body.appendChild(iframe);
+
+    iframe.contentDocument.open();
+    iframe.contentDocument.write(fullHtml);
+    iframe.contentDocument.close();
+
+    await waitForGenDecIframeReady(iframe);
+
+    const element = iframe.contentDocument.querySelector(".page");
+    if (!element) {
+      throw new Error("Page element not found");
+    }
+
+    const canvas = await html2canvas(element, {
+      scale: 2,
+      useCORS: true,
+      allowTaint: true,
+      backgroundColor: "#ffffff",
+      logging: false,
+      width: 794,
+      height: 1123,
+      windowWidth: 794,
+      windowHeight: 1123,
+      scrollX: 0,
+      scrollY: 0,
+    });
+
+    const imgData = canvas.toDataURL("image/jpeg", 0.96);
+    const pdf = new jsPDF({
+      unit: "mm",
+      format: "a4",
+      orientation: "portrait",
+      compress: true,
+    });
+
+    pdf.addImage(
+      imgData,
+      "JPEG",
+      0,
+      0,
+      pdf.internal.pageSize.getWidth(),
+      pdf.internal.pageSize.getHeight()
+    );
+
+    const sec = options.sector || flight;
+    const stampSuffix = options.showStamp === false ? "_NoStamp" : "_Stamped";
+    const fileName = `GD_${sec.flightNo || flight.flightNo || "flight"}_${sec.dep || flight.dep || ""}-${
+      sec.arr || flight.arr || ""
+    }_${(sec.date || sec.std || flight.std || "").slice(0, 10)}${stampSuffix}.pdf`;
+
+    const blob = pdf.output("blob");
+    return { blob, fileName };
+  } finally {
+    if (iframe && iframe.parentNode) {
+      iframe.parentNode.removeChild(iframe);
+    }
   }
 }
 
@@ -483,48 +681,54 @@ export async function downloadMultiGenDec(
         const iframe = document.createElement("iframe");
         iframe.style.cssText = `
           position: fixed;
-          left: -9999px;
+          left: -12000px;
           top: 0;
-          width: 210mm;
-          height: 297mm;
+          width: 794px;
+          height: 1123px;
           border: 0;
-          visibility: hidden;
+          opacity: 1;
+          visibility: visible;
+          background: #ffffff;
+          pointer-events: none;
         `;
         document.body.appendChild(iframe);
 
-        iframe.contentDocument.open();
-        iframe.contentDocument.write(fullHtml);
-        iframe.contentDocument.close();
+        try {
+          iframe.contentDocument.open();
+          iframe.contentDocument.write(fullHtml);
+          iframe.contentDocument.close();
 
-        await new Promise((r) => setTimeout(r, 1100));
+          await waitForGenDecIframeReady(iframe);
 
-        const element = iframe.contentDocument.querySelector(".page");
-        if (!element) {
-          document.body.removeChild(iframe);
-          continue;
+          const element = iframe.contentDocument.querySelector(".page");
+          if (!element) continue;
+
+          const canvas = await html2canvas(element, {
+            scale: 2,
+            useCORS: true,
+            allowTaint: true,
+            backgroundColor: "#ffffff",
+            logging: false,
+            width: 794,
+            height: 1123,
+            windowWidth: 794,
+            windowHeight: 1123,
+            scrollX: 0,
+            scrollY: 0,
+          });
+
+          pdf.addImage(
+            canvas.toDataURL("image/jpeg", 0.96),
+            "JPEG",
+            0,
+            0,
+            pdfWidth,
+            pdfHeight
+          );
+          pageCount++;
+        } finally {
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
         }
-
-        const canvas = await html2canvas(element, {
-          scale: 2,
-          useCORS: true,
-          allowTaint: true,
-          backgroundColor: "#ffffff",
-          logging: false,
-          windowWidth: 210 * 3.7795,
-          windowHeight: 297 * 3.7795,
-        });
-
-        pdf.addImage(
-          canvas.toDataURL("image/jpeg", 0.95),
-          "JPEG",
-          0,
-          0,
-          pdfWidth,
-          pdfHeight
-        );
-
-        document.body.removeChild(iframe);
-        pageCount++;
       }
     }
 

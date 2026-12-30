@@ -49,12 +49,14 @@ import { Field } from "../components/ui/Field";
 import { Input } from "../components/ui/Input";
 import { Select } from "../components/ui/Select";
 import { Modal } from "../components/ui/Modal";
+import { PdfCanvasViewer } from "../components/ui/PdfCanvasViewer";
 import {
   documentsAPI,
   documentDepartmentsAPI,
   uploadFile,
   readSheetCache,
   toDisplayImageUrl,
+  toPreviewFileUrl,
 } from "../api";
 import { can as checkPerm } from "../config/permissions";
 import { showToast, confirmAction, openPreviewModal, printHTMLContent } from "../utils/dialog";
@@ -546,14 +548,14 @@ export function DocumentsModule({
   };
 
   const handleSelectFile = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const file = e?.target?.files?.[0] || e;
+    if (!file || !(file instanceof File)) return;
     if (file.size > 25 * 1024 * 1024) {
       showToast("⚠️ الحد الأقصى للملف هو 25 ميغابايت", "warning");
       return;
     }
     setSelectedLocalFile(file);
-    if (file.type.startsWith("image/")) {
+    if (file.type.startsWith("image/") || file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
       const url = URL.createObjectURL(file);
       setLocalFilePreview(url);
     } else {
@@ -963,48 +965,43 @@ export function DocumentsModule({
   }
 
   return (
-    <div className="space-y-4 fade-in">
-      {/* ═══ HEADER & STATS ═══ */}
-      <div className="rounded-xl p-4" style={cardStyle}>
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+    <div className="space-y-3 fade-in">
+      {/* ═══ STREAMLINED MODERN HEADER & INTERACTIVE KPI STRIP ═══ */}
+      <div className="rounded-2xl p-4" style={cardStyle}>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3.5">
           <div className="flex items-center gap-3">
             <div
-              className="w-11 h-11 rounded-xl flex items-center justify-center shadow-md shrink-0"
+              className="w-10 h-10 rounded-xl flex items-center justify-center shadow-sm shrink-0"
               style={{ background: "var(--brand-gradient)" }}
             >
-              <FolderLock className="w-6 h-6 text-white" />
+              <FolderLock className="w-5 h-5 text-white" />
             </div>
             <div>
               <h2
-                className="text-lg font-bold flex items-center gap-2"
+                className="text-base md:text-lg font-bold tracking-tight"
                 style={{ color: "var(--text-primary)" }}
               >
-                <span>مركز المستندات والامتثال الموحد / Documents Hub</span>
-                <span className="px-2 py-0.5 rounded text-xs font-mono font-bold bg-sky-500/15 text-sky-600 dark:text-sky-400">
-                  Google Drive Cloud
-                </span>
+                مركز المستندات والامتثال (Documents Hub)
               </h2>
               <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                منظومة مركزية لحفظ وأرشفة رخص الطيران والشهادات وجوازات الأطقم والموظفين مع متابعة الصلاحيات وإشعارات البريد
+                إدارة سريعة وموحدة للرخص، الجوازات، والشهادات مع متابعة الصلاحية والامتثال ({stats.compliantRate}%)
               </p>
             </div>
           </div>
 
-          {/* Quick Actions */}
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handlePrintComplianceReport}
-              className="px-3 py-2 rounded-lg text-xs font-bold border flex items-center gap-1.5 transition hover:bg-black/5 dark:hover:bg-white/5"
-              style={{
-                borderColor: "var(--border-default)",
-                color: "var(--text-primary)",
-              }}
-              title="طباعة وتصدير تقرير الامتثال والصلاحيات"
-            >
-              <Printer className="w-4 h-4" />
-              <span>طباعة التقرير</span>
-            </button>
+          {/* Primary Actions */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {canUpload && (
+              <button
+                type="button"
+                onClick={() => openNewDocModal()}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 shadow-sm cursor-pointer transition hover:opacity-95"
+                style={{ background: "var(--brand-gradient)" }}
+              >
+                <Plus className="w-4 h-4" />
+                <span>إضافة وثيقة</span>
+              </button>
+            )}
 
             {canSendAlerts && expiringOrExpiredDocs.length > 0 && (
               <button
@@ -1013,150 +1010,123 @@ export function DocumentsModule({
                   setBulkAlertSenderId(getDefaultEmailAccount()?.id || "");
                   setShowBulkAlertModal(true);
                 }}
-                className="px-3 py-2 rounded-lg text-xs font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1.5 transition hover:bg-amber-500 hover:text-white"
-                title="إرسال إشعارات جماعية لكافة الموظفين الذين تقترب وثائقهم من الانتهاء"
+                className="px-3 py-2 rounded-xl text-xs font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1.5 transition hover:bg-amber-500 hover:text-white cursor-pointer"
+                title="إرسال تنبيهات البريد للوثائق المنتهية أو القريبة"
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>إرسال تنبيهات جماعية ({expiringOrExpiredDocs.length})</span>
+                <span>تنبيهات ({expiringOrExpiredDocs.length})</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={handlePrintComplianceReport}
+              className="px-3 py-2 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+              style={{
+                borderColor: "var(--border-default)",
+                color: "var(--text-primary)",
+              }}
+              title="طباعة تقرير الامتثال"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">تقرير</span>
+            </button>
 
             {canManageDepts && (
               <button
                 type="button"
                 onClick={openNewDeptModal}
-                className="px-3 py-2 rounded-lg text-xs font-bold border flex items-center gap-1.5 transition hover:bg-black/5 dark:hover:bg-white/5"
+                className="px-3 py-2 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                 style={{
                   borderColor: "var(--border-default)",
                   color: "var(--text-primary)",
                 }}
+                title="إدارة الأقسام"
               >
-                <Building2 className="w-4 h-4" />
-                <span>إدارة الأقسام</span>
-              </button>
-            )}
-
-            {canUpload && (
-              <button
-                type="button"
-                onClick={() => openNewDocModal()}
-                className="px-4 py-2 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 shadow"
-                style={{ background: "var(--brand-gradient)" }}
-              >
-                <Plus className="w-4 h-4" />
-                <span>رفع وثيقة جديدة / Upload Doc</span>
+                <Building2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">الأقسام</span>
               </button>
             )}
           </div>
         </div>
 
-        {/* KPI Summary Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-          <div
-            className="p-3 rounded-lg border flex flex-col justify-between"
+        {/* Clickable Interactive Status Cards */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <button
+            type="button"
+            onClick={() => setStatusFilter("ALL")}
+            className={`p-2.5 rounded-xl border text-start transition cursor-pointer ${
+              statusFilter === "ALL" ? "ring-2 ring-sky-500/50 border-sky-500/50" : "hover:opacity-90"
+            }`}
             style={innerBoxStyle}
           >
-            <div className="text-[11px] font-semibold" style={{ color: "var(--text-muted)" }}>
-              إجمالي الوثائق
-            </div>
-            <div className="flex items-baseline justify-between mt-1">
-              <span className="text-xl font-black font-mono" style={{ color: "var(--text-primary)" }}>
-                {stats.total}
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold" style={{ color: "var(--text-muted)" }}>
+                جميع الوثائق
               </span>
-              <Files className="w-4 h-4" style={{ color: "var(--brand-primary)" }} />
+              <Files className="w-3.5 h-3.5 text-sky-500" />
             </div>
-          </div>
+            <div className="text-lg font-black font-mono tabular-nums mt-0.5" style={{ color: "var(--text-primary)" }}>
+              {stats.total}
+            </div>
+          </button>
 
-          <div
-            className="p-3 rounded-lg border flex flex-col justify-between"
+          <button
+            type="button"
+            onClick={() => setStatusFilter(statusFilter === "VALID" ? "ALL" : "VALID")}
+            className={`p-2.5 rounded-xl border text-start transition cursor-pointer ${
+              statusFilter === "VALID" ? "ring-2 ring-emerald-500/50 border-emerald-500/50" : "hover:opacity-90"
+            }`}
             style={innerBoxStyle}
           >
-            <div className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-              سارية وممتثلة
-            </div>
-            <div className="flex items-baseline justify-between mt-1">
-              <span className="text-xl font-black font-mono text-emerald-600 dark:text-emerald-400">
-                {stats.valid}
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                سارية ({stats.compliantRate}%)
               </span>
-              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
             </div>
-          </div>
+            <div className="text-lg font-black font-mono tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">
+              {stats.valid}
+            </div>
+          </button>
 
-          <div
-            className="p-3 rounded-lg border flex flex-col justify-between"
+          <button
+            type="button"
+            onClick={() => setStatusFilter(statusFilter === "EXPIRING_30" ? "ALL" : "EXPIRING_30")}
+            className={`p-2.5 rounded-xl border text-start transition cursor-pointer ${
+              statusFilter === "EXPIRING_30" ? "ring-2 ring-amber-500/50 border-amber-500/50" : "hover:opacity-90"
+            }`}
             style={innerBoxStyle}
           >
-            <div className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
-              تنتهي خلال 30 يوم
-            </div>
-            <div className="flex items-baseline justify-between mt-1">
-              <span className="text-xl font-black font-mono text-amber-600 dark:text-amber-400">
-                {stats.expiring30}
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400">
+                تنتهي خلال 30 يوم
               </span>
-              <Clock className="w-4 h-4 text-amber-500" />
+              <Clock className="w-3.5 h-3.5 text-amber-500" />
             </div>
-          </div>
+            <div className="text-lg font-black font-mono tabular-nums text-amber-600 dark:text-amber-400 mt-0.5">
+              {stats.expiring30}
+            </div>
+          </button>
 
-          <div
-            className="p-3 rounded-lg border flex flex-col justify-between"
+          <button
+            type="button"
+            onClick={() => setStatusFilter(statusFilter === "EXPIRED" ? "ALL" : "EXPIRED")}
+            className={`p-2.5 rounded-xl border text-start transition cursor-pointer ${
+              statusFilter === "EXPIRED" ? "ring-2 ring-rose-500/50 border-rose-500/50" : "hover:opacity-90"
+            }`}
             style={innerBoxStyle}
           >
-            <div className="text-[11px] font-semibold text-sky-600 dark:text-sky-400">
-              تخطيط التجديد (90d)
-            </div>
-            <div className="flex items-baseline justify-between mt-1">
-              <span className="text-xl font-black font-mono text-sky-600 dark:text-sky-400">
-                {stats.expiring90}
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                منتهية الصلاحية
               </span>
-              <Calendar className="w-4 h-4 text-sky-500" />
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-500" />
             </div>
-          </div>
-
-          <div
-            className="p-3 rounded-lg border flex flex-col justify-between"
-            style={innerBoxStyle}
-          >
-            <div className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
-              منتهية الصلاحية!
+            <div className="text-lg font-black font-mono tabular-nums text-rose-600 dark:text-rose-400 mt-0.5">
+              {stats.expired}
             </div>
-            <div className="flex items-baseline justify-between mt-1">
-              <span className="text-xl font-black font-mono text-rose-600 dark:text-rose-400">
-                {stats.expired}
-              </span>
-              <AlertTriangle className="w-4 h-4 text-rose-500" />
-            </div>
-          </div>
-
-          <div
-            className="p-3 rounded-lg border flex flex-col justify-between"
-            style={innerBoxStyle}
-          >
-            <div className="text-[11px] font-semibold" style={{ color: "var(--text-muted)" }}>
-              نسبة الامتثال العامة
-            </div>
-            <div className="flex items-baseline justify-between mt-1">
-              <span
-                className={`text-xl font-black font-mono ${
-                  stats.compliantRate >= 90
-                    ? "text-emerald-500"
-                    : stats.compliantRate >= 70
-                    ? "text-amber-500"
-                    : "text-rose-500"
-                }`}
-              >
-                {stats.compliantRate}%
-              </span>
-              <ShieldCheck
-                className={`w-4 h-4 ${
-                  stats.compliantRate >= 90
-                    ? "text-emerald-500"
-                    : stats.compliantRate >= 70
-                    ? "text-amber-500"
-                    : "text-rose-500"
-                }`}
-              />
-            </div>
-          </div>
+          </button>
         </div>
       </div>
 
@@ -1345,7 +1315,7 @@ export function DocumentsModule({
         <>
           {loading && documents.length === 0 ? (
             <div className="text-center py-12" style={{ color: "var(--text-muted)" }}>
-              جاري مزامنة المستندات من Google Drive... / Loading...
+              {isAr ? "جاري تحميل الوثائق..." : "Loading documents..."}
             </div>
           ) : filteredDocuments.length === 0 ? (
             <div className="text-center py-12 rounded-xl space-y-3" style={cardStyle}>
@@ -1365,7 +1335,7 @@ export function DocumentsModule({
               )}
             </div>
           ) : (
-            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
               {filteredDocuments.map((doc) => {
                 const days = getDaysRemaining(doc.expiryDate);
                 const isExpired = days !== null && days < 0;
@@ -1375,7 +1345,7 @@ export function DocumentsModule({
                 return (
                   <div
                     key={doc.id}
-                    className="rounded-xl p-4 flex flex-col justify-between border transition hover:shadow-md"
+                    className="rounded-2xl p-3.5 flex flex-col justify-between border transition hover:shadow-md"
                     style={{
                       backgroundColor: "var(--bg-card)",
                       borderColor: isExpired
@@ -1387,9 +1357,9 @@ export function DocumentsModule({
                   >
                     <div>
                       {/* Card Top: Department & Expiry Badge */}
-                      <div className="flex items-start justify-between gap-2 mb-2">
+                      <div className="flex items-center justify-between gap-2 mb-2">
                         <span
-                          className="px-2 py-0.5 rounded text-[11px] font-bold text-white shrink-0"
+                          className="px-2 py-0.5 rounded-md text-[10px] font-bold text-white shrink-0"
                           style={{ backgroundColor: deptObj?.color || "#0284c7" }}
                         >
                           {doc.departmentName || "عام"}
@@ -1399,24 +1369,25 @@ export function DocumentsModule({
 
                       {/* Title & Doc Number */}
                       <h3
-                        className="font-bold text-sm leading-snug mb-1"
+                        className="font-bold text-sm leading-snug line-clamp-1 mb-0.5"
                         style={{ color: "var(--text-primary)" }}
+                        title={doc.title}
                       >
                         {doc.title}
                       </h3>
                       {doc.docNo && (
-                        <div className="text-xs font-mono font-bold text-sky-600 dark:text-sky-400 mb-2">
+                        <div className="text-[11px] font-mono font-bold text-sky-600 dark:text-sky-400 mb-2">
                           #{doc.docNo}
                         </div>
                       )}
 
-                      {/* Personnel Info */}
+                      {/* Compact Personnel Row */}
                       <div
-                        className="p-2.5 rounded-lg mb-3 flex items-center gap-2.5"
-                        style={innerBoxStyle}
+                        className="py-1.5 border-y my-2 flex items-center gap-2"
+                        style={{ borderColor: "var(--border-default)" }}
                       >
                         <div
-                          className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs text-white shrink-0"
+                          className="w-7 h-7 rounded-full flex items-center justify-center font-bold text-[11px] text-white shrink-0"
                           style={{ background: "var(--brand-gradient)" }}
                         >
                           {doc.personName ? doc.personName.slice(0, 2) : "OP"}
@@ -1428,43 +1399,22 @@ export function DocumentsModule({
                           >
                             {doc.personName || "غير محدد"}
                           </div>
-                          <div
-                            className="text-[11px] truncate flex items-center gap-2"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            {doc.personRole && (
-                              <span className="font-semibold text-sky-600 dark:text-sky-400">
-                                {doc.personRole}
-                              </span>
-                            )}
-                            {doc.personEmail && (
-                              <span className="truncate">{doc.personEmail}</span>
-                            )}
-                          </div>
+                          {doc.personRole && (
+                            <div className="text-[10px] truncate text-sky-600 dark:text-sky-400 font-semibold">
+                              {doc.personRole}
+                            </div>
+                          )}
                         </div>
                       </div>
 
-                      {/* Issuer & Issue Date */}
+                      {/* Clean Metadata Strip */}
                       <div
-                        className="text-[11px] space-y-0.5 mb-2"
+                        className="text-[11px] flex items-center justify-between gap-2 mb-2 font-mono tabular-nums"
                         style={{ color: "var(--text-muted)" }}
                       >
-                        {doc.issuingAuthority && (
-                          <div className="truncate">
-                            <span className="font-semibold">جهة الإصدار:</span>{" "}
-                            {doc.issuingAuthority}
-                          </div>
-                        )}
-                        {doc.issueDate && (
-                          <div>
-                            <span className="font-semibold">تاريخ الإصدار:</span>{" "}
-                            {doc.issueDate}
-                          </div>
-                        )}
-                        {doc.notes && (
-                          <div className="italic text-[10px] truncate text-slate-500">
-                            {doc.notes}
-                          </div>
+                        <span className="truncate">{doc.issuingAuthority || "—"}</span>
+                        {doc.expiryDate && (
+                          <span className="shrink-0">EXP: {doc.expiryDate}</span>
                         )}
                       </div>
                     </div>
@@ -1927,35 +1877,95 @@ export function DocumentsModule({
         </div>
       )}
 
-      {/* ═══ MODAL 1: ADD / EDIT DOCUMENT (رفع وحفظ في Google Drive) ═══ */}
+      {/* ═══ FULL-SCREEN ADD / EDIT DOCUMENT WORKSPACE (Google Drive + Live Preview) ═══ */}
       {showAddModal && (
         <div
-          className="fixed inset-0 bg-black/60 z-[70] flex items-center justify-center p-4 fade-in"
-          onClick={() => setShowAddModal(false)}
+          data-no-compact
+          className="fixed inset-0 z-[90] flex flex-col overflow-hidden fade-in"
+          style={{
+            backgroundColor: "var(--bg-app)",
+            color: "var(--text-primary)",
+          }}
         >
-          <div
-            className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-auto shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+          {/* Top Bar */}
+          <header
+            className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
+            style={{
+              backgroundColor: "var(--bg-card)",
+              borderColor: "var(--border-default)",
+            }}
           >
-            <div className="flex justify-between items-center px-5 py-3 border-b border-slate-200 dark:border-slate-700 sticky top-0 bg-white dark:bg-slate-800 z-10">
-              <h3 className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                <Upload className="w-4 h-4 text-sky-500" />
-                <span>
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0"
+                style={{ background: "var(--brand-gradient)" }}
+              >
+                <Upload className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-bold truncate">
                   {editingDoc
                     ? "تعديل بيانات الوثيقة / Edit Document"
-                    : "رفع وثيقة جديدة إلى Google Drive / Upload New Document"}
-                </span>
-              </h3>
+                    : "إضافة ورفع وثيقة جديدة إلى Google Drive / Upload Document"}
+                </h3>
+                <div
+                  className="text-xs truncate"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {docDraft.personName
+                    ? `${docDraft.personName} · ${docDraft.departmentName || ""}`
+                    : "Documents Hub · Google Drive Sync"}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setShowAddModal(false)}
-                className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
+                disabled={uploadingFile}
+                className="h-9 px-3.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 hover:opacity-80 cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-app)",
+                  borderColor: "var(--border-default)",
+                  color: "var(--text-primary)",
+                }}
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
+                <span>إلغاء / Close</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveDoc}
+                disabled={uploadingFile}
+                className="h-9 px-4 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 shadow-sm disabled:opacity-50 cursor-pointer"
+                style={{ background: "var(--brand-gradient)" }}
+              >
+                {uploadingFile ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>جاري الرفع إلى Google Drive...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-4 h-4" />
+                    <span>حفظ في Google Drive</span>
+                  </>
+                )}
               </button>
             </div>
+          </header>
 
-            <div className="p-5 space-y-4">
+          {/* Split Workspace Body */}
+          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+            {/* Left/Start Form Column */}
+            <div
+              className="lg:col-span-5 xl:col-span-5 border-e overflow-y-auto p-4 space-y-3.5"
+              style={{
+                backgroundColor: "var(--bg-card)",
+                borderColor: "var(--border-default)",
+              }}
+            >
               {/* Personnel Selector */}
               <Field label="الموظف / عضو الطاقم المعني *">
                 <Select
@@ -2045,12 +2055,17 @@ export function DocumentsModule({
                 </Field>
                 <div className="flex flex-wrap gap-1 mt-1.5">
                   <span className="text-[10px] text-slate-400 me-1">اقتراحات:</span>
-                  {QUICK_DOC_TITLES.slice(0, 5).map((tTitle) => (
+                  {QUICK_DOC_TITLES.slice(0, 6).map((tTitle) => (
                     <button
                       key={tTitle}
                       type="button"
                       onClick={() => setDocDraft({ ...docDraft, title: tTitle })}
-                      className="text-[10px] px-2 py-0.5 rounded bg-black/5 dark:bg-white/5 hover:bg-sky-500 hover:text-white transition"
+                      className="text-[10px] px-2 py-0.5 rounded border transition cursor-pointer hover:opacity-80"
+                      style={{
+                        backgroundColor: "var(--bg-app)",
+                        borderColor: "var(--border-default)",
+                        color: "var(--text-muted)",
+                      }}
                     >
                       {tTitle}
                     </button>
@@ -2097,7 +2112,7 @@ export function DocumentsModule({
                   />
                 </Field>
 
-                <Field label="تاريخ الانتهاء / Expiry Date (اتركه فارغاً للدائم)">
+                <Field label="تاريخ الانتهاء / Expiry Date">
                   <Input
                     type="date"
                     value={docDraft.expiryDate}
@@ -2110,12 +2125,18 @@ export function DocumentsModule({
 
               {/* Google Drive File Upload Dropzone */}
               <div>
-                <label className="text-xs font-semibold mb-1 block" style={{ color: "var(--text-muted)" }}>
-                  ملف الوثيقة (PDF أو صورة) — يتم رفعه وحفظه تلقائياً في Google Drive
+                <label className="text-xs font-semibold mb-1.5 block" style={{ color: "var(--text-muted)" }}>
+                  ملف الوثيقة (PDF أو صورة) — رفع وحفظ مباشر في Google Drive
                 </label>
 
                 <div
-                  className="border-2 border-dashed rounded-xl p-4 text-center cursor-pointer transition hover:border-sky-500"
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const f = e.dataTransfer?.files?.[0];
+                    if (f) handleSelectFile(f);
+                  }}
+                  className="border-2 border-dashed rounded-xl p-5 text-center cursor-pointer transition hover:border-sky-500"
                   style={{
                     borderColor: selectedLocalFile
                       ? "var(--brand-primary)"
@@ -2147,7 +2168,7 @@ export function DocumentsModule({
                         ✓ ملف محفوظ مسبقاً في Google Drive: {docDraft.fileName || "ملف معتمد"}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-1">
-                        انقر هنا لاختيار ملف بديل
+                        اسحب ملفاً جديداً أو انقر لاستبداله
                       </div>
                     </div>
                   ) : (
@@ -2161,16 +2182,6 @@ export function DocumentsModule({
                     </div>
                   )}
                 </div>
-
-                {localFilePreview && (
-                  <div className="mt-2 text-center">
-                    <img
-                      src={localFilePreview}
-                      alt="preview"
-                      className="max-h-36 rounded-lg mx-auto object-contain border"
-                    />
-                  </div>
-                )}
               </div>
 
               {/* Notes */}
@@ -2185,38 +2196,107 @@ export function DocumentsModule({
               </Field>
             </div>
 
-            <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-700 flex justify-end gap-2 sticky bottom-0 bg-white dark:bg-slate-800">
-              <button
-                type="button"
-                onClick={() => setShowAddModal(false)}
-                disabled={uploadingFile}
-                className="px-4 py-2 rounded-lg text-sm font-bold border"
-                style={{
-                  borderColor: "var(--border-default)",
-                  color: "var(--text-muted)",
-                }}
-              >
-                إلغاء / Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveDoc}
-                disabled={uploadingFile}
-                className="px-5 py-2 rounded-lg text-sm font-bold text-white flex items-center gap-2 shadow"
-                style={{ background: "var(--brand-gradient)" }}
-              >
-                {uploadingFile ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>جاري الرفع إلى Google Drive...</span>
-                  </>
-                ) : (
-                  <>
-                    <Upload className="w-4 h-4" />
-                    <span>حفظ في Google Drive</span>
-                  </>
-                )}
-              </button>
+            {/* Right/End Live Preview Pane */}
+            <div className="lg:col-span-7 xl:col-span-7 flex flex-col min-h-0 p-4 overflow-auto">
+              {(() => {
+                const activeUrl =
+                  localFilePreview ||
+                  (docDraft.proxyUrl || docDraft.fileUrl
+                    ? toPreviewFileUrl(
+                        docDraft.proxyUrl || docDraft.fileUrl,
+                        docDraft.fileName || docDraft.title
+                      )
+                    : "");
+                const activeFileName =
+                  selectedLocalFile?.name ||
+                  docDraft.fileName ||
+                  docDraft.title ||
+                  "document";
+                const isPdf =
+                  selectedLocalFile?.type === "application/pdf" ||
+                  /\.pdf$/i.test(activeFileName) ||
+                  String(docDraft.fileType || "").toLowerCase().includes("pdf");
+                const isImg =
+                  selectedLocalFile?.type?.startsWith("image/") ||
+                  /\.(png|jpe?g|webp|gif|bmp)$/i.test(activeFileName) ||
+                  String(docDraft.fileType || "").toLowerCase().startsWith("image/");
+
+                if (!activeUrl) {
+                  return (
+                    <div
+                      className="flex-1 rounded-xl border border-dashed flex flex-col items-center justify-center p-8 text-center"
+                      style={{
+                        backgroundColor: "var(--bg-card)",
+                        borderColor: "var(--border-default)",
+                      }}
+                    >
+                      <Eye
+                        className="w-10 h-10 mb-2 opacity-40"
+                        style={{ color: "var(--brand-primary)" }}
+                      />
+                      <div className="text-sm font-bold mb-1">
+                        معاينة الوثيقة المباشرة / Live Document Preview
+                      </div>
+                      <div
+                        className="text-xs max-w-sm"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        اختر ملف PDF أو صورة من القائمة اليمنى وستظهر المعاينة الكاملة هنا فوراً قبل الرفع والحفظ في Google Drive.
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (isPdf) {
+                  return (
+                    <div
+                      className="flex-1 min-h-[420px] rounded-xl border overflow-hidden flex flex-col"
+                      style={{
+                        backgroundColor: "var(--bg-card)",
+                        borderColor: "var(--border-default)",
+                      }}
+                    >
+                      <PdfCanvasViewer
+                        blobUrl={activeUrl}
+                        title={docDraft.title || activeFileName}
+                        fileName={activeFileName}
+                        maxHeight="100%"
+                      />
+                    </div>
+                  );
+                }
+
+                if (isImg) {
+                  return (
+                    <div
+                      className="flex-1 rounded-xl border p-4 flex items-center justify-center overflow-auto"
+                      style={{
+                        backgroundColor: "var(--bg-card)",
+                        borderColor: "var(--border-default)",
+                      }}
+                    >
+                      <img
+                        src={activeUrl}
+                        alt={activeFileName}
+                        className="max-w-full max-h-full object-contain rounded-lg shadow-sm"
+                      />
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    className="flex-1 rounded-xl border flex flex-col items-center justify-center p-8 text-center"
+                    style={{
+                      backgroundColor: "var(--bg-card)",
+                      borderColor: "var(--border-default)",
+                    }}
+                  >
+                    <FileText className="w-12 h-12 mb-2 opacity-60 text-sky-500" />
+                    <div className="text-sm font-bold">{activeFileName}</div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>

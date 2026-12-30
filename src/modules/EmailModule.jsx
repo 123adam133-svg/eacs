@@ -31,7 +31,7 @@ import {
   GraduationCap,
   FileText,
 } from "lucide-react";
-import { useT, useAuth } from "../contexts";
+import { useT, useAuth, useBiText } from "../contexts";
 import { can as checkPerm } from "../config/permissions";
 import { sendEmail, settingsAPI } from "../api";
 import {
@@ -141,8 +141,8 @@ const EMPTY_ACCOUNT_FORM = {
 
 export function EmailModule({ crew = [], users = [], setSyncStatus }) {
   const t = useT();
+  const lbl = useBiText();
   const { user } = useAuth();
-  const lang = document.documentElement.lang || "en";
 
   const canView =
     checkPerm(user, "email.view") || checkPerm(user, "settings.view");
@@ -348,7 +348,7 @@ export function EmailModule({ crew = [], users = [], setSyncStatus }) {
     const tmp = TEMPLATES.find((x) => x.id === templateId);
     if (tmp) {
       setMessage(tmp.text);
-      setSubject(lang === "ar" ? tmp.subject_ar : tmp.subject_en);
+      setSubject(lbl(tmp.subject_ar, tmp.subject_en));
     }
   };
 
@@ -1155,7 +1155,7 @@ export function EmailModule({ crew = [], users = [], setSyncStatus }) {
                   >
                     <TmpIcon className="w-3.5 h-3.5 text-sky-600 shrink-0" />
                     <div className="truncate">
-                      {lang === "ar" ? tmp.label_ar : tmp.label_en}
+                      {lbl(tmp.label_ar, tmp.label_en)}
                     </div>
                   </button>
                 );

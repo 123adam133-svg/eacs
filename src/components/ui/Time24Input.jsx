@@ -53,6 +53,7 @@ export function Time24Input({
   showNowButton = false,
   showPicker = true,
   compact = false,
+  invalid = false,
   className = "",
 }) {
   const [text, setText] = useState(value || "");
@@ -155,19 +156,28 @@ export function Time24Input({
   return (
     <div ref={wrapRef} className={`relative ${className}`} dir="ltr">
       <div
-        className={`flex items-center rounded-md border transition focus-within:ring-1 focus-within:ring-sky-500 ${
-          isCompact ? "px-2 py-1 h-8" : "px-2.5 py-1.5 h-9"
+        className={`flex items-center rounded-md border transition focus-within:ring-1 ${
+          invalid
+            ? "bg-red-50 dark:bg-red-950/50 border-red-500 ring-1 ring-red-500/40 focus-within:ring-red-500"
+            : "focus-within:ring-sky-500"
+        } ${
+          isCompact ? "px-2 py-0.5 h-7" : "px-2.5 py-1.5 h-9"
         } ${disabled ? "opacity-60 cursor-not-allowed" : ""}`}
-        style={{
-          backgroundColor: "var(--bg-card)",
-          borderColor: "var(--border-default)",
-          color: "var(--text-primary)",
-        }}
+        style={
+          invalid
+            ? undefined
+            : {
+                backgroundColor: "var(--bg-card)",
+                borderColor: "var(--border-default)",
+                color: "var(--text-primary)",
+              }
+        }
       >
         <input
           type="text"
           inputMode="numeric"
           dir="ltr"
+          aria-invalid={invalid || undefined}
           disabled={disabled}
           value={text}
           onChange={handleRawChange}
@@ -176,8 +186,10 @@ export function Time24Input({
           onKeyDown={handleKeyDown}
           placeholder={placeholder || (isCompact ? "1200" : "00:00")}
           maxLength={5}
-          className="w-full bg-transparent outline-none font-mono font-bold text-xs tracking-wider tabular-nums"
-          style={{ color: "var(--text-primary)" }}
+          className={`w-full bg-transparent outline-none font-mono font-bold tracking-wider tabular-nums ${
+            isCompact ? "text-[11px]" : "text-xs"
+          } ${invalid ? "text-red-600 dark:text-red-400" : ""}`}
+          style={invalid ? undefined : { color: "var(--text-primary)" }}
         />
 
         {!isCompact && (
@@ -189,6 +201,7 @@ export function Time24Input({
         {showNowButton && !disabled && (
           <button
             type="button"
+            tabIndex={-1}
             onClick={setNowUtc}
             className="px-1 py-0.5 rounded text-[9px] font-bold bg-sky-500/15 text-sky-600 dark:text-sky-400 hover:bg-sky-500/25 me-1 whitespace-nowrap"
             title="إدراج الوقت الحالي UTC"
@@ -200,6 +213,7 @@ export function Time24Input({
         {!disabled && showPicker && !compact && (
           <button
             type="button"
+            tabIndex={-1}
             onClick={() => setOpenPicker((v) => !v)}
             className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500"
             title="اختيار الوقت بنظام 24 ساعة"

@@ -20,17 +20,53 @@ import {
   Edit,
   CheckCircle2,
   TrendingUp,
+  Layers,
+  Camera,
+  Eye,
+  Download,
+  Trash2,
+  Search,
+  X,
+  AlertTriangle,
+  Briefcase,
 } from "lucide-react";
-import { useT } from "../contexts";
-import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
-import { pdfSafe } from "../utils/pdf";
-import { fmtDuty, safeArray } from "../utils/helpers";
+import { useT, useBiText } from "../contexts";
+import { generateReportRefNo, printBilingualReport } from "../utils/reportPrint";
+import { fmtDuty, safeArray, todayISO } from "../utils/helpers";
 import { can as checkPerm } from "../config/permissions";
 import { flightsAPI } from "../api";
 import { CompleteFlightModal } from "../components/CompleteFlightModal";
 import { ReportHeader } from "../components/ReportHeader";
 import { computeAutoStatus } from "./ScheduleBoard";
 import { ChartsModule } from "./ChartsModule";
+import { SystemDepartmentReports } from "../components/SystemDepartmentReports";
+import {
+  getCrewCumulativeSummary,
+  getExecutedFlightFtlSummary,
+} from "../utils/multiSectorFtl";
+import {
+  getActiveFtlConfig,
+  FTL_CONFIG_CHANGED_EVENT,
+} from "../utils/ftlConfig";
+import {
+  fetchJlPhotos,
+  listJlPhotosSync,
+  resolveJlPhotoPreviewUrl,
+  JL_PHOTOS_EVENT,
+  deleteJlPhoto,
+} from "../utils/journeyLogPhotosService";
+import {
+  getLeasedFlightsSync,
+  getLeaseTemplatesSync,
+  LEASE_TEMPLATES_EVENT,
+  LEASED_FLIGHTS_EVENT,
+  LEASE_TYPES,
+  LEASE_BILLING_MODES,
+  getLeaseColorTheme,
+  getLeaseTypeMeta,
+  computeSectorBlockMinutes,
+  computeEstimatedLeaseAmount,
+} from "../utils/leasedFlightsService";
 
 function logoToDisplayUrl(url) {
   if (!url) return "";
@@ -78,6 +114,13 @@ export function ReportsModule({
   setSyncStatus,
   crew,
   fleet,
+  camoList = [],
+  melList = [],
+  roster = [],
+  standby = [],
+  training = [],
+  users = [],
+  roles = [],
   leave = [],
   settings,
   user,
@@ -85,7 +128,7 @@ export function ReportsModule({
   initialSubTab = "crewHours",
 }) {
   const t = useT();
-  const isAr = (lang || document.documentElement.lang || "ar") === "ar";
+  const lbl = useBiText();
   const logoUrl = settings?.logo ? logoToDisplayUrl(settings.logo) : "";
   const canViewReports = checkPerm(user, "reports.view");
   const canViewCharts = checkPerm(user, "charts.view");
@@ -95,6 +138,31 @@ export function ReportsModule({
   const canEditFlight = checkPerm(user, "schedule.edit");
   const [editingCompletedFlight, setEditingCompletedFlight] = useState(null);
   const [quickCompleteFlightId, setQuickCompleteFlightId] = useState("");
+  const [jlPhotos, setJlPhotos] = useState(() => listJlPhotosSync());
+  const [jlPhotoSearch, setJlPhotoSearch] = useState("");
+  const [previewJlPhoto, setPreviewJlPhoto] = useState(null);
+  const [loadingJlPhotos, setLoadingJlPhotos] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    setLoadingJlPhotos(true);
+    fetchJlPhotos()
+      .then((list) => {
+        if (mounted && Array.isArray(list)) setJlPhotos(list);
+      })
+      .finally(() => {
+        if (mounted) setLoadingJlPhotos(false);
+      });
+    const onUpdated = (e) => {
+      if (Array.isArray(e?.detail)) setJlPhotos(e.detail);
+      else setJlPhotos(listJlPhotosSync());
+    };
+    window.addEventListener(JL_PHOTOS_EVENT, onUpdated);
+    return () => {
+      mounted = false;
+      window.removeEventListener(JL_PHOTOS_EVENT, onUpdated);
+    };
+  }, []);
 
   const saveCompletedFlightFromReports = async (updatedFlight) => {
     if (!canEditFlight) throw new Error("No permission");
@@ -164,10 +232,34 @@ export function ReportsModule({
           labelEn: "Completed Flights",
         },
         {
+          id: "leasedFlights",
+          icon: Briefcase,
+          labelAr: "الرحلات المؤجرة",
+          labelEn: "Leased Flights",
+        },
+        {
           id: "dutyTime",
           icon: Clock,
           labelAr: "ساعات الخدمة",
           labelEn: "Duty Time",
+        },
+        {
+          id: "ftlReport",
+          icon: AlertTriangle,
+          labelAr: "تقارير FTL (الطيارين والرحلات)",
+          labelEn: "FTL Reports (Pilots & Flights)",
+        },
+        {
+          id: "jlPhotos",
+          icon: Camera,
+          labelAr: "صور الجورني لوق",
+          labelEn: "Journey Log Photos",
+        },
+        {
+          id: "systemReports",
+          icon: Layers,
+          labelAr: "تقارير المنظومة والأقسام",
+          labelEn: "System & Dept Reports",
         }
       );
     }
@@ -211,11 +303,119 @@ export function ReportsModule({
   );
   const [timezone, setTimezone] = useState("UTC");
   const [busyPdf, setBusyPdf] = useState(false);
+  const [reportRefNo, setReportRefNo] = useState(() =>
+    generateReportRefNo(initialSubTab || "crewHours", false)
+  );
+  useEffect(() => {
+    setReportRefNo(generateReportRefNo(activeSubTab, false));
+  }, [activeSubTab]);
+  const [ftlReportMode, setFtlReportMode] = useState("pilots");
+  const [ftlOnlyExceeded, setFtlOnlyExceeded] = useState(false);
+  const [ftlCfgTick, setFtlCfgTick] = useState(0);
+  const [leasedFlights, setLeasedFlights] = useState(() => getLeasedFlightsSync());
+  const [leaseTemplates, setLeaseTemplates] = useState(() => getLeaseTemplatesSync());
+  const [leaseTemplateFilter, setLeaseTemplateFilter] = useState("");
+  const [leaseTypeFilter, setLeaseTypeFilter] = useState("");
+  const [leaseLesseeFilter, setLeaseLesseeFilter] = useState("");
+  const [leaseStatusFilter, setLeaseStatusFilter] = useState("all");
+
+  useEffect(() => {
+    const onCfg = () => setFtlCfgTick((n) => n + 1);
+    const onLeased = () => setLeasedFlights(getLeasedFlightsSync());
+    const onLeaseTpl = () => setLeaseTemplates(getLeaseTemplatesSync());
+    window.addEventListener(FTL_CONFIG_CHANGED_EVENT, onCfg);
+    window.addEventListener(LEASED_FLIGHTS_EVENT, onLeased);
+    window.addEventListener(LEASE_TEMPLATES_EVENT, onLeaseTpl);
+    return () => {
+      window.removeEventListener(FTL_CONFIG_CHANGED_EVENT, onCfg);
+      window.removeEventListener(LEASED_FLIGHTS_EVENT, onLeased);
+      window.removeEventListener(LEASE_TEMPLATES_EVENT, onLeaseTpl);
+    };
+  }, []);
+
+  const activeFtlCfg = useMemo(
+    () => getActiveFtlConfig(settings),
+    [settings, ftlCfgTick]
+  );
 
   useEffect(() => {
     if (isLimited && availableCrew.length === 1)
       setSelectedCrew(availableCrew[0].id);
   }, [isLimited, availableCrew]);
+
+  const filteredJlPhotos = useMemo(() => {
+    const q = jlPhotoSearch.trim().toLowerCase();
+    const myCrewId = user?.crewId ? String(user.crewId) : "";
+    const myUserId = user?.id ? String(user.id) : "";
+
+    return (jlPhotos || []).filter((p) => {
+      if (!p) return false;
+      if (!canViewAll) {
+        const ownUpload =
+          (myUserId && String(p.uploadedById) === myUserId) ||
+          (myCrewId && String(p.crewId) === myCrewId);
+        const linkedFlight = (flights || []).find(
+          (f) => String(f.id) === String(p.flightId)
+        );
+        const onFlight =
+          myCrewId &&
+          linkedFlight &&
+          safeArray(linkedFlight.crewSlots).some(
+            (s) => String(s.crewId) === myCrewId
+          );
+        if (!ownUpload && !onFlight) return false;
+      }
+      if (selectedAcft && String(p.acft || "").toUpperCase() !== String(selectedAcft).toUpperCase()) {
+        return false;
+      }
+      const pDate = String(p.flightDate || p.capturedAt || "").slice(0, 10);
+      if (fromDate && pDate && pDate < fromDate) return false;
+      if (toDate && pDate && pDate > toDate) return false;
+      if (!q) return true;
+      return `${p.flightNo || ""} ${p.tflNo || ""} ${p.dep || ""} ${p.arr || ""} ${p.acft || ""} ${p.uploadedBy || ""} ${p.notes || ""}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [jlPhotos, flights, user, canViewAll, selectedAcft, fromDate, toDate, jlPhotoSearch]);
+
+  const handleDownloadJlPhoto = async (photo) => {
+    const src = resolveJlPhotoPreviewUrl(photo);
+    if (!src) return;
+    const fname = photo.fileName || `JL_${photo.flightNo || "FLT"}_${photo.flightDate || todayISO()}.jpg`;
+    try {
+      if (src.startsWith("data:") || src.startsWith("blob:")) {
+        const a = document.createElement("a");
+        a.href = src;
+        a.download = fname;
+        a.click();
+        return;
+      }
+      const res = await fetch(src);
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = fname;
+      a.click();
+      URL.revokeObjectURL(objUrl);
+    } catch {
+      const a = document.createElement("a");
+      a.href = src;
+      a.download = fname;
+      a.click();
+    }
+  };
+
+  const handleDeleteJlPhoto = async (photo) => {
+    try {
+      const next = await deleteJlPhoto(photo.id);
+      setJlPhotos(next);
+      if (previewJlPhoto?.id === photo.id) setPreviewJlPhoto(null);
+      showToast(lbl("تم حذف الصورة", "Photo deleted"), "success");
+    } catch (err) {
+      showToast(lbl("تعذر الحذف: ", "Delete failed: ") + (err?.message || err), "error");
+    }
+  };
 
   const fmtDate = (iso) => {
     if (!iso) return "—";
@@ -273,11 +473,17 @@ export function ReportsModule({
       const t = new Date(f.actual?.std || f.std).getTime();
       if (t < from || t > to) return;
 
-      const slots = safeArray(f.crewSlots);
-
-      slots
-        .filter((s) => s.crewId === selectedCrew)
+      const allSlots = [
+        ...safeArray(f.crewSlots),
+        ...safeArray(f.legs).flatMap((leg) => safeArray(leg?.crewSlots)),
+      ];
+      const seenCrewPos = new Set();
+      allSlots
+        .filter((s) => s && String(s.crewId) === String(selectedCrew))
         .forEach((slot) => {
+          const key = `${slot.crewId}:${slot.position}`;
+          if (seenCrewPos.has(key)) return;
+          seenCrewPos.add(key);
           result.push({ flight: f, slot });
         });
     });
@@ -316,9 +522,13 @@ export function ReportsModule({
       const func =
         POS_SHORT_MAP[slot.position] || slot.position?.toUpperCase() || "—";
 
-      const comSlot = (f.crewSlots || []).find((s) => s.position === "captain");
+      const isCaptainPos = (pos) => {
+        const p = String(pos || "").trim().toLowerCase();
+        return p === "captain" || p === "cpt" || p === "pic";
+      };
+      const comSlot = (f.crewSlots || []).find((s) => isCaptainPos(s?.position));
       const comMember = comSlot
-        ? crew.find((c) => c.id === comSlot.crewId)
+        ? crew.find((c) => String(c.id) === String(comSlot.crewId))
         : null;
       const com = comMember?.fullName || "—";
 
@@ -462,13 +672,12 @@ export function ReportsModule({
 
       const slots = (f.crewSlots || []).map((s) => ({
         ...s,
-        member: crew.find((c) => c.id === s.crewId),
+        member: crew.find((c) => String(c.id) === String(s.crewId)),
       }));
-      const com =
-        slots.find((s) => s.position === "captain")?.member?.fullName || "—";
-      const sic =
-        slots.find((s) => s.position === "firstOfficer")?.member?.fullName ||
-        "—";
+      const isCaptainPos = (p) => ["captain", "cpt", "pic"].includes(String(p || "").trim().toLowerCase());
+      const isFoPos = (p) => ["firstofficer", "fo", "sic"].includes(String(p || "").trim().toLowerCase());
+      const com = slots.find((s) => isCaptainPos(s.position))?.member?.fullName || "—";
+      const sic = slots.find((s) => isFoPos(s.position))?.member?.fullName || "—";
 
       return {
         id: f.id,
@@ -528,27 +737,47 @@ export function ReportsModule({
     return totals;
   }, [fullReportRows]);
 
-  /* ⭐ Full Report by Position — إجمالي الساعات لكل وظيفة (مجموع كل الأعضاء) */
+  /* ⭐ Full Report by Position — إجمالي الساعات لكل وظيفة (مجموع كل الأعضاء عبر كل السكترات) */
   const fullReportByPosition = useMemo(() => {
     const byPos = {};
     fullReportFiltered.forEach((f) => {
-      const a = f.actual || {};
-      const baseStd = a.std || f.std;
-      const baseSta = a.sta || f.sta;
-      const blockMin = Math.max(
-        0,
-        Math.round(
-          (new Date(baseSta).getTime() - new Date(baseStd).getTime()) / 60000
-        )
-      );
-      const slots = safeArray(f.crewSlots);
-      slots.forEach((s) => {
-        if (!s.crewId) return;
-        const pos =
-          POS_SHORT_MAP[s.position] || s.position?.toUpperCase() || "—";
-        if (!byPos[pos]) byPos[pos] = { blockMin: 0, sectors: 0 };
-        byPos[pos].blockMin += blockMin;
-        byPos[pos].sectors += 1;
+      const sectorsList = [
+        {
+          actual: f.actual || {},
+          std: f.std,
+          sta: f.sta,
+          crewSlots: safeArray(f.crewSlots),
+        },
+        ...safeArray(f.legs).map((l) => ({
+          actual: l.actual || {},
+          std: l.std,
+          sta: l.sta,
+          crewSlots:
+            Array.isArray(l.crewSlots) && l.crewSlots.length > 0
+              ? l.crewSlots
+              : safeArray(f.crewSlots),
+        })),
+      ];
+
+      sectorsList.forEach((sec) => {
+        const a = sec.actual || {};
+        const baseStd = a.std || sec.std;
+        const baseSta = a.sta || sec.sta;
+        const blockMin = Math.max(
+          0,
+          Math.round(
+            (new Date(baseSta).getTime() - new Date(baseStd).getTime()) / 60000
+          )
+        );
+        const slots = safeArray(sec.crewSlots);
+        slots.forEach((s) => {
+          if (!s?.crewId) return;
+          const pos =
+            POS_SHORT_MAP[s.position] || s.position?.toUpperCase() || "—";
+          if (!byPos[pos]) byPos[pos] = { blockMin: 0, sectors: 0 };
+          byPos[pos].blockMin += blockMin;
+          byPos[pos].sectors += 1;
+        });
       });
     });
     return byPos;
@@ -580,13 +809,12 @@ export function ReportsModule({
       const acftType = fleet.find((x) => x.reg === f.acft)?.type || "—";
       const slots = (f.crewSlots || []).map((s) => ({
         ...s,
-        member: crew.find((c) => c.id === s.crewId),
+        member: crew.find((c) => String(c.id) === String(s.crewId)),
       }));
-      const com =
-        slots.find((s) => s.position === "captain")?.member?.fullName || "—";
-      const sic =
-        slots.find((s) => s.position === "firstOfficer")?.member?.fullName ||
-        "—";
+      const isCaptainPos = (p) => ["captain", "cpt", "pic"].includes(String(p || "").trim().toLowerCase());
+      const isFoPos = (p) => ["firstofficer", "fo", "sic"].includes(String(p || "").trim().toLowerCase());
+      const com = slots.find((s) => isCaptainPos(s.position))?.member?.fullName || "—";
+      const sic = slots.find((s) => isFoPos(s.position))?.member?.fullName || "—";
       return {
         id: f.id,
         date: fmtDate(baseStd),
@@ -615,6 +843,230 @@ export function ReportsModule({
     return totals;
   }, [completedFlightsRows]);
 
+  /* ⭐ Leased / Charter Flights Report (Separate Data Store joined with Live Flights) */
+  const leasedReportRows = useMemo(() => {
+    const qLessee = leaseLesseeFilter.trim().toLowerCase();
+    const flightById = new Map();
+    (flights || []).forEach((f) => {
+      if (f && f.id) flightById.set(String(f.id), f);
+    });
+
+    return (leasedFlights || [])
+      .map((rec) => {
+        const live = flightById.get(String(rec.flightId)) || null;
+        const stdIso = live?.actual?.std || live?.std || rec.std || (rec.date ? `${rec.date}T00:00:00Z` : "");
+        const staIso = live?.actual?.sta || live?.sta || rec.sta || "";
+        const isoDate = stdIso ? String(stdIso).slice(0, 10) : String(rec.date || "");
+        const reg = live?.acft || rec.acft || "—";
+        const acftType = fleet.find((a) => a.reg === reg)?.type || "—";
+        const flightNo = live?.flightNo || rec.flightNo || "—";
+        const dep = live?.dep || rec.dep || "—";
+        const arr = live?.arr || rec.arr || "—";
+        const sectorCount = live ? 1 + (Array.isArray(live.legs) ? live.legs.length : 0) : Number(rec.sectorCount) || 1;
+        const legs = Array.isArray(live?.legs) ? live.legs : [];
+        const routeChain =
+          legs.length > 0
+            ? [dep, arr, ...legs.map((l) => l.arr).filter(Boolean)].filter(Boolean).join(" → ")
+            : `${dep} → ${arr}`;
+        const completedFlag = live
+          ? isCompleted(live)
+          : String(rec.status || "").toUpperCase() === "ARRIVED" || String(rec.status || "").toUpperCase() === "COMPLETED";
+        const blockMin = live ? computeSectorBlockMinutes(live) : Number(rec.blockMin) || 0;
+        const estimatedAmount = live
+          ? rec.manualAmount !== undefined && rec.manualAmount !== "" && Number(rec.manualAmount) > 0
+            ? Number(rec.manualAmount)
+            : computeEstimatedLeaseAmount({ ...rec, blockMin }, live)
+          : Number(rec.estimatedAmount) || 0;
+        const tpl = leaseTemplates.find((t) => String(t.id) === String(rec.templateId)) || null;
+        const templateCode = rec.templateCode || tpl?.code || "CUSTOM";
+        const templateName = rec.templateName || tpl?.nameAr || tpl?.nameEn || "—";
+        const billingMeta = LEASE_BILLING_MODES.find((b) => b.key === rec.billingMode) || LEASE_BILLING_MODES[0];
+        const typeMeta = getLeaseTypeMeta(rec.leaseType);
+
+        return {
+          ...rec,
+          liveFlight: live,
+          isoDate,
+          displayDate: stdIso ? fmtDate(stdIso) : rec.date || "—",
+          reg,
+          acftType,
+          flightNo,
+          dep,
+          arr,
+          routeChain,
+          sectorCount,
+          blockMin,
+          blockStr: fmtDuty(blockMin),
+          estimatedAmount,
+          isCompletedFlag: completedFlag,
+          status: live ? computeAutoStatus(live) : rec.status || "SCHEDULED",
+          templateCode,
+          templateName,
+          billingLabelAr: billingMeta.labelAr,
+          billingLabelEn: billingMeta.labelEn,
+          typeLabelAr: typeMeta.labelAr,
+          typeLabelEn: typeMeta.labelEn,
+          sortTime: stdIso ? new Date(stdIso).getTime() || 0 : 0,
+        };
+      })
+      .filter((r) => {
+        if (selectedAcft && r.reg !== selectedAcft) return false;
+        if (fromDate && r.isoDate && r.isoDate < fromDate) return false;
+        if (toDate && r.isoDate && r.isoDate > toDate) return false;
+        if (leaseTemplateFilter && String(r.templateId || "") !== String(leaseTemplateFilter)) return false;
+        if (leaseTypeFilter && String(r.leaseType || "") !== String(leaseTypeFilter)) return false;
+        if (leaseStatusFilter === "completed" && !r.isCompletedFlag) return false;
+        if (leaseStatusFilter === "scheduled" && r.isCompletedFlag) return false;
+        if (qLessee) {
+          const hay = `${r.lesseeName || ""} ${r.contractRef || ""} ${r.flightNo || ""} ${r.templateCode || ""} ${r.notes || ""}`.toLowerCase();
+          if (!hay.includes(qLessee)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => a.sortTime - b.sortTime);
+  }, [
+    leasedFlights,
+    flights,
+    fleet,
+    leaseTemplates,
+    selectedAcft,
+    fromDate,
+    toDate,
+    leaseTemplateFilter,
+    leaseTypeFilter,
+    leaseLesseeFilter,
+    leaseStatusFilter,
+  ]);
+
+  const leasedReportSummary = useMemo(() => {
+    const byCurrency = {};
+    const byTemplateMap = {};
+    const byLesseeMap = {};
+    let totalSectors = 0;
+    let totalBlockMin = 0;
+    let completedCount = 0;
+
+    leasedReportRows.forEach((r) => {
+      totalSectors += r.sectorCount || 1;
+      totalBlockMin += r.blockMin || 0;
+      if (r.isCompletedFlag) completedCount += 1;
+
+      const cur = r.currency || "USD";
+      if (r.billingMode !== "NONE") {
+        byCurrency[cur] = Number(((byCurrency[cur] || 0) + (Number(r.estimatedAmount) || 0)).toFixed(2));
+      }
+
+      const tKey = r.templateCode || r.templateId || "CUSTOM";
+      if (!byTemplateMap[tKey]) {
+        byTemplateMap[tKey] = {
+          key: tKey,
+          templateCode: r.templateCode || "CUSTOM",
+          templateName: r.templateName || "Custom",
+          leaseType: r.leaseType,
+          color: r.color,
+          flights: 0,
+          sectors: 0,
+          blockMin: 0,
+          amounts: {},
+        };
+      }
+      byTemplateMap[tKey].flights += 1;
+      byTemplateMap[tKey].sectors += r.sectorCount || 1;
+      byTemplateMap[tKey].blockMin += r.blockMin || 0;
+      if (r.billingMode !== "NONE") {
+        byTemplateMap[tKey].amounts[cur] = Number(
+          ((byTemplateMap[tKey].amounts[cur] || 0) + (Number(r.estimatedAmount) || 0)).toFixed(2)
+        );
+      }
+
+      const lKey = r.lesseeName || "— غير محدد —";
+      if (!byLesseeMap[lKey]) {
+        byLesseeMap[lKey] = {
+          lessee: lKey,
+          flights: 0,
+          sectors: 0,
+          blockMin: 0,
+          amounts: {},
+        };
+      }
+      byLesseeMap[lKey].flights += 1;
+      byLesseeMap[lKey].sectors += r.sectorCount || 1;
+      byLesseeMap[lKey].blockMin += r.blockMin || 0;
+      if (r.billingMode !== "NONE") {
+        byLesseeMap[lKey].amounts[cur] = Number(
+          ((byLesseeMap[lKey].amounts[cur] || 0) + (Number(r.estimatedAmount) || 0)).toFixed(2)
+        );
+      }
+    });
+
+    return {
+      flightCount: leasedReportRows.length,
+      completedCount,
+      totalSectors,
+      totalBlockMin,
+      byCurrency,
+      byTemplate: Object.values(byTemplateMap),
+      byLessee: Object.values(byLesseeMap),
+    };
+  }, [leasedReportRows]);
+
+  const exportLeasedCsv = () => {
+    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const headers = [
+      "Date",
+      "Flight No",
+      "Aircraft",
+      "Route",
+      "Sectors",
+      "Block Hours",
+      "Template Code",
+      "Template Name",
+      "Lease Type",
+      "Lessee",
+      "Contract Ref",
+      "Billing Mode",
+      "Rate",
+      "Currency",
+      "Estimated Amount",
+      "Status",
+      "Notes",
+    ];
+    const lines = [
+      [`"Ref. No.","${String(reportRefNo).replace(/"/g, '""')}"`],
+      headers.map(esc).join(","),
+      ...leasedReportRows.map((r) =>
+        [
+          r.isoDate,
+          r.flightNo,
+          r.reg,
+          r.routeChain,
+          r.sectorCount,
+          r.blockStr,
+          r.templateCode,
+          r.templateName,
+          r.leaseType,
+          r.lesseeName,
+          r.contractRef,
+          r.billingMode,
+          r.rate,
+          r.currency,
+          r.estimatedAmount,
+          r.status,
+          r.notes,
+        ]
+          .map(esc)
+          .join(",")
+      ),
+    ];
+    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `Leased_Flights_${fromDate}_${toDate}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   /* ⭐ Duty Time (v7.2 — محفوظة) */
   const dutyTimeFiltered = useMemo(() => {
     if (!selectedCrew) return [];
@@ -628,11 +1080,16 @@ export function ReportsModule({
       const t = new Date(f.actual?.std || f.std).getTime();
       if (t < from || t > to) return;
 
-      const slots = safeArray(f.crewSlots);
-
-      slots
-        .filter((s) => s.crewId === selectedCrew)
+      const allSlots = [
+        ...safeArray(f.crewSlots),
+        ...safeArray(f.legs).flatMap((leg) => safeArray(leg?.crewSlots)),
+      ];
+      const seenCrewIds = new Set();
+      allSlots
+        .filter((s) => s && String(s.crewId) === String(selectedCrew))
         .forEach((slot) => {
+          if (seenCrewIds.has(String(slot.crewId))) return;
+          seenCrewIds.add(String(slot.crewId));
           result.push({ flight: f, slot });
         });
     });
@@ -731,474 +1188,228 @@ export function ReportsModule({
   const hasAnyNight = crewHoursRows.some((r) => r.showNight);
   const hasAnyInstrument = crewHoursRows.some((r) => r.showInstrument);
 
+  /* ⭐ FTL Report Rows — للطيارين والطاقم */
+  const ftlPilotRowsAll = useMemo(() => {
+    return (availableCrew || []).map((member) => {
+      const summary = getCrewCumulativeSummary(
+        member.id,
+        toDate,
+        flights,
+        { crewMember: member, crewList: crew, settings }
+      );
+      return {
+        id: member.id,
+        empNo: member.empNo || "",
+        name: member.fullName || member.empNo || "—",
+        role: member.role || "—",
+        summary,
+        isExceeded: Boolean(summary?.isExceeded),
+        violations: summary?.violations || [],
+      };
+    });
+  }, [availableCrew, toDate, flights, crew, settings, ftlCfgTick]);
+
+  const ftlPilotRows = useMemo(
+    () =>
+      ftlOnlyExceeded
+        ? ftlPilotRowsAll.filter((r) => r.isExceeded)
+        : ftlPilotRowsAll,
+    [ftlPilotRowsAll, ftlOnlyExceeded]
+  );
+
+  /* ⭐ FTL Report Rows — للرحلات المنفذة */
+  const ftlFlightRowsAll = useMemo(() => {
+    return (completedFlightsFiltered || [])
+      .map((f) =>
+        getExecutedFlightFtlSummary(f, {
+          crewList: crew,
+          allFlights: flights,
+          settings,
+        })
+      )
+      .filter(Boolean);
+  }, [completedFlightsFiltered, crew, flights, settings, ftlCfgTick]);
+
+  const ftlFlightRows = useMemo(
+    () =>
+      ftlOnlyExceeded
+        ? ftlFlightRowsAll.filter((r) => r.isExceeded)
+        : ftlFlightRowsAll,
+    [ftlFlightRowsAll, ftlOnlyExceeded]
+  );
+
+  const exportFtlCsv = () => {
+    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    let headers = [];
+    let rows = [];
+    if (ftlReportMode === "pilots") {
+      headers = [
+        "EmpNo", "Name", "Role", "Standard", "RefDate",
+        "Rest Before", "Block", "FDP", "Max FDP", "Duty", "Rest After",
+        "Next EOBT", "Next EOBT Comp", "Acclim",
+        "Duty 7d", "Duty 14d", "Duty 28d",
+        "Block 28d", "Block Year", "Block 12M",
+        "Days Off 7d", "Recovery Rest", "Status", "Violations",
+      ];
+      rows = ftlPilotRows.map((r) => {
+        const s = r.summary;
+        return [
+          r.empNo, r.name, r.role, s?.standard || activeFtlCfg.standard, toDate,
+          s?.restBeforeStr || "—", s?.totalBlockStr || "0h 00m",
+          s?.fdpStr || "0h 00m", s?.maxFdpStr || "—",
+          s?.dutyStr || "0h 00m", s?.restAfterStr || "—",
+          s?.nextEobtStr || "—", s?.nextEobtCompStr || "—",
+          s?.acclimatisation || "—",
+          s?.cumulativeDuty?.d7?.actual || "0h 00m",
+          s?.cumulativeDuty?.d14?.actual || "0h 00m",
+          s?.cumulativeDuty?.d28?.actual || "0h 00m",
+          s?.cumulativeBlock?.d28?.actual || "0h 00m",
+          s?.cumulativeBlock?.year?.actual || "0h 00m",
+          s?.cumulativeBlock?.m12?.actual || "0h 00m",
+          s?.cumulativeDaysOff?.d7?.actual ?? "—",
+          s?.recoveryRest?.actual || "0h 00m",
+          r.isExceeded ? "EXCEEDED" : "OK",
+          (r.violations || []).join(" | "),
+        ];
+      });
+    } else {
+      headers = [
+        "Date", "Flight No", "Aircraft", "DEP", "ARR",
+        "Crew", "Standard", "Block", "FDP", "Max FDP", "Duty",
+        "Status", "Violations",
+      ];
+      rows = ftlFlightRows.map((r) => [
+        r.date, r.flightNo, r.acft, r.dep, r.arr,
+        r.crewNames, r.standard, r.blockStr,
+        r.fdpStr, r.maxFdpStr, r.dutyStr,
+        r.isExceeded ? "EXCEEDED" : "OK",
+        (r.violations || []).join(" | "),
+      ]);
+    }
+    const csvContent =
+      "\uFEFF" +
+      [`"Ref. No.","${String(reportRefNo).replace(/"/g, '""')}"`, headers.map(esc).join(","), ...rows.map((row) => row.map(esc).join(","))].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `FTL_${ftlReportMode}_${fromDate}_${toDate}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   /* ═══════════════════════════════════════════════════════════
-   * EXPORT PDF — مع byPosition + Full Report
+   * EXPORT BILINGUAL (AR + EN) PDF/PRINT REPORT + REF. NO.
    * ═══════════════════════════════════════════════════════════ */
   const exportPDF = async (showStamp = false) => {
     if (showStamp && !canExportStamp) return;
     if (!showStamp && !canExportNoStamp) return;
     setBusyPdf(true);
     try {
-      const pdf = await PDFDocument.create();
-      let page = pdf.addPage([842, 595]);
-      const { height, width } = page.getSize();
-      const fontBold = await pdf.embedFont(StandardFonts.HelveticaBold);
-      const font = await pdf.embedFont(StandardFonts.Helvetica);
-      const fontMono = await pdf.embedFont(StandardFonts.Courier);
+      const refNum =
+        String(reportRefNo || "").trim() ||
+        generateReportRefNo(activeSubTab, true);
 
-      let logoImage = null;
-      if (settings?.logo) {
-        try {
-          const lRes = await fetch(logoToDisplayUrl(settings.logo));
-          const lBytes = await lRes.arrayBuffer();
-          try {
-            logoImage = await pdf.embedPng(new Uint8Array(lBytes));
-          } catch {
-            logoImage = await pdf.embedJpg(new Uint8Array(lBytes));
-          }
-        } catch (e) {
-          console.warn("Logo failed:", e.message);
-        }
-      }
+      let titleAr = "تقرير تشغيلي";
+      let titleEn = "Operations Report";
+      let subtitleAr = "";
+      let subtitleEn = "";
+      let metaPairs = [
+        { ar: "الطائرة", en: "Aircraft", value: selectedAcft || "الكل / All" },
+        { ar: "التوقيت", en: "Timezone", value: timezone || "UTC" },
+      ];
+      let summaryCards = [];
+      let summaryTables = [];
+      let columns = [];
+      let rows = [];
+      let totalsRow = null;
+      let rowHighlightFn = null;
+      let noteAr =
+        "المجموع الكلي قد لا يساوي مجموع الوظائف عند تكليف نفس العضو بأكثر من وظيفة في الرحلة.";
+      let noteEn =
+        "Total sum may not equal the sum of individual positions when a crew member occupies multiple roles on the same flight.";
 
-      if (logoImage) {
-        const dims = logoImage.scale(0.3);
-        const scale = Math.min(1, 55 / dims.height);
-        page.drawImage(logoImage, {
-          x: 25,
-          y: height - 75,
-          width: dims.width * scale,
-          height: dims.height * scale,
-        });
-      }
-
-      const reportTitle =
-        activeSubTab === "crewHours"
-          ? t.crewHoursReport || "Flights by Crew Member"
-          : activeSubTab === "fullReport"
-          ? t.fullReport || "Full Report — All Flights"
-          : activeSubTab === "completedFlights"
-          ? t.completedFlights || "Completed Flights"
-          : t.dutyTimeReport || "Crew Duty Time";
-
-      page.drawText(reportTitle, {
-        x: width / 2 - (activeSubTab === "crewHours" ? 90 : 110),
-        y: height - 35,
-        size: 20,
-        font: fontBold,
-        color: rgb(0.1, 0.1, 0.2),
-      });
-      page.drawRectangle({
-        x: width - 120,
-        y: height - 55,
-        width: 100,
-        height: 40,
-        borderColor: rgb(0, 0, 0),
-        borderWidth: 1,
-      });
-      page.drawText(t.dateOfIssue || "Date of Issue", {
-        x: width - 115,
-        y: height - 32,
-        size: 9,
-        font: fontBold,
-        color: rgb(0.4, 0.4, 0.5),
-      });
-      page.drawText(issueDate, {
-        x: width - 115,
-        y: height - 48,
-        size: 11,
-        font: fontBold,
-        color: rgb(0.1, 0.1, 0.2),
-      });
-
-      if (activeSubTab === "crewHours" || activeSubTab === "dutyTime") {
-        page.drawText(pdfSafe(personName), {
-          x: 25,
-          y: height - 95,
-          size: 16,
-          font: fontBold,
-          color: rgb(0.1, 0.1, 0.2),
-        });
-      } else if (activeSubTab === "fullReport") {
-        page.drawText(
-          (t.totalFlights || "Total Flights") +
-            ": " +
-            fullReportSummary.sectors,
-          {
-            x: 25,
-            y: height - 95,
-            size: 16,
-            font: fontBold,
-            color: rgb(0.1, 0.2, 0.5),
-          }
-        );
-      } else {
-        page.drawText(
-          (t.totalSectors || "Total Sectors") +
-            ": " +
-            completedFlightsSummary.count,
-          {
-            x: 25,
-            y: height - 95,
-            size: 16,
-            font: fontBold,
-            color: rgb(0.1, 0.4, 0.2),
-          }
-        );
-      }
-      page.drawText(pdfSafe(periodLabel), {
-        x: width - 150,
-        y: height - 95,
-        size: 11,
-        font: fontBold,
-        color: rgb(0.3, 0.3, 0.4),
-      });
-      page.drawLine({
-        start: { x: 20, y: height - 105 },
-        end: { x: width - 20, y: height - 105 },
-        thickness: 1.5,
-        color: rgb(0, 0, 0),
-      });
-
-      let y = height - 130;
-
-      /* ═══ Summary Tables ═══ */
       if (activeSubTab === "crewHours") {
-        // byType
-        page.drawText("Aircraft Type", { x: 25, y, size: 10, font: fontBold });
-        page.drawText("Block", { x: 130, y, size: 10, font: fontBold });
-        page.drawText("Flight time", { x: 200, y, size: 10, font: fontBold });
-        page.drawText("Sectors", { x: 280, y, size: 10, font: fontBold });
-        y -= 15;
-        page.drawText("Total", { x: 25, y, size: 11, font: fontBold });
-        page.drawText(fmtDuty(crewHoursSummary.blockMin), {
-          x: 130,
-          y,
-          size: 11,
-          font: fontBold,
-        });
-        page.drawText(fmtDuty(crewHoursSummary.flightMin), {
-          x: 200,
-          y,
-          size: 11,
-          font: fontBold,
-        });
-        page.drawText(String(crewHoursSummary.sectors), {
-          x: 280,
-          y,
-          size: 11,
-          font: fontBold,
-        });
-        y -= 18;
-        Object.entries(crewHoursSummary.byType).forEach(([type, data]) => {
-          page.drawText(type, { x: 25, y, size: 11, font: fontBold });
-          page.drawText(fmtDuty(data.block), { x: 130, y, size: 11, font });
-          page.drawText(fmtDuty(data.flight), { x: 200, y, size: 11, font });
-          page.drawText(String(data.sectors), { x: 280, y, size: 11, font });
-          y -= 14;
-        });
-
-        y -= 10;
-
-        // ⭐ byPosition
-        const posEntries = Object.entries(crewHoursSummary.byPosition || {});
-        if (posEntries.length > 0) {
-          page.drawText("Hours by Position", {
-            x: 25,
-            y,
-            size: 12,
-            font: fontBold,
-            color: rgb(0.3, 0.2, 0.6),
+        titleAr = "تقرير ساعات الطيران حسب الطاقم";
+        titleEn = "Flights & Flight Hours by Crew Member";
+        subtitleAr = `عضو الطاقم: ${personName}`;
+        subtitleEn = `Crew Member: ${personName}`;
+        metaPairs = [
+          { ar: "عضو الطاقم", en: "Crew Member", value: personName },
+          { ar: "الدور / الوظيفة", en: "Role / Pos.", value: personInfo?.role || "—" },
+          { ar: "الطائرة", en: "Aircraft", value: selectedAcft || "الكل / All" },
+        ];
+        summaryCards = [
+          { ar: "إجمالي البلوك", en: "Total Block", value: fmtDuty(crewHoursSummary.blockMin) },
+          { ar: "زمن الطيران", en: "Flight Time", value: fmtDuty(crewHoursSummary.flightMin) },
+          { ar: "الرحلات الفريدة", en: "Unique Flights", value: String(crewHoursSummary.uniqueFlights) },
+          { ar: "القطاعات", en: "Sectors", value: String(crewHoursSummary.sectors) },
+        ];
+        const byTypeRows = Object.entries(crewHoursSummary.byType || {}).map(([tp, d]) => [
+          tp,
+          fmtDuty(d.block),
+          fmtDuty(d.flight),
+          String(d.sectors),
+        ]);
+        if (byTypeRows.length > 0) {
+          summaryTables.push({
+            titleAr: "الملخص حسب الطراز",
+            titleEn: "Summary by Aircraft Type",
+            highlightFirst: true,
+            headers: [
+              { ar: "الطراز", en: "Type" },
+              { ar: "البلوك", en: "Block" },
+              { ar: "الطيران", en: "Flight" },
+              { ar: "القطاعات", en: "Sectors" },
+            ],
+            rows: [
+              ["الإجمالي / Total", fmtDuty(crewHoursSummary.blockMin), fmtDuty(crewHoursSummary.flightMin), String(crewHoursSummary.sectors)],
+              ...byTypeRows,
+            ],
           });
-          y -= 15;
-          page.drawText("Position", { x: 25, y, size: 10, font: fontBold });
-          page.drawText("Block", { x: 130, y, size: 10, font: fontBold });
-          page.drawText("Flight time", { x: 200, y, size: 10, font: fontBold });
-          page.drawText("Sectors", { x: 280, y, size: 10, font: fontBold });
-          y -= 15;
-
-          posEntries
-            .sort(([a], [b]) => POS_ORDER.indexOf(a) - POS_ORDER.indexOf(b))
-            .forEach(([pos, data]) => {
-              page.drawText(pos, { x: 25, y, size: 11, font: fontBold });
-              page.drawText(fmtDuty(data.blockMin), {
-                x: 130,
-                y,
-                size: 11,
-                font,
-              });
-              page.drawText(
-                data.flightMin > 0 ? fmtDuty(data.flightMin) : "—",
-                { x: 200, y, size: 11, font }
-              );
-              page.drawText(String(data.sectors), {
-                x: 280,
-                y,
-                size: 11,
-                font,
-              });
-              y -= 14;
-            });
-
-          y -= 5;
-          page.drawLine({
-            start: { x: 20, y },
-            end: { x: 320, y },
-            thickness: 1,
-            color: rgb(0.5, 0.5, 0.7),
-          });
-          y -= 12;
-          page.drawText("TOTAL", { x: 25, y, size: 11, font: fontBold });
-          page.drawText(fmtDuty(crewHoursSummary.blockMin), {
-            x: 130,
-            y,
-            size: 11,
-            font: fontBold,
-          });
-          page.drawText(fmtDuty(crewHoursSummary.flightMin), {
-            x: 200,
-            y,
-            size: 11,
-            font: fontBold,
-          });
-          page.drawText(String(crewHoursSummary.sectors), {
-            x: 280,
-            y,
-            size: 11,
-            font: fontBold,
-          });
-          y -= 12;
-          page.drawText(
-            "Note: Total Block is unique per flight (not duplicated if member is in multiple positions on same flight).",
-            { x: 25, y, size: 8, font, color: rgb(0.4, 0.4, 0.4) }
-          );
-          y -= 15;
         }
-      } else if (activeSubTab === "fullReport") {
-        // byType
-        page.drawText("Aircraft Type", { x: 25, y, size: 10, font: fontBold });
-        page.drawText("Block", { x: 130, y, size: 10, font: fontBold });
-        page.drawText("Flight time", { x: 200, y, size: 10, font: fontBold });
-        page.drawText("Sectors", { x: 280, y, size: 10, font: fontBold });
-        y -= 15;
-        page.drawText("Total", { x: 25, y, size: 11, font: fontBold });
-        page.drawText(fmtDuty(fullReportSummary.blockMin), {
-          x: 130,
-          y,
-          size: 11,
-          font: fontBold,
-        });
-        page.drawText(fmtDuty(fullReportSummary.flightMin), {
-          x: 200,
-          y,
-          size: 11,
-          font: fontBold,
-        });
-        page.drawText(String(fullReportSummary.sectors), {
-          x: 280,
-          y,
-          size: 11,
-          font: fontBold,
-        });
-        y -= 18;
-        Object.entries(fullReportSummary.byType).forEach(([type, data]) => {
-          page.drawText(type, { x: 25, y, size: 11, font: fontBold });
-          page.drawText(fmtDuty(data.block), { x: 130, y, size: 11, font });
-          page.drawText(fmtDuty(data.flight), { x: 200, y, size: 11, font });
-          page.drawText(String(data.sectors), { x: 280, y, size: 11, font });
-          y -= 14;
-        });
-
-        y -= 10;
-
-        // ⭐ byPosition (full report — مجموع كل الطاقم)
-        const posEntries = Object.entries(fullReportByPosition || {});
-        if (posEntries.length > 0) {
-          page.drawText("Total Hours by Position (All Crew)", {
-            x: 25,
-            y,
-            size: 12,
-            font: fontBold,
-            color: rgb(0.3, 0.2, 0.6),
-          });
-          y -= 15;
-          page.drawText("Position", { x: 25, y, size: 10, font: fontBold });
-          page.drawText("Block", { x: 130, y, size: 10, font: fontBold });
-          page.drawText("Sectors", { x: 280, y, size: 10, font: fontBold });
-          y -= 15;
-          posEntries
-            .sort(([a], [b]) => POS_ORDER.indexOf(a) - POS_ORDER.indexOf(b))
-            .forEach(([pos, data]) => {
-              page.drawText(pos, { x: 25, y, size: 11, font: fontBold });
-              page.drawText(fmtDuty(data.blockMin), {
-                x: 130,
-                y,
-                size: 11,
-                font,
-              });
-              page.drawText(String(data.sectors), {
-                x: 280,
-                y,
-                size: 11,
-                font,
-              });
-              y -= 14;
-            });
-          y -= 10;
-        }
-      } else if (activeSubTab === "completedFlights") {
-        page.drawText("Sectors", { x: 100, y, size: 10, font: fontBold });
-        y -= 15;
-        page.drawText("Total", { x: 25, y, size: 11, font: fontBold });
-        page.drawText(String(completedFlightsSummary.count), {
-          x: 100,
-          y,
-          size: 11,
-          font: fontBold,
-        });
-        y -= 18;
-        Object.entries(completedFlightsSummary.byType).forEach(
-          ([type, data]) => {
-            page.drawText(type, { x: 25, y, size: 11, font: fontBold });
-            page.drawText(String(data.count), { x: 100, y, size: 11, font });
-            y -= 14;
-          }
+        const byPosEntries = Object.entries(crewHoursSummary.byPosition || {}).sort(
+          ([a], [b]) => POS_ORDER.indexOf(a) - POS_ORDER.indexOf(b)
         );
-      } else if (activeSubTab === "dutyTime") {
-        page.drawText("Duty Time", { x: 100, y, size: 10, font: fontBold });
-        page.drawText("Sectors", { x: 180, y, size: 10, font: fontBold });
-        y -= 15;
-        page.drawText("Total", { x: 25, y, size: 11, font: fontBold });
-        page.drawText(fmtDuty(dutyTimeSummary.dutyMin), {
-          x: 100,
-          y,
-          size: 11,
-          font: fontBold,
-        });
-        page.drawText(String(dutyTimeSummary.sectors), {
-          x: 180,
-          y,
-          size: 11,
-          font: fontBold,
-        });
-        y -= 18;
-        Object.entries(dutyTimeSummary.byType).forEach(([type, data]) => {
-          page.drawText(type, { x: 25, y, size: 11, font: fontBold });
-          page.drawText(fmtDuty(data.duty), { x: 100, y, size: 11, font });
-          page.drawText(String(data.sectors), { x: 180, y, size: 11, font });
-          y -= 14;
-        });
-      }
-
-      y -= 10;
-      page.drawText(
-        "Total sum may not be the sum of each positions because pilots can be assigned to several positions at the same time.",
-        { x: 25, y, size: 9, font, color: rgb(0.4, 0.4, 0.4) }
-      );
-      y -= 30;
-
-      /* ═══ Detail Table ═══ */
-      let detailCols;
-      if (activeSubTab === "crewHours") {
-        detailCols = [
-          { x: 20, label: "Date" },
-          { x: 80, label: "Aircraft" },
-          { x: 130, label: "Reg." },
-          { x: 175, label: "Flight No." },
-          { x: 235, label: "ADEP" },
-          { x: 280, label: "ADES" },
-          { x: 325, label: "BLOCK OFF" },
-          { x: 405, label: "T/O" },
-          { x: 455, label: "LND" },
-          { x: 505, label: "BLOCK ON" },
-          { x: 580, label: "BLOCK" },
-          ...(hasAnyFlightTime ? [{ x: 635, label: "Flight time" }] : []),
-          ...(hasAnyNight ? [{ x: 700, label: "Night" }] : []),
-          ...(hasAnyInstrument ? [{ x: 750, label: "Instr" }] : []),
-          { x: 795, label: "Func." },
-        ];
-      } else if (activeSubTab === "fullReport") {
-        detailCols = [
-          { x: 20, label: "Date" },
-          { x: 80, label: "Aircraft" },
-          { x: 130, label: "Reg." },
-          { x: 175, label: "Flight No." },
-          { x: 235, label: "ADEP" },
-          { x: 280, label: "ADES" },
-          { x: 325, label: "OFF" },
-          { x: 375, label: "T/O" },
-          { x: 425, label: "LND" },
-          { x: 470, label: "ON" },
-          { x: 520, label: "BLOCK" },
-          { x: 575, label: "Flight" },
-          { x: 630, label: "COM" },
-          { x: 720, label: "SIC" },
-        ];
-      } else if (activeSubTab === "completedFlights") {
-        detailCols = [
-          { x: 20, label: "Date" },
-          { x: 85, label: "Aircraft" },
-          { x: 140, label: "Reg." },
-          { x: 195, label: "Flight No." },
-          { x: 260, label: "ADEP" },
-          { x: 305, label: "ADES" },
-          { x: 350, label: "OFF" },
-          { x: 405, label: "T/O" },
-          { x: 455, label: "LND" },
-          { x: 500, label: "ON" },
-          { x: 550, label: "Sector" },
-          { x: 610, label: "COM" },
-          { x: 690, label: "SIC" },
-        ];
-      } else {
-        detailCols = [
-          { x: 20, label: "Date" },
-          { x: 80, label: "Aircraft" },
-          { x: 130, label: "Reg." },
-          { x: 175, label: "Flight No." },
-          { x: 235, label: "ADEP" },
-          { x: 280, label: "ADES" },
-          { x: 325, label: "STD" },
-          { x: 380, label: "STA (Act)" },
-          { x: 450, label: "Duty Start" },
-          { x: 530, label: "Duty End" },
-          { x: 610, label: "Duty" },
-        ];
-      }
-
-      const drawDetailHeader = () => {
-        page.drawRectangle({
-          x: 15,
-          y: y - 6,
-          width: width - 30,
-          height: 22,
-          color: rgb(0.9, 0.9, 0.9),
-        });
-        detailCols.forEach((c) =>
-          page.drawText(c.label, { x: c.x, y, size: 10, font: fontBold })
-        );
-        y -= 22;
-      };
-      drawDetailHeader();
-
-      const activeRows =
-        activeSubTab === "crewHours"
-          ? crewHoursRows
-          : activeSubTab === "fullReport"
-          ? fullReportRows
-          : activeSubTab === "completedFlights"
-          ? completedFlightsRows
-          : dutyTimeRows;
-
-      activeRows.forEach((r) => {
-        if (y < 40) {
-          page = pdf.addPage([842, 595]);
-          y = 555;
-          drawDetailHeader();
+        if (byPosEntries.length > 0) {
+          summaryTables.push({
+            titleAr: "الساعات حسب الوظيفة",
+            titleEn: "Hours by Position",
+            highlightFirst: false,
+            headers: [
+              { ar: "الوظيفة", en: "Position" },
+              { ar: "البلوك", en: "Block" },
+              { ar: "الطيران", en: "Flight" },
+              { ar: "القطاعات", en: "Sectors" },
+            ],
+            rows: byPosEntries.map(([pos, d]) => [
+              pos,
+              fmtDuty(d.blockMin),
+              d.flightMin > 0 ? fmtDuty(d.flightMin) : "—",
+              String(d.sectors),
+            ]),
+          });
         }
-        let vals;
-        if (activeSubTab === "crewHours") {
-          vals = [
+
+        columns = [
+          { ar: "التاريخ", en: "Date" },
+          { ar: "الطراز", en: "Aircraft" },
+          { ar: "التسجيل", en: "Reg." },
+          { ar: "رقم الرحلة", en: "Flight No." },
+          { ar: "المغادرة", en: "ADEP" },
+          { ar: "الوصول", en: "ADES" },
+          { ar: "تحرك البلوك", en: "Block Off" },
+          { ar: "الإقلاع", en: "T/O" },
+          { ar: "الهبوط", en: "LND" },
+          { ar: "وصول البلوك", en: "Block On" },
+          { ar: "البلوك", en: "Block" },
+          ...(hasAnyFlightTime ? [{ ar: "الطيران", en: "Flight" }] : []),
+          ...(hasAnyNight ? [{ ar: "ليلي", en: "Night" }] : []),
+          ...(hasAnyInstrument ? [{ ar: "آلات", en: "Instr." }] : []),
+          { ar: "الوظيفة", en: "Func." },
+        ];
+        rows = crewHoursRows.map((r) => {
+          const arr = [
             r.date,
             r.acftType,
             r.reg,
@@ -1211,164 +1422,501 @@ export function ReportsModule({
             r.blockOn,
             r.block,
           ];
-          if (hasAnyFlightTime) vals.push(r.flight);
-          if (hasAnyNight) vals.push(r.night);
-          if (hasAnyInstrument) vals.push(r.instrument);
-          vals.push(r.func);
-        } else if (activeSubTab === "fullReport") {
-          vals = [
-            r.date,
-            r.acftType,
-            r.reg,
-            r.flightNo,
-            r.adep,
-            r.ades,
-            r.blockOff,
-            r.t_o,
-            r.lnd,
-            r.blockOn,
-            r.block,
-            r.flight,
-            r.com.substring(0, 15),
-            r.sic.substring(0, 15),
+          if (hasAnyFlightTime) arr.push(r.flight);
+          if (hasAnyNight) arr.push(r.night);
+          if (hasAnyInstrument) arr.push(r.instrument);
+          arr.push(r.func);
+          return arr;
+        });
+        totalsRow = [
+          "الإجمالي / TOTAL",
+          "",
+          "",
+          `${crewHoursSummary.sectors} sec.`,
+          "",
+          "",
+          "",
+          "",
+          "",
+          "",
+          fmtDuty(crewHoursSummary.blockMin),
+          ...(hasAnyFlightTime ? [fmtDuty(crewHoursSummary.flightMin)] : []),
+          ...(hasAnyNight ? [fmtDuty(crewHoursSummary.nightMin)] : []),
+          ...(hasAnyInstrument ? [fmtDuty(crewHoursSummary.instrumentMin)] : []),
+          "",
+        ];
+      } else if (activeSubTab === "fullReport") {
+        titleAr = "التقرير التشغيلي الشامل — جميع الرحلات";
+        titleEn = "Full Operations Report — All Flights";
+        summaryCards = [
+          { ar: "إجمالي الرحلات", en: "Total Flights", value: String(fullReportSummary.sectors) },
+          { ar: "إجمالي البلوك", en: "Total Block", value: fmtDuty(fullReportSummary.blockMin) },
+          { ar: "زمن الطيران", en: "Flight Time", value: fmtDuty(fullReportSummary.flightMin) },
+          { ar: "طيران ليلي", en: "Night Time", value: fmtDuty(fullReportSummary.nightMin) },
+        ];
+        const byTypeRows = Object.entries(fullReportSummary.byType || {}).map(([tp, d]) => [
+          tp,
+          fmtDuty(d.block),
+          fmtDuty(d.flight),
+          String(d.sectors),
+        ]);
+        if (byTypeRows.length > 0) {
+          summaryTables.push({
+            titleAr: "الملخص حسب طراز الطائرة",
+            titleEn: "Summary by Aircraft Type",
+            highlightFirst: true,
+            headers: [
+              { ar: "الطراز", en: "Type" },
+              { ar: "البلوك", en: "Block" },
+              { ar: "الطيران", en: "Flight" },
+              { ar: "القطاعات", en: "Sectors" },
+            ],
+            rows: [
+              ["الإجمالي / Total", fmtDuty(fullReportSummary.blockMin), fmtDuty(fullReportSummary.flightMin), String(fullReportSummary.sectors)],
+              ...byTypeRows,
+            ],
+          });
+        }
+        const byPosEntries = Object.entries(fullReportByPosition || {}).sort(
+          ([a], [b]) => POS_ORDER.indexOf(a) - POS_ORDER.indexOf(b)
+        );
+        if (byPosEntries.length > 0) {
+          summaryTables.push({
+            titleAr: "ساعات الطاقم حسب الوظيفة",
+            titleEn: "Total Hours by Position (All Crew)",
+            highlightFirst: false,
+            headers: [
+              { ar: "الوظيفة", en: "Position" },
+              { ar: "البلوك", en: "Block" },
+              { ar: "القطاعات", en: "Sectors" },
+            ],
+            rows: byPosEntries.map(([pos, d]) => [
+              pos,
+              fmtDuty(d.blockMin),
+              String(d.sectors),
+            ]),
+          });
+        }
+        columns = [
+          { ar: "التاريخ", en: "Date" },
+          { ar: "الطراز", en: "Aircraft" },
+          { ar: "التسجيل", en: "Reg." },
+          { ar: "رقم الرحلة", en: "Flight No." },
+          { ar: "المغادرة", en: "ADEP" },
+          { ar: "الوصول", en: "ADES" },
+          { ar: "OFF", en: "Block Off" },
+          { ar: "الإقلاع", en: "T/O" },
+          { ar: "الهبوط", en: "LND" },
+          { ar: "ON", en: "Block On" },
+          { ar: "البلوك", en: "Block" },
+          { ar: "الطيران", en: "Flight" },
+          { ar: "القائد", en: "COM" },
+          { ar: "المساعد", en: "SIC" },
+        ];
+        rows = fullReportRows.map((r) => [
+          r.date,
+          r.acftType,
+          r.reg,
+          r.flightNo,
+          r.adep,
+          r.ades,
+          r.blockOff,
+          r.t_o,
+          r.lnd,
+          r.blockOn,
+          r.block,
+          r.flight,
+          r.com,
+          r.sic,
+        ]);
+        totalsRow = [
+          "الإجمالي / TOTAL",
+          "",
+          "",
+          `${fullReportSummary.sectors} flights`,
+          "",
+          "",
+          "",
+          "",
+          "",
+          "",
+          fmtDuty(fullReportSummary.blockMin),
+          fmtDuty(fullReportSummary.flightMin),
+          "",
+          "",
+        ];
+      } else if (activeSubTab === "completedFlights") {
+        titleAr = "تقرير الرحلات المكتملة";
+        titleEn = "Completed Flights Report";
+        summaryCards = [
+          { ar: "إجمالي القطاعات", en: "Total Sectors", value: String(completedFlightsSummary.count) },
+          { ar: "طرز الطائرات", en: "Aircraft Types", value: String(Object.keys(completedFlightsSummary.byType || {}).length) },
+        ];
+        const byTypeRows = Object.entries(completedFlightsSummary.byType || {}).map(([tp, d]) => [
+          tp,
+          String(d.count),
+        ]);
+        if (byTypeRows.length > 0) {
+          summaryTables.push({
+            titleAr: "القطاعات حسب الطراز",
+            titleEn: "Sectors by Aircraft Type",
+            highlightFirst: true,
+            headers: [
+              { ar: "الطراز", en: "Type" },
+              { ar: "القطاعات", en: "Sectors" },
+            ],
+            rows: [["الإجمالي / Total", String(completedFlightsSummary.count)], ...byTypeRows],
+          });
+        }
+        columns = [
+          { ar: "التاريخ", en: "Date" },
+          { ar: "الطراز", en: "Aircraft" },
+          { ar: "التسجيل", en: "Reg." },
+          { ar: "رقم الرحلة", en: "Flight No." },
+          { ar: "المغادرة", en: "ADEP" },
+          { ar: "الوصول", en: "ADES" },
+          { ar: "OFF", en: "Block Off" },
+          { ar: "الإقلاع", en: "T/O" },
+          { ar: "الهبوط", en: "LND" },
+          { ar: "ON", en: "Block On" },
+          { ar: "القطاع", en: "Sector" },
+          { ar: "القائد", en: "COM" },
+          { ar: "المساعد", en: "SIC" },
+        ];
+        rows = completedFlightsRows.map((r) => [
+          r.date,
+          r.acftType,
+          r.reg,
+          r.flightNo,
+          r.adep,
+          r.ades,
+          r.blockOff,
+          r.t_o,
+          r.lnd,
+          r.blockOn,
+          "1",
+          r.com,
+          r.sic,
+        ]);
+        totalsRow = [
+          "الإجمالي / TOTAL",
+          "",
+          "",
+          `${completedFlightsSummary.count} flights`,
+          "",
+          "",
+          "",
+          "",
+          "",
+          "",
+          String(completedFlightsSummary.count),
+          "",
+          "",
+        ];
+        noteAr = "تشمل الرحلات المنفذة والمؤكدة ضمن الفترة الزمنية المحددة.";
+        noteEn = "Includes completed and logged flights within the selected period.";
+      } else if (activeSubTab === "leasedFlights") {
+        titleAr = "تقرير الرحلات المؤجرة والتشارتر";
+        titleEn = "Leased & Charter Flights Report";
+        const curSummaryText =
+          Object.entries(leasedReportSummary.byCurrency || {})
+            .map(([c, v]) => `${Number(v).toLocaleString()} ${c}`)
+            .join(" | ") || "—";
+        summaryCards = [
+          { ar: "الرحلات المؤجرة", en: "Leased Flights", value: String(leasedReportSummary.flightCount) },
+          { ar: "المكتملة", en: "Completed", value: String(leasedReportSummary.completedCount) },
+          { ar: "القطاعات", en: "Total Sectors", value: String(leasedReportSummary.totalSectors) },
+          { ar: "ساعات البلوك", en: "Block Hours", value: fmtDuty(leasedReportSummary.totalBlockMin) },
+          { ar: "الإجمالي التقديري", en: "Est. Revenue", value: curSummaryText },
+        ];
+        if ((leasedReportSummary.byTemplate || []).length > 0) {
+          summaryTables.push({
+            titleAr: "الملخص حسب قالب الإيجار",
+            titleEn: "Summary by Lease Template",
+            headers: [
+              { ar: "القالب", en: "Template" },
+              { ar: "الرحلات", en: "Flights" },
+              { ar: "القطاعات", en: "Sectors" },
+              { ar: "البلوك", en: "Block" },
+              { ar: "الإجمالي", en: "Total Amount" },
+            ],
+            rows: leasedReportSummary.byTemplate.map((row) => [
+              `${row.templateCode} (${row.templateName})`,
+              String(row.flights),
+              String(row.sectors),
+              fmtDuty(row.blockMin),
+              Object.entries(row.amounts || {})
+                .map(([c, v]) => `${Number(v).toLocaleString()} ${c}`)
+                .join(" | ") || "—",
+            ]),
+          });
+        }
+        columns = [
+          { ar: "التاريخ", en: "Date" },
+          { ar: "رقم الرحلة", en: "Flight No." },
+          { ar: "التسجيل", en: "Reg." },
+          { ar: "المسار", en: "Route", align: "right" },
+          { ar: "القطاعات", en: "Sec." },
+          { ar: "البلوك", en: "Block" },
+          { ar: "القالب", en: "Template" },
+          { ar: "النوع", en: "Type" },
+          { ar: "المستأجر", en: "Lessee", align: "right" },
+          { ar: "مرجع العقد", en: "Contract" },
+          { ar: "المبلغ", en: "Amount" },
+          { ar: "الحالة", en: "Status" },
+        ];
+        rows = leasedReportRows.map((r) => [
+          r.displayDate,
+          r.flightNo,
+          r.reg,
+          r.routeChain,
+          String(r.sectorCount || 1),
+          r.blockStr,
+          r.templateCode,
+          `${r.typeLabelAr || r.leaseType || "—"}`,
+          r.lesseeName || "—",
+          r.contractRef || "—",
+          r.billingMode === "NONE"
+            ? "—"
+            : `${Number(r.estimatedAmount || 0).toLocaleString()} ${r.currency || "USD"}`,
+          r.status,
+        ]);
+        totalsRow = [
+          "الإجمالي / TOTAL",
+          `${leasedReportSummary.flightCount} flights`,
+          "",
+          "",
+          String(leasedReportSummary.totalSectors),
+          fmtDuty(leasedReportSummary.totalBlockMin),
+          "",
+          "",
+          "",
+          "",
+          curSummaryText,
+          "",
+        ];
+        noteAr = "تشمل عقود الإيجار والتشارتر المسجلة والمرتبطة بجدول الرحلات.";
+        noteEn = "Includes leased & charter flight records linked to flight operations.";
+      } else if (activeSubTab === "ftlReport") {
+        const isPilots = ftlReportMode === "pilots";
+        const ftlRows = isPilots ? ftlPilotRows : ftlFlightRows;
+        const excCount = ftlRows.filter((r) => r.isExceeded).length;
+        titleAr = isPilots
+          ? `تقرير الامتثال للقيود الزمنية — الطاقم (${activeFtlCfg.standard})`
+          : `تقرير الامتثال للقيود الزمنية — الرحلات المنفذة (${activeFtlCfg.standard})`;
+        titleEn = isPilots
+          ? `FTL Compliance Report — Pilots & Crew (${activeFtlCfg.standard})`
+          : `FTL Compliance Report — Executed Flights (${activeFtlCfg.standard})`;
+        metaPairs = [
+          { ar: "المعيار المطبق", en: "FTL Rule", value: activeFtlCfg.standard },
+          { ar: "التاريخ المرجعي", en: "Ref. Date", value: toDate },
+          { ar: "حد الدوام اليومي", en: "Max Daily Duty", value: `${activeFtlCfg.maxDailyDutyHours}h` },
+        ];
+        summaryCards = [
+          { ar: "إجمالي السجلات", en: "Total Records", value: String(ftlRows.length) },
+          { ar: "سجلات متوافقة", en: "Compliant (OK)", value: String(Math.max(0, ftlRows.length - excCount)) },
+          { ar: "تجاوزات مرصودة", en: "Exceeded", value: String(excCount) },
+          { ar: "حد البلوك 28ي / سنة", en: "Blk 28d / Yr", value: `${activeFtlCfg.cumBlock28dHours}h / ${activeFtlCfg.cumBlockYearHours}h` },
+        ];
+        if (isPilots) {
+          columns = [
+            { ar: "الطاقم", en: "Crew", align: "right" },
+            { ar: "راحة قبل", en: "Rest B." },
+            { ar: "البلوك", en: "Block" },
+            { ar: "FDP / الحد", en: "FDP/Max" },
+            { ar: "الدوام", en: "Duty" },
+            { ar: "راحة بعد", en: "Rest A." },
+            { ar: "دوام 7ي", en: "7d Dty" },
+            { ar: "دوام 14ي", en: "14d Dty" },
+            { ar: "دوام 28ي", en: "28d Dty" },
+            { ar: "بلوك 28ي", en: "28d Blk" },
+            { ar: "بلوك سنة", en: "Yr Blk" },
+            { ar: "بلوك 12ش", en: "12M Blk" },
+            { ar: "أيام راحة", en: "Days Off" },
+            { ar: "الحالة", en: "Status" },
           ];
-        } else if (activeSubTab === "completedFlights") {
-          vals = [
-            r.date,
-            r.acftType,
-            r.reg,
-            r.flightNo,
-            r.adep,
-            r.ades,
-            r.blockOff,
-            r.t_o,
-            r.lnd,
-            r.blockOn,
-            "1",
-            r.com.substring(0, 15),
-            r.sic.substring(0, 15),
+          rows = ftlPilotRows.map((r) => {
+            const s = r.summary;
+            return [
+              r.empNo ? `${r.empNo} — ${r.name}` : r.name,
+              s?.restBeforeStr || "—",
+              s?.totalBlockStr || "0h 00m",
+              `${s?.fdpStr || "0h 00m"} / ${s?.maxFdpStr || "—"}`,
+              s?.dutyStr || "0h 00m",
+              s?.restAfterStr || "—",
+              s?.cumulativeDuty?.d7?.actual || "0h 00m",
+              s?.cumulativeDuty?.d14?.actual || "0h 00m",
+              s?.cumulativeDuty?.d28?.actual || "0h 00m",
+              s?.cumulativeBlock?.d28?.actual || "0h 00m",
+              s?.cumulativeBlock?.year?.actual || "0h 00m",
+              s?.cumulativeBlock?.m12?.actual || "0h 00m",
+              String(s?.cumulativeDaysOff?.d7?.actual ?? "—"),
+              r.isExceeded ? "تجاوز / EXCEEDED" : "متوافق / OK",
+            ];
+          });
+          totalsRow = [
+            "الإجمالي / TOTAL",
+            `${ftlPilotRows.length} crew`,
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            excCount > 0 ? `${excCount} EXCEEDED` : "ALL OK",
           ];
         } else {
-          vals = [
+          columns = [
+            { ar: "التاريخ", en: "Date" },
+            { ar: "رقم الرحلة", en: "Flight No." },
+            { ar: "الطائرة", en: "Reg." },
+            { ar: "المسار", en: "Route" },
+            { ar: "الطاقم", en: "Crew", align: "right" },
+            { ar: "البلوك", en: "Block" },
+            { ar: "FDP / الحد", en: "FDP/Max" },
+            { ar: "الدوام", en: "Duty" },
+            { ar: "المعيار", en: "Std." },
+            { ar: "الحالة والمخالفات", en: "Status / Violations", align: "right" },
+          ];
+          rows = ftlFlightRows.map((r) => [
             r.date,
-            r.acftType,
-            r.reg,
             r.flightNo,
-            r.adep,
-            r.ades,
-            r.stdSched,
-            r.staActual,
-            r.dutyStart,
-            r.dutyEnd,
-            r.duty,
+            r.acft,
+            `${r.dep} → ${r.arr}`,
+            r.crewNames || "—",
+            r.blockStr,
+            `${r.fdpStr} / ${r.maxFdpStr}`,
+            r.dutyStr,
+            r.standard,
+            r.isExceeded
+              ? `تجاوز / EXCEEDED: ${(r.violations || []).join(" | ")}`
+              : "متوافق / OK",
+          ]);
+          totalsRow = [
+            "الإجمالي / TOTAL",
+            `${ftlFlightRows.length} flights`,
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            activeFtlCfg.standard,
+            excCount > 0 ? `${excCount} EXCEEDED` : "ALL OK",
           ];
         }
-        vals.forEach((v, i) =>
-          page.drawText(pdfSafe(String(v || "")), {
-            x: detailCols[i].x,
-            y,
-            size: 9,
-            font: fontMono,
-          })
-        );
-        y -= 16;
-      });
-
-      /* ═══ Total Row ═══ */
-      y -= 10;
-      page.drawRectangle({
-        x: 15,
-        y: y - 5,
-        width: width - 30,
-        height: 20,
-        color: rgb(0.85, 0.95, 0.85),
-      });
-      page.drawText(t.totalLabel || "TOTAL", {
-        x: 20,
-        y: y + 2,
-        size: 11,
-        font: fontBold,
-      });
-      if (activeSubTab === "crewHours")
-        page.drawText(fmtDuty(crewHoursSummary.blockMin), {
-          x: 580,
-          y: y + 2,
-          size: 11,
-          font: fontBold,
-        });
-      else if (activeSubTab === "fullReport")
-        page.drawText(fmtDuty(fullReportSummary.blockMin), {
-          x: 520,
-          y: y + 2,
-          size: 11,
-          font: fontBold,
-        });
-      else if (activeSubTab === "completedFlights")
-        page.drawText(String(completedFlightsSummary.count), {
-          x: 550,
-          y: y + 2,
-          size: 11,
-          font: fontBold,
-        });
-      else if (activeSubTab === "dutyTime")
-        page.drawText(fmtDuty(dutyTimeSummary.dutyMin), {
-          x: 610,
-          y: y + 2,
-          size: 11,
-          font: fontBold,
-        });
-
-      /* ═══ Stamp ═══ */
-      if (showStamp && settings?.stamp) {
-        try {
-          const sRes = await fetch(logoToDisplayUrl(settings.stamp));
-          const sBytes = await sRes.arrayBuffer();
-          let stampImage;
-          try {
-            stampImage = await pdf.embedPng(new Uint8Array(sBytes));
-          } catch {
-            stampImage = await pdf.embedJpg(new Uint8Array(sBytes));
-          }
-          if (stampImage) {
-            const pages = pdf.getPages();
-            pages.forEach((p) => {
-              const { height } = p.getSize();
-              const dims = stampImage.scale(0.5);
-              const scale = Math.min(1, 65 / dims.height);
-              p.drawImage(stampImage, {
-                x: 50,
-                y: 40,
-                width: dims.width * scale,
-                height: dims.height * scale,
-                opacity: 0.8,
-              });
-            });
-          }
-        } catch (e) {
-          console.warn("Stamp failed in PDF:", e.message);
+        rowHighlightFn = (_, idx) => (ftlRows[idx]?.isExceeded ? "danger" : "");
+        noteAr = "الصفوف المظللة بالأحمر تشير إلى تجاوز حدود FTL أو عدم استيفاء الراحة الدنيا.";
+        noteEn = "Rows highlighted in red indicate exceeded FTL limits or unmet minimum rest under the active rule.";
+      } else {
+        // dutyTime
+        titleAr = "تقرير ساعات الدوام للطاقم";
+        titleEn = "Crew Duty Time Report";
+        subtitleAr = `عضو الطاقم: ${personName}`;
+        subtitleEn = `Crew Member: ${personName}`;
+        metaPairs = [
+          { ar: "عضو الطاقم", en: "Crew Member", value: personName },
+          { ar: "الدور", en: "Role", value: personInfo?.role || "—" },
+          { ar: "الطائرة", en: "Aircraft", value: selectedAcft || "الكل / All" },
+        ];
+        summaryCards = [
+          { ar: "إجمالي الدوام", en: "Total Duty Time", value: fmtDuty(dutyTimeSummary.dutyMin) },
+          { ar: "إجمالي القطاعات", en: "Total Sectors", value: String(dutyTimeSummary.sectors) },
+        ];
+        const byTypeRows = Object.entries(dutyTimeSummary.byType || {}).map(([tp, d]) => [
+          tp,
+          fmtDuty(d.duty),
+          String(d.sectors),
+        ]);
+        if (byTypeRows.length > 0) {
+          summaryTables.push({
+            titleAr: "الدوام حسب الطراز",
+            titleEn: "Duty Time by Aircraft Type",
+            highlightFirst: true,
+            headers: [
+              { ar: "الطراز", en: "Type" },
+              { ar: "ساعات الدوام", en: "Duty Time" },
+              { ar: "القطاعات", en: "Sectors" },
+            ],
+            rows: [["الإجمالي / Total", fmtDuty(dutyTimeSummary.dutyMin), String(dutyTimeSummary.sectors)], ...byTypeRows],
+          });
         }
+        columns = [
+          { ar: "التاريخ", en: "Date" },
+          { ar: "الطراز", en: "Aircraft" },
+          { ar: "التسجيل", en: "Reg." },
+          { ar: "رقم الرحلة", en: "Flight No." },
+          { ar: "المغادرة", en: "ADEP" },
+          { ar: "الوصول", en: "ADES" },
+          { ar: "المجدول STD", en: "STD (Sched)" },
+          { ar: "الفعلي STA", en: "STA (Act)" },
+          { ar: "بداية الدوام", en: "Duty Start" },
+          { ar: "نهاية الدوام", en: "Duty End" },
+          { ar: "مدة الدوام", en: "Duty" },
+        ];
+        rows = dutyTimeRows.map((r) => [
+          r.date,
+          r.acftType,
+          r.reg,
+          r.flightNo,
+          r.adep,
+          r.ades,
+          r.stdSched,
+          r.staActual,
+          r.dutyStart,
+          r.dutyEnd,
+          r.duty,
+        ]);
+        totalsRow = [
+          "الإجمالي / TOTAL",
+          "",
+          "",
+          `${dutyTimeSummary.sectors} sec.`,
+          "",
+          "",
+          "",
+          "",
+          "",
+          "",
+          fmtDuty(dutyTimeSummary.dutyMin),
+        ];
       }
 
-      const bytes = await pdf.save();
-      const blob = new Blob([bytes], { type: "application/pdf" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      const suffix = showStamp ? "_Stamped" : "_NoStamp";
-      a.download =
-        activeSubTab === "crewHours"
-          ? `Crew_${
-              personInfo?.empNo || "report"
-            }_${fromDate}_${toDate}${suffix}.pdf`
-          : activeSubTab === "fullReport"
-          ? `Full_Report_${fromDate}_${toDate}${suffix}.pdf`
-          : activeSubTab === "completedFlights"
-          ? `Completed_Flights_${fromDate}_${toDate}${suffix}.pdf`
-          : `Duty_Time_${
-              personInfo?.empNo || "report"
-            }_${fromDate}_${toDate}${suffix}.pdf`;
-      a.click();
-      URL.revokeObjectURL(url);
+      const issuedRef = printBilingualReport({
+        refNo: refNum,
+        reportKey: activeSubTab,
+        titleAr,
+        titleEn,
+        subtitleAr,
+        subtitleEn,
+        periodLabel,
+        issueDate,
+        settings,
+        withStamp: showStamp,
+        metaPairs,
+        summaryCards,
+        summaryTables,
+        columns,
+        rows,
+        totalsRow,
+        rowHighlightFn,
+        noteAr,
+        noteEn,
+        orientation: "landscape",
+      });
+
+      setReportRefNo(generateReportRefNo(activeSubTab, true));
+      showToast(
+        lbl(
+          `تم تجهيز التقرير المزدوج — الرقم الإشاري: ${issuedRef}`,
+          `Bilingual report ready — Ref: ${issuedRef}`
+        )
+      );
     } catch (e) {
       showToast("PDF failed: " + e.message);
       console.error(e);
@@ -1404,14 +1952,16 @@ export function ReportsModule({
                 className="text-lg md:text-xl font-bold"
                 style={{ color: "var(--text-primary)" }}
               >
-                {isAr
-                  ? "مركز التقارير والإحصائيات الشامل"
-                  : "Unified Reports & Analytics Hub"}
+                {lbl(
+                  "مركز التقارير والإحصائيات الشامل",
+                  "Unified Reports & Analytics Hub"
+                )}
               </h1>
               <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                {isAr
-                  ? "ساعات الطاقم · التقرير الشامل · الرحلات المنفذة · ساعات الخدمة · الإحصائيات والرسوم البيانية"
-                  : "Crew Hours · Full Flight Report · Completed Flights · Duty Time · Interactive Analytics"}
+                {lbl(
+                  "ساعات الطاقم · التقرير الشامل · الرحلات المنفذة · ساعات الخدمة · صور الجورني لوق · الإحصائيات",
+                  "Crew Hours · Full Report · Completed Flights · Duty Time · JL Photos · Analytics"
+                )}
               </p>
             </div>
           </div>
@@ -1442,7 +1992,17 @@ export function ReportsModule({
                   }
                 >
                   <TabIcon className="w-4 h-4 shrink-0" />
-                  <span>{isAr ? rt.labelAr : rt.labelEn}</span>
+                  <span>{lbl(rt.labelAr, rt.labelEn)}</span>
+                  {rt.id === "jlPhotos" && filteredJlPhotos.length > 0 && (
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums bg-black/15">
+                      {filteredJlPhotos.length}
+                    </span>
+                  )}
+                  {rt.id === "leasedFlights" && leasedReportRows.length > 0 && (
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums bg-black/15">
+                      {leasedReportRows.length}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -1469,7 +2029,7 @@ export function ReportsModule({
         )}
 
       {/* ═══ Filters (Tabular Flight/Crew Reports Only) ═══ */}
-      {activeSubTab !== "charts" && (
+      {activeSubTab !== "charts" && activeSubTab !== "systemReports" && (
         <div
           className="border rounded-xl p-3.5"
           style={{
@@ -1548,48 +2108,82 @@ export function ReportsModule({
               className="w-full px-2 py-1.5 border rounded text-xs bg-white dark:bg-slate-900"
             />
           </div>
-          <div className="flex items-end gap-1 col-span-2 md:col-span-2">
-            <button
-              onClick={() => exportPDF(true)}
-              disabled={
-                busyPdf ||
-                ((activeSubTab === "crewHours" ||
-                  activeSubTab === "dutyTime") &&
-                  !selectedCrew) ||
-                !canExportStamp
-              }
-              className="w-1/2 px-2 py-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-center gap-1"
-              title={
-                canExportStamp
-                  ? "تصدير PDF بالختم الرسمي"
-                  : "مقفل: يتطلب صلاحية الطباعة والتصدير بالختم الرسمي"
-              }
-            >
-              <Stamp className="w-3.5 h-3.5" />{" "}
-              {busyPdf ? "…" : "PDF بالختم"}
-              {!canExportStamp && <Lock className="w-3 h-3" />}
-            </button>
-            <button
-              onClick={() => exportPDF(false)}
-              disabled={
-                busyPdf ||
-                ((activeSubTab === "crewHours" ||
-                  activeSubTab === "dutyTime") &&
-                  !selectedCrew) ||
-                !canExportNoStamp
-              }
-              className="w-1/2 px-2 py-2 rounded bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-center gap-1"
-              title={
-                canExportNoStamp
-                  ? "تصدير PDF بدون ختم"
-                  : "مقفل: يتطلب صلاحية الطباعة والتصدير بدون ختم"
-              }
-            >
-              <FileX className="w-3.5 h-3.5" />{" "}
-              {busyPdf ? "…" : "PDF بدون ختم"}
-              {!canExportNoStamp && <Lock className="w-3 h-3" />}
-            </button>
-          </div>
+          {activeSubTab === "jlPhotos" ? (
+            <div className="flex items-end col-span-2 md:col-span-2">
+              <div className="relative w-full">
+                <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                  {lbl("بحث في صور الجورني لوق", "Search JL Photos")}
+                </label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-2.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={jlPhotoSearch}
+                    onChange={(e) => setJlPhotoSearch(e.target.value)}
+                    placeholder={lbl("رحلة / TFL / مطار / طاقم...", "Flight, TFL, airport, crew...")}
+                    className="w-full ps-8 pe-2 py-1.5 border rounded text-xs bg-white dark:bg-slate-900"
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1 col-span-2 md:col-span-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[10px] font-bold text-slate-500 uppercase">
+                  🔢 {lbl("الرقم الإشاري", "Ref. No.")}
+                </label>
+                <input
+                  type="text"
+                  value={reportRefNo}
+                  onChange={(e) => setReportRefNo(e.target.value)}
+                  dir="ltr"
+                  className="px-2 py-0.5 rounded border text-[11px] font-mono font-bold bg-white dark:bg-slate-900 w-44"
+                />
+              </div>
+              <div className="flex items-end gap-1">
+                <button
+                  onClick={() => exportPDF(true)}
+                  disabled={
+                    busyPdf ||
+                    ((activeSubTab === "crewHours" ||
+                      activeSubTab === "dutyTime") &&
+                      !selectedCrew) ||
+                    !canExportStamp
+                  }
+                  className="w-1/2 px-2 py-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-center gap-1"
+                  title={
+                    canExportStamp
+                      ? lbl("طباعة / PDF بالختم الرسمي (عربي + إنجليزي)", "Print / PDF with Official Stamp (AR+EN)")
+                      : "مقفل: يتطلب صلاحية الطباعة والتصدير بالختم الرسمي"
+                  }
+                >
+                  <Stamp className="w-3.5 h-3.5" />{" "}
+                  {busyPdf ? "…" : lbl("طباعة / PDF بالختم", "PDF بالختم")}
+                  {!canExportStamp && <Lock className="w-3 h-3" />}
+                </button>
+                <button
+                  onClick={() => exportPDF(false)}
+                  disabled={
+                    busyPdf ||
+                    ((activeSubTab === "crewHours" ||
+                      activeSubTab === "dutyTime") &&
+                      !selectedCrew) ||
+                    !canExportNoStamp
+                  }
+                  className="w-1/2 px-2 py-2 rounded bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-center gap-1"
+                  title={
+                    canExportNoStamp
+                      ? lbl("طباعة / PDF بدون ختم (عربي + إنجليزي)", "Print / PDF Plain (AR+EN)")
+                      : "مقفل: يتطلب صلاحية الطباعة والتصدير بدون ختم"
+                  }
+                >
+                  <FileX className="w-3.5 h-3.5" />{" "}
+                  {busyPdf ? "…" : lbl("طباعة / PDF عادي", "PDF بدون ختم")}
+                  {!canExportNoStamp && <Lock className="w-3 h-3" />}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
         </div>
       )}
@@ -1605,7 +2199,9 @@ export function ReportsModule({
               <ReportHeader
                 settings={settings}
                 issueDate={issueDate}
-                title={t.crewHoursReport || "Flights by Crew Member"}
+                refNo={reportRefNo}
+                title={lbl("تقرير ساعات الطاقم", t.crewHoursReport || "Flights by Crew Member")}
+                titleEn="Flights by Crew Member"
               />
               <div className="flex justify-between items-end mb-4 pb-3 border-b border-slate-200 dark:border-slate-700">
                 <div>
@@ -1885,7 +2481,9 @@ export function ReportsModule({
           <ReportHeader
             settings={settings}
             issueDate={issueDate}
-            title={t.fullReport || "Full Report — All Flights"}
+            refNo={reportRefNo}
+            title={lbl("التقرير الشامل — جميع الرحلات", t.fullReport || "Full Report — All Flights")}
+            titleEn="Full Report — All Flights"
           />
           <div className="flex justify-between items-end mb-4 pb-3 border-b border-slate-200 dark:border-slate-700">
             <div>
@@ -2137,7 +2735,9 @@ export function ReportsModule({
           <ReportHeader
             settings={settings}
             issueDate={issueDate}
-            title={t.completedFlights || "Completed Flights"}
+            refNo={reportRefNo}
+            title={lbl("تقرير الرحلات المنفذة", t.completedFlights || "Completed Flights")}
+            titleEn="Completed Flights"
           />
           <div className="flex justify-between items-end mb-4 pb-3 border-b border-slate-200 dark:border-slate-700">
             <div>
@@ -2292,6 +2892,428 @@ export function ReportsModule({
       )}
 
       {/* ═══════════════════════════════════════════════════════
+       * TAB: LEASED & CHARTER FLIGHTS (SEPARATE DATA REPORT)
+       * ═══════════════════════════════════════════════════════ */}
+      {activeSubTab === "leasedFlights" && (
+        <div
+          className="border rounded-xl p-4 space-y-4"
+          style={{
+            backgroundColor: "var(--bg-card)",
+            borderColor: "var(--border-default)",
+          }}
+        >
+          {/* Leased Report Filters & Actions */}
+          <div
+            className="p-3 rounded-xl border grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end"
+            style={{
+              backgroundColor: "var(--bg-app)",
+              borderColor: "var(--border-default)",
+            }}
+          >
+            <div>
+              <label className="text-[10px] font-bold uppercase block mb-1" style={{ color: "var(--text-muted)" }}>
+                {lbl("نموذج التأجير", "Lease Template")}
+              </label>
+              <select
+                value={leaseTemplateFilter}
+                onChange={(e) => setLeaseTemplateFilter(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border text-xs outline-none"
+                style={{
+                  backgroundColor: "var(--bg-card)",
+                  borderColor: "var(--border-default)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <option value="">{lbl("كل النماذج", "All Templates")}</option>
+                {leaseTemplates.map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>
+                    {tpl.code} — {lbl(tpl.nameAr, tpl.nameEn)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="text-[10px] font-bold uppercase block mb-1" style={{ color: "var(--text-muted)" }}>
+                {lbl("نوع التأجير", "Lease Type")}
+              </label>
+              <select
+                value={leaseTypeFilter}
+                onChange={(e) => setLeaseTypeFilter(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border text-xs outline-none"
+                style={{
+                  backgroundColor: "var(--bg-card)",
+                  borderColor: "var(--border-default)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <option value="">{lbl("كل الأنواع", "All Lease Types")}</option>
+                {LEASE_TYPES.map((lt) => (
+                  <option key={lt.key} value={lt.key}>
+                    {lbl(lt.labelAr, lt.labelEn)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="text-[10px] font-bold uppercase block mb-1" style={{ color: "var(--text-muted)" }}>
+                {lbl("حالة التنفيذ", "Execution Status")}
+              </label>
+              <select
+                value={leaseStatusFilter}
+                onChange={(e) => setLeaseStatusFilter(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border text-xs outline-none"
+                style={{
+                  backgroundColor: "var(--bg-card)",
+                  borderColor: "var(--border-default)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <option value="all">{lbl("الكل (المجدولة والمنفذة)", "All Statuses")}</option>
+                <option value="completed">{lbl("المنفذة فقط", "Completed Only")}</option>
+                <option value="scheduled">{lbl("المجدولة / الجارية", "Scheduled / Active")}</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="text-[10px] font-bold uppercase block mb-1" style={{ color: "var(--text-muted)" }}>
+                {lbl("المستأجر / العقد / الرحلة", "Lessee / Contract / Flight")}
+              </label>
+              <input
+                type="text"
+                value={leaseLesseeFilter}
+                onChange={(e) => setLeaseLesseeFilter(e.target.value)}
+                placeholder={lbl("بحث بالاسم أو رقم العقد...", "Search lessee or contract...")}
+                className="w-full px-2.5 py-1.5 rounded-lg border text-xs outline-none"
+                style={{
+                  backgroundColor: "var(--bg-card)",
+                  borderColor: "var(--border-default)",
+                  color: "var(--text-primary)",
+                }}
+              />
+            </div>
+
+            <div className="lg:col-span-2 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={exportLeasedCsv}
+                disabled={leasedReportRows.length === 0}
+                className="px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 disabled:opacity-45 cursor-pointer transition hover:opacity-85"
+                style={{
+                  backgroundColor: "var(--bg-card)",
+                  borderColor: "var(--border-default)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-600" />
+                <span>{lbl("تصدير CSV / Excel", "Export CSV")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => exportPDF(canExportStamp)}
+                disabled={busyPdf || (!canExportStamp && !canExportNoStamp)}
+                className="px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition hover:opacity-85 disabled:opacity-45"
+                style={{
+                  backgroundColor: "var(--bg-card)",
+                  borderColor: "var(--border-default)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <Printer className="w-3.5 h-3.5 text-sky-600" />
+                <span>{lbl("طباعة ثنائية اللغة", "Bilingual Print")}</span>
+              </button>
+            </div>
+          </div>
+
+          <ReportHeader
+            settings={settings}
+            issueDate={issueDate}
+            refNo={reportRefNo}
+            title={lbl("تقرير الرحلات المؤجرة والتشغيل للغير", "Leased & Charter Flights Report")}
+            titleEn="Leased & Charter Flights Report"
+          />
+
+          {/* KPI Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div
+              className="p-3 rounded-xl border"
+              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
+            >
+              <div className="text-[10px] font-bold uppercase" style={{ color: "var(--text-muted)" }}>
+                {lbl("الرحلات المؤجرة", "Leased Flights")}
+              </div>
+              <div className="text-2xl font-black font-mono tabular-nums mt-1 text-amber-600 dark:text-amber-400">
+                {leasedReportSummary.flightCount}
+              </div>
+              <div className="text-[11px] font-mono mt-0.5" style={{ color: "var(--text-muted)" }}>
+                {lbl(`منفذة: ${leasedReportSummary.completedCount}`, `Completed: ${leasedReportSummary.completedCount}`)}
+              </div>
+            </div>
+
+            <div
+              className="p-3 rounded-xl border"
+              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
+            >
+              <div className="text-[10px] font-bold uppercase" style={{ color: "var(--text-muted)" }}>
+                {lbl("إجمالي القطاعات", "Total Sectors")}
+              </div>
+              <div className="text-2xl font-black font-mono tabular-nums mt-1" style={{ color: "var(--text-primary)" }}>
+                {leasedReportSummary.totalSectors}
+              </div>
+              <div className="text-[11px] font-mono mt-0.5" style={{ color: "var(--text-muted)" }}>
+                {periodLabel}
+              </div>
+            </div>
+
+            <div
+              className="p-3 rounded-xl border"
+              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
+            >
+              <div className="text-[10px] font-bold uppercase" style={{ color: "var(--text-muted)" }}>
+                {lbl("ساعات الطيران (Block)", "Total Block Hours")}
+              </div>
+              <div className="text-2xl font-black font-mono tabular-nums mt-1 text-sky-600 dark:text-sky-400">
+                {fmtDuty(leasedReportSummary.totalBlockMin)}
+              </div>
+              <div className="text-[11px] font-mono mt-0.5" style={{ color: "var(--text-muted)" }}>
+                {(leasedReportSummary.totalBlockMin / 60).toFixed(2)} hrs
+              </div>
+            </div>
+
+            <div
+              className="p-3 rounded-xl border"
+              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
+            >
+              <div className="text-[10px] font-bold uppercase" style={{ color: "var(--text-muted)" }}>
+                {lbl("الإجمالي المالي التقديري", "Estimated Lease Value")}
+              </div>
+              <div className="text-base font-black font-mono tabular-nums mt-1 text-emerald-600 dark:text-emerald-400 space-y-0.5">
+                {Object.keys(leasedReportSummary.byCurrency).length === 0 ? (
+                  <span>—</span>
+                ) : (
+                  Object.entries(leasedReportSummary.byCurrency).map(([cur, total]) => (
+                    <div key={cur}>
+                      {Number(total).toLocaleString()} {cur}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Summary Breakdowns: By Template & By Lessee */}
+          {leasedReportRows.length > 0 && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              {/* By Template */}
+              <div
+                className="rounded-xl border overflow-hidden"
+                style={{ borderColor: "var(--border-default)" }}
+              >
+                <div
+                  className="px-3 py-2 border-b text-xs font-bold"
+                  style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}
+                >
+                  {lbl("ملخص حسب نموذج التأجير", "Summary by Lease Template")}
+                </div>
+                <table className="w-full text-xs">
+                  <thead style={{ backgroundColor: "var(--bg-app)", color: "var(--text-muted)" }}>
+                    <tr>
+                      <th className="px-2.5 py-1.5 text-start">{lbl("النموذج", "Template")}</th>
+                      <th className="px-2.5 py-1.5 text-center">{lbl("رحلات", "Flights")}</th>
+                      <th className="px-2.5 py-1.5 text-center">{lbl("ساعات", "Block")}</th>
+                      <th className="px-2.5 py-1.5 text-end">{lbl("القيمة", "Total")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y" style={{ borderColor: "var(--border-default)" }}>
+                    {leasedReportSummary.byTemplate.map((item) => {
+                      const th = getLeaseColorTheme(item.color);
+                      return (
+                        <tr key={item.key}>
+                          <td className="px-2.5 py-2">
+                            <span className={`font-mono font-bold px-1.5 py-0.5 rounded border text-[10px] ${th.softBgClass} ${th.borderClass} ${th.textClass}`}>
+                              {item.templateCode}
+                            </span>
+                            <span className="ms-1.5 text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                              {item.templateName}
+                            </span>
+                          </td>
+                          <td className="px-2.5 py-2 text-center font-mono tabular-nums font-bold">
+                            {item.flights}
+                          </td>
+                          <td className="px-2.5 py-2 text-center font-mono tabular-nums">
+                            {fmtDuty(item.blockMin)}
+                          </td>
+                          <td className="px-2.5 py-2 text-end font-mono tabular-nums font-bold text-emerald-600 dark:text-emerald-400">
+                            {Object.entries(item.amounts)
+                              .map(([c, v]) => `${Number(v).toLocaleString()} ${c}`)
+                              .join(" · ") || "—"}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* By Lessee */}
+              <div
+                className="rounded-xl border overflow-hidden"
+                style={{ borderColor: "var(--border-default)" }}
+              >
+                <div
+                  className="px-3 py-2 border-b text-xs font-bold"
+                  style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}
+                >
+                  {lbl("ملخص حسب الجهة المستأجرة", "Summary by Lessee / Client")}
+                </div>
+                <table className="w-full text-xs">
+                  <thead style={{ backgroundColor: "var(--bg-app)", color: "var(--text-muted)" }}>
+                    <tr>
+                      <th className="px-2.5 py-1.5 text-start">{lbl("المستأجر", "Lessee")}</th>
+                      <th className="px-2.5 py-1.5 text-center">{lbl("قطاعات", "Sectors")}</th>
+                      <th className="px-2.5 py-1.5 text-center">{lbl("ساعات", "Block")}</th>
+                      <th className="px-2.5 py-1.5 text-end">{lbl("القيمة", "Total")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y" style={{ borderColor: "var(--border-default)" }}>
+                    {leasedReportSummary.byLessee.map((item) => (
+                      <tr key={item.lessee}>
+                        <td className="px-2.5 py-2 font-semibold" style={{ color: "var(--text-primary)" }}>
+                          {item.lessee}
+                        </td>
+                        <td className="px-2.5 py-2 text-center font-mono tabular-nums font-bold">
+                          {item.sectors}
+                        </td>
+                        <td className="px-2.5 py-2 text-center font-mono tabular-nums">
+                          {fmtDuty(item.blockMin)}
+                        </td>
+                        <td className="px-2.5 py-2 text-end font-mono tabular-nums font-bold text-emerald-600 dark:text-emerald-400">
+                          {Object.entries(item.amounts)
+                            .map(([c, v]) => `${Number(v).toLocaleString()} ${c}`)
+                            .join(" · ") || "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Detailed Leased Flights Table */}
+          <div
+            className="overflow-x-auto border rounded-xl"
+            style={{ borderColor: "var(--border-default)" }}
+          >
+            <table className="w-full text-xs">
+              <thead style={{ backgroundColor: "var(--bg-app)", color: "var(--text-secondary)" }}>
+                <tr>
+                  {[
+                    lbl("التاريخ", "Date"),
+                    lbl("الرحلة", "Flight"),
+                    lbl("الطائرة", "Reg."),
+                    lbl("المسار", "Route"),
+                    lbl("القطاعات", "Sec"),
+                    lbl("الساعات", "Block"),
+                    lbl("النموذج", "Template"),
+                    lbl("نوع التأجير", "Lease Type"),
+                    lbl("المستأجر / العميل", "Lessee"),
+                    lbl("رقم العقد", "Contract Ref"),
+                    lbl("الاحتساب والتعريفة", "Billing & Rate"),
+                    lbl("القيمة التقديرية", "Est. Value"),
+                    lbl("الحالة", "Status"),
+                  ].map((h, idx) => (
+                    <th key={idx} className="px-2.5 py-2 text-start font-bold border-b whitespace-nowrap" style={{ borderColor: "var(--border-default)" }}>
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y" style={{ borderColor: "var(--border-default)" }}>
+                {leasedReportRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={13} className="p-8 text-center" style={{ color: "var(--text-muted)" }}>
+                      {lbl(
+                        "لا توجد رحلات مؤجرة مطابقة للفترة أو الفلاتر المحددة.",
+                        "No leased flights matching the selected date range or filters."
+                      )}
+                    </td>
+                  </tr>
+                ) : (
+                  leasedReportRows.map((r) => {
+                    const th = getLeaseColorTheme(r.color);
+                    return (
+                      <tr key={r.id || r.flightId} className={th.rowClass}>
+                        <td className="px-2.5 py-2 font-mono tabular-nums whitespace-nowrap">
+                          {r.displayDate}
+                        </td>
+                        <td className="px-2.5 py-2 font-mono tabular-nums font-bold whitespace-nowrap">
+                          {r.flightNo}
+                        </td>
+                        <td className="px-2.5 py-2 font-mono font-bold whitespace-nowrap">
+                          {r.reg}
+                        </td>
+                        <td className="px-2.5 py-2 font-mono whitespace-nowrap">
+                          {r.routeChain}
+                        </td>
+                        <td className="px-2.5 py-2 font-mono tabular-nums text-center font-bold">
+                          {r.sectorCount}
+                        </td>
+                        <td className="px-2.5 py-2 font-mono tabular-nums font-bold whitespace-nowrap">
+                          {r.blockStr}
+                        </td>
+                        <td className="px-2.5 py-2 whitespace-nowrap">
+                          <span className={`font-mono text-[10.5px] font-bold px-1.5 py-0.5 rounded border ${th.softBgClass} ${th.borderClass} ${th.textClass}`}>
+                            {r.templateCode}
+                          </span>
+                        </td>
+                        <td className="px-2.5 py-2 whitespace-nowrap">
+                          {lbl(r.typeLabelAr, r.typeLabelEn)}
+                        </td>
+                        <td className="px-2.5 py-2 font-semibold">
+                          <div>{r.lesseeName || "—"}</div>
+                          {r.notes && (
+                            <div className="text-[10px] truncate max-w-[180px]" style={{ color: "var(--text-muted)" }}>
+                              {r.notes}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-2.5 py-2 font-mono whitespace-nowrap">
+                          {r.contractRef || "—"}
+                        </td>
+                        <td className="px-2.5 py-2 font-mono tabular-nums whitespace-nowrap">
+                          {r.billingMode === "NONE"
+                            ? lbl("بدون تسعير", "None")
+                            : `${Number(r.rate || 0).toLocaleString()} ${r.currency} · ${lbl(r.billingLabelAr, r.billingLabelEn)}`}
+                        </td>
+                        <td className="px-2.5 py-2 font-mono tabular-nums font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                          {r.billingMode === "NONE"
+                            ? "—"
+                            : `${Number(r.estimatedAmount || 0).toLocaleString()} ${r.currency}`}
+                        </td>
+                        <td className="px-2.5 py-2 whitespace-nowrap">
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                              r.isCompletedFlag
+                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                                : "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30"
+                            }`}
+                          >
+                            {r.isCompletedFlag ? lbl("منفذة", "Completed") : r.status}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════
        * TAB: DUTY TIME
        * ═══════════════════════════════════════════════════════ */}
       {activeSubTab === "dutyTime" && (
@@ -2301,7 +3323,9 @@ export function ReportsModule({
               <ReportHeader
                 settings={settings}
                 issueDate={issueDate}
-                title={t.dutyTimeReport || "Crew Duty Time"}
+                refNo={reportRefNo}
+                title={lbl("تقرير ساعات الخدمة للطاقم", t.dutyTimeReport || "Crew Duty Time")}
+                titleEn="Crew Duty Time"
               />
               <div className="flex justify-between items-end mb-4 pb-3 border-b border-slate-200 dark:border-slate-700">
                 <div>
@@ -2456,6 +3480,560 @@ export function ReportsModule({
       )}
 
       {/* ═══════════════════════════════════════════════════════
+       * TAB: FTL REPORTS (PILOTS & EXECUTED FLIGHTS)
+       * ═══════════════════════════════════════════════════════ */}
+      {activeSubTab === "ftlReport" && (
+        <div
+          className="rounded-xl border p-4 space-y-3"
+          style={{
+            backgroundColor: "var(--bg-card)",
+            borderColor: "var(--border-default)",
+            boxShadow: "var(--shadow-sm)",
+          }}
+        >
+          <ReportHeader
+            settings={settings}
+            issueDate={issueDate}
+            refNo={reportRefNo}
+            title={
+              ftlReportMode === "pilots"
+                ? `تقرير التزام FTL للطيارين والطاقم (${activeFtlCfg.standard})`
+                : `تقرير FTL للرحلات المنفذة (${activeFtlCfg.standard})`
+            }
+            titleEn={
+              ftlReportMode === "pilots"
+                ? `FTL Compliance Report — Pilots (${activeFtlCfg.standard})`
+                : `FTL Report — Executed Flights (${activeFtlCfg.standard})`
+            }
+          />
+
+          {/* Mode switcher & FTL Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b" style={{ borderColor: "var(--border-default)" }}>
+            <div
+              className="inline-flex items-center gap-1 p-1 rounded-lg border"
+              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
+            >
+              <button
+                type="button"
+                onClick={() => setFtlReportMode("pilots")}
+                className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 ${
+                  ftlReportMode === "pilots"
+                    ? "bg-sky-600 text-white"
+                    : "text-slate-600 dark:text-slate-300"
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                {lbl("تقرير الطيارين والطاقم", "Pilots & Crew FTL")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setFtlReportMode("flights")}
+                className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 ${
+                  ftlReportMode === "flights"
+                    ? "bg-sky-600 text-white"
+                    : "text-slate-600 dark:text-slate-300"
+                }`}
+              >
+                <PlaneIcon className="w-3.5 h-3.5" />
+                {lbl("تقرير الرحلات المنفذة", "Executed Flights FTL")}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className="px-2.5 py-1 rounded-lg border text-[11px] font-bold font-mono"
+                style={{
+                  backgroundColor: "var(--bg-app)",
+                  borderColor: "var(--border-default)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                {lbl("النظام:", "Rule:")} {activeFtlCfg.standard}
+              </span>
+              <label
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold cursor-pointer"
+                style={{
+                  backgroundColor: ftlOnlyExceeded ? "rgba(225,29,72,0.12)" : "var(--bg-app)",
+                  borderColor: ftlOnlyExceeded ? "rgb(225,29,72)" : "var(--border-default)",
+                  color: ftlOnlyExceeded ? "rgb(225,29,72)" : "var(--text-primary)",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={ftlOnlyExceeded}
+                  onChange={(e) => setFtlOnlyExceeded(e.target.checked)}
+                  className="accent-rose-600"
+                />
+                <span>{lbl("المتجاوزين فقط ⚠️", "Exceeded Only ⚠️")}</span>
+              </label>
+              <button
+                type="button"
+                onClick={exportFtlCsv}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{lbl("تصدير CSV", "Export CSV")}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Summary KPI Strip */}
+          {(() => {
+            const activeList = ftlReportMode === "pilots" ? ftlPilotRowsAll : ftlFlightRowsAll;
+            const exceededCount = activeList.filter((r) => r.isExceeded).length;
+            const okCount = activeList.length - exceededCount;
+            return (
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+                <div className="p-2.5 rounded-lg border" style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}>
+                  <div className="text-[10px] font-bold" style={{ color: "var(--text-muted)" }}>
+                    {ftlReportMode === "pilots" ? lbl("إجمالي الطيارين", "Total Pilots") : lbl("إجمالي الرحلات المنفذة", "Executed Flights")}
+                  </div>
+                  <div className="text-base font-bold font-mono tabular-nums" style={{ color: "var(--text-primary)" }}>
+                    {activeList.length}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10">
+                  <div className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                    {lbl("ضمن الحدود النظامية ✅", "Within Limits ✅")}
+                  </div>
+                  <div className="text-base font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-300">
+                    {okCount}
+                  </div>
+                </div>
+                <div className={`p-2.5 rounded-lg border ${exceededCount > 0 ? "border-rose-500 bg-rose-500/15" : "border-slate-300/60 bg-slate-500/5"}`}>
+                  <div className={`text-[10px] font-bold ${exceededCount > 0 ? "text-rose-700 dark:text-rose-300" : "text-slate-500"}`}>
+                    {lbl("تجاوز الحد الأقصى ⚠️", "Exceeded Limit ⚠️")}
+                  </div>
+                  <div className={`text-base font-bold font-mono tabular-nums ${exceededCount > 0 ? "text-rose-600 dark:text-rose-400" : "text-slate-500"}`}>
+                    {exceededCount}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg border" style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}>
+                  <div className="text-[10px] font-bold" style={{ color: "var(--text-muted)" }}>
+                    {lbl("الحدود التراكمية (7/14/28 يوم)", "Cum. Limits (7/14/28d)")}
+                  </div>
+                  <div className="text-xs font-bold font-mono tabular-nums" style={{ color: "var(--text-primary)" }}>
+                    {activeFtlCfg.cumDuty7dHours}h / {activeFtlCfg.cumDuty14dHours}h / {activeFtlCfg.cumDuty28dHours}h
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Data Table */}
+          {ftlReportMode === "pilots" ? (
+            <div className="overflow-x-auto border rounded-lg" style={{ borderColor: "var(--border-default)" }}>
+              <table className="w-full text-[11px]">
+                <thead className="bg-slate-200/80 dark:bg-slate-800">
+                  <tr>
+                    {[
+                      lbl("الطيار / العضو", "Pilot / Member"),
+                      lbl("راحة قبل", "Rest Before"),
+                      lbl("بلوك", "Block"),
+                      lbl("FDP (فعلي/أقصى)", "FDP / Max"),
+                      lbl("الخدمة", "Duty"),
+                      lbl("راحة بعد", "Rest After"),
+                      lbl("EOBT القادم", "Next EOBT"),
+                      lbl("التأقلم", "Acclim"),
+                      lbl("خدمة 7د", "Duty 7d"),
+                      lbl("خدمة 14د", "Duty 14d"),
+                      lbl("خدمة 28د", "Duty 28d"),
+                      lbl("بلوك 28د", "Blk 28d"),
+                      lbl("بلوك سنة", "Blk Yr"),
+                      lbl("بلوك 12ش", "Blk 12M"),
+                      lbl("إجازة 7د", "Off 7d"),
+                      lbl("التعافي", "Recovery"),
+                      lbl("الحالة", "Status"),
+                    ].map((h, i) => (
+                      <th
+                        key={i}
+                        className="px-2 py-2 text-start font-bold border-e whitespace-nowrap"
+                        style={{ borderColor: "var(--border-default)" }}
+                      >
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {ftlPilotRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={17} className="p-8 text-center text-xs" style={{ color: "var(--text-muted)" }}>
+                        {lbl("لا توجد بيانات مطابقة", "No matching records")}
+                      </td>
+                    </tr>
+                  ) : (
+                    ftlPilotRows.map((r) => {
+                      const s = r.summary;
+                      const badCell = "bg-rose-500/20 text-rose-700 dark:text-rose-300 font-bold";
+                      return (
+                        <tr
+                          key={r.id}
+                          className={`border-t transition ${
+                            r.isExceeded
+                              ? "bg-rose-500/10 hover:bg-rose-500/15"
+                              : "hover:bg-slate-500/5"
+                          }`}
+                          style={{ borderColor: "var(--border-default)" }}
+                        >
+                          <td className="px-2 py-2 whitespace-nowrap font-bold">
+                            <div className="flex items-center gap-1">
+                              {r.isExceeded && <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />}
+                              <span>{r.name}</span>
+                            </div>
+                            <div className="text-[10px] font-mono opacity-70">{r.empNo} · {r.role}</div>
+                          </td>
+                          <td className={`px-2 py-2 font-mono tabular-nums whitespace-nowrap ${s && !s.restBeforeOk ? badCell : ""}`}>
+                            {s?.restBeforeStr || "—"}
+                          </td>
+                          <td className="px-2 py-2 font-mono tabular-nums whitespace-nowrap">
+                            {s?.totalBlockStr || "0h 00m"}
+                          </td>
+                          <td className={`px-2 py-2 font-mono tabular-nums whitespace-nowrap ${s && !s.fdpOk ? badCell : ""}`}>
+                            {s?.fdpStr || "0h 00m"} / {s?.maxFdpStr || "—"}
+                          </td>
+                          <td className={`px-2 py-2 font-mono tabular-nums whitespace-nowrap ${s && !s.dailyDutyOk ? badCell : ""}`}>
+                            {s?.dutyStr || "0h 00m"}
+                          </td>
+                          <td className={`px-2 py-2 font-mono tabular-nums whitespace-nowrap ${s && !s.restAfterOk ? badCell : ""}`}>
+                            {s?.restAfterStr || "—"}
+                          </td>
+                          <td className="px-2 py-2 font-mono tabular-nums whitespace-nowrap text-[10px]">
+                            <div>{s?.nextEobtStr || "—"}</div>
+                            {s?.nextEobtCompStr && s.nextEobtCompStr !== "—" && (
+                              <div className="opacity-75">C: {s.nextEobtCompStr}</div>
+                            )}
+                          </td>
+                          <td className="px-2 py-2 font-mono tabular-nums whitespace-nowrap">
+                            {s?.acclimatisation || "+02:00"}
+                          </td>
+                          <td className={`px-2 py-2 font-mono tabular-nums whitespace-nowrap ${s && !s.cumulativeDuty.d7.ok ? badCell : ""}`}>
+                            {s?.cumulativeDuty.d7.actual || "0h 00m"}
+                          </td>
+                          <td className={`px-2 py-2 font-mono tabular-nums whitespace-nowrap ${s && !s.cumulativeDuty.d14.ok ? badCell : ""}`}>
+                            {s?.cumulativeDuty.d14.actual || "0h 00m"}
+                          </td>
+                          <td className={`px-2 py-2 font-mono tabular-nums whitespace-nowrap ${s && !s.cumulativeDuty.d28.ok ? badCell : ""}`}>
+                            {s?.cumulativeDuty.d28.actual || "0h 00m"}
+                          </td>
+                          <td className={`px-2 py-2 font-mono tabular-nums whitespace-nowrap ${s && !s.cumulativeBlock.d28.ok ? badCell : ""}`}>
+                            {s?.cumulativeBlock.d28.actual || "0h 00m"}
+                          </td>
+                          <td className={`px-2 py-2 font-mono tabular-nums whitespace-nowrap ${s && !s.cumulativeBlock.year.ok ? badCell : ""}`}>
+                            {s?.cumulativeBlock.year.actual || "0h 00m"}
+                          </td>
+                          <td className={`px-2 py-2 font-mono tabular-nums whitespace-nowrap ${s && !s.cumulativeBlock.m12.ok ? badCell : ""}`}>
+                            {s?.cumulativeBlock.m12.actual || "0h 00m"}
+                          </td>
+                          <td className={`px-2 py-2 font-mono tabular-nums whitespace-nowrap text-center ${s && !s.cumulativeDaysOff.d7.ok ? badCell : ""}`}>
+                            {s?.cumulativeDaysOff.d7.actual ?? "—"}
+                          </td>
+                          <td className={`px-2 py-2 font-mono tabular-nums whitespace-nowrap ${s && !s.recoveryRest.ok ? badCell : ""}`}>
+                            {s?.recoveryRest.actual || "0h 00m"}
+                          </td>
+                          <td className="px-2 py-2 whitespace-nowrap">
+                            {r.isExceeded ? (
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold"
+                                title={(r.violations || []).join(" | ")}
+                              >
+                                <AlertTriangle className="w-3 h-3" />
+                                {lbl("تجاوز الحد", "Exceeded")}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                                <CheckCircle2 className="w-3 h-3" />
+                                {lbl("نظامي", "OK")}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="overflow-x-auto border rounded-lg" style={{ borderColor: "var(--border-default)" }}>
+              <table className="w-full text-xs">
+                <thead className="bg-slate-200/80 dark:bg-slate-800">
+                  <tr>
+                    {[
+                      lbl("التاريخ", "Date"),
+                      lbl("الرحلة", "Flight No."),
+                      lbl("الطائرة", "Aircraft"),
+                      lbl("المسار", "Route"),
+                      lbl("الطاقم المكلف", "Assigned Crew"),
+                      lbl("البلوك", "Block"),
+                      lbl("FDP (فعلي/أقصى)", "FDP / Max"),
+                      lbl("الخدمة", "Duty"),
+                      lbl("الحالة والتجاوزات", "Status & Violations"),
+                    ].map((h, i) => (
+                      <th
+                        key={i}
+                        className="px-3 py-2 text-start font-bold border-e whitespace-nowrap"
+                        style={{ borderColor: "var(--border-default)" }}
+                      >
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {ftlFlightRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="p-8 text-center text-xs" style={{ color: "var(--text-muted)" }}>
+                        {lbl("لا توجد رحلات منفذة في النطاق المحدد", "No executed flights in selected range")}
+                      </td>
+                    </tr>
+                  ) : (
+                    ftlFlightRows.map((r) => (
+                      <tr
+                        key={r.flightId}
+                        className={`border-t transition ${
+                          r.isExceeded
+                            ? "bg-rose-500/10 hover:bg-rose-500/15"
+                            : "hover:bg-slate-500/5"
+                        }`}
+                        style={{ borderColor: "var(--border-default)" }}
+                      >
+                        <td className="px-3 py-2 font-mono tabular-nums whitespace-nowrap">{r.date}</td>
+                        <td className="px-3 py-2 font-mono font-bold whitespace-nowrap">{r.flightNo}</td>
+                        <td className="px-3 py-2 font-mono whitespace-nowrap">{r.acft}</td>
+                        <td className="px-3 py-2 font-mono font-bold whitespace-nowrap">{r.dep} → {r.arr}</td>
+                        <td className="px-3 py-2 max-w-[240px] truncate">{r.crewNames}</td>
+                        <td className="px-3 py-2 font-mono tabular-nums whitespace-nowrap">{r.blockStr}</td>
+                        <td className={`px-3 py-2 font-mono tabular-nums whitespace-nowrap ${!r.fdpOk ? "bg-rose-500/20 text-rose-700 dark:text-rose-300 font-bold" : ""}`}>
+                          {r.fdpStr} / {r.maxFdpStr}
+                        </td>
+                        <td className={`px-3 py-2 font-mono tabular-nums whitespace-nowrap ${!r.dutyOk ? "bg-rose-500/20 text-rose-700 dark:text-rose-300 font-bold" : ""}`}>
+                          {r.dutyStr}
+                        </td>
+                        <td className="px-3 py-2">
+                          {r.isExceeded ? (
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold">
+                                <AlertTriangle className="w-3 h-3" />
+                                {lbl("تجاوز الحد", "Exceeded")}
+                              </span>
+                              <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                                {(r.violations || []).join(" · ")}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                              <CheckCircle2 className="w-3 h-3" />
+                              {lbl("نظامي", "OK")}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════
+       * TAB: JOURNEY LOG PHOTOS GALLERY
+       * ═══════════════════════════════════════════════════════ */}
+      {activeSubTab === "jlPhotos" && (
+        <div
+          className="rounded-xl border p-4 space-y-4"
+          style={{
+            backgroundColor: "var(--bg-card)",
+            borderColor: "var(--border-default)",
+            boxShadow: "var(--shadow-sm)",
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b" style={{ borderColor: "var(--border-default)" }}>
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-sky-500/10 text-sky-600 dark:text-sky-400">
+                <Camera className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-sm md:text-base font-bold" style={{ color: "var(--text-primary)" }}>
+                  {lbl("أرشيف صور الجورني لوق (Journey Log)", "Journey Log Photo Archive")}
+                </h2>
+                <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                  {lbl(
+                    `إجمالي الصور المطابقة: ${filteredJlPhotos.length} (من ${fromDate} إلى ${toDate})`,
+                    `Showing ${filteredJlPhotos.length} photo(s) (${fromDate} to ${toDate})`
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setLoadingJlPhotos(true);
+                fetchJlPhotos()
+                  .then((list) => Array.isArray(list) && setJlPhotos(list))
+                  .finally(() => setLoadingJlPhotos(false));
+              }}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold border transition hover:opacity-85"
+              style={{
+                backgroundColor: "var(--bg-app)",
+                borderColor: "var(--border-default)",
+                color: "var(--text-primary)",
+              }}
+            >
+              {loadingJlPhotos ? lbl("جاري التحديث...", "Refreshing...") : lbl("تحديث الصور", "Refresh")}
+            </button>
+          </div>
+
+          {filteredJlPhotos.length === 0 ? (
+            <div
+              className="rounded-xl border-2 border-dashed py-12 text-center space-y-2"
+              style={{ borderColor: "var(--border-default)", color: "var(--text-muted)" }}
+            >
+              <Camera className="w-10 h-10 mx-auto opacity-45" />
+              <div className="text-xs font-semibold">
+                {lbl("لا توجد صور جورني لوق ضمن الفتره أو الطائرة المحددة", "No Journey Log photos match the current filters")}
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {filteredJlPhotos.map((photo) => {
+                const imgSrc = resolveJlPhotoPreviewUrl(photo);
+                const canDeletePhoto =
+                  canEditFlight ||
+                  canViewAll ||
+                  (user?.id && String(photo.uploadedById) === String(user.id));
+                return (
+                  <div
+                    key={photo.id}
+                    className="rounded-xl border overflow-hidden flex flex-col justify-between transition hover:border-sky-500/60"
+                    style={{
+                      backgroundColor: "var(--bg-app)",
+                      borderColor: "var(--border-default)",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setPreviewJlPhoto(photo)}
+                      className="relative group block w-full aspect-[16/10] bg-slate-900 overflow-hidden text-start"
+                    >
+                      {imgSrc ? (
+                        <img
+                          src={imgSrc}
+                          alt={photo.flightNo || "Journey Log"}
+                          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-slate-400">
+                          <Camera className="w-8 h-8" />
+                        </div>
+                      )}
+                      <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition flex items-center justify-center">
+                        <span className="opacity-0 group-hover:opacity-100 transition px-2.5 py-1 rounded-lg bg-slate-900/90 text-white text-xs font-bold flex items-center gap-1">
+                          <Eye className="w-3.5 h-3.5" />
+                          {lbl("عرض بالحجم الكامل", "View Full Size")}
+                        </span>
+                      </div>
+                    </button>
+
+                    <div className="p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="font-mono tabular-nums text-xs font-bold truncate" style={{ color: "var(--text-primary)" }}>
+                          {photo.flightNo || "FLT"} · {photo.dep || "—"} → {photo.arr || "—"}
+                        </div>
+                        <span className="font-mono tabular-nums text-[11px] font-semibold text-sky-600 dark:text-sky-400 shrink-0">
+                          {photo.acft || "—"}
+                        </span>
+                      </div>
+
+                      <div className="text-[11px] font-mono tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5" style={{ color: "var(--text-muted)" }}>
+                        <span>{photo.flightDate || String(photo.capturedAt || "").slice(0, 10) || "—"}</span>
+                        {photo.tflNo && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-bold text-emerald-600 dark:text-emerald-400">TFL: {photo.tflNo}</span>
+                          </>
+                        )}
+                        <span aria-hidden="true">·</span>
+                        <span className="truncate max-w-[140px]">{photo.uploadedBy || "Crew"}</span>
+                      </div>
+
+                      {photo.notes && (
+                        <div className="text-[11px] line-clamp-2" style={{ color: "var(--text-muted)" }}>
+                          {photo.notes}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-end gap-1.5 pt-1.5 border-t" style={{ borderColor: "var(--border-default)" }}>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewJlPhoto(photo)}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-semibold border flex items-center gap-1 transition hover:opacity-85"
+                          style={{
+                            backgroundColor: "var(--bg-card)",
+                            borderColor: "var(--border-default)",
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          <Eye className="w-3.5 h-3.5 text-sky-500" />
+                          <span>{lbl("معاينة", "View")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadJlPhoto(photo)}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-sky-600 hover:bg-sky-700 text-white flex items-center gap-1 transition"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>{lbl("تحميل", "Download")}</span>
+                        </button>
+                        {canDeletePhoto && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteJlPhoto(photo)}
+                            title={lbl("حذف الصورة", "Delete Photo")}
+                            className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-500/10 transition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════
+       * TAB: SYSTEM & ALL-DEPARTMENT REPORTS
+       * ═══════════════════════════════════════════════════════ */}
+      {activeSubTab === "systemReports" && (
+        <SystemDepartmentReports
+          flights={flights}
+          crew={crew}
+          fleet={fleet}
+          camoList={camoList}
+          melList={melList}
+          roster={roster}
+          standby={standby}
+          leave={leave}
+          training={training}
+          users={users}
+          roles={roles}
+          fromDate={fromDate}
+          toDate={toDate}
+          settings={settings}
+          canExportStamp={canExportStamp}
+          canExportNoStamp={canExportNoStamp}
+        />
+      )}
+
+      {/* ═══════════════════════════════════════════════════════
        * TAB: ANALYTICS & CHARTS
        * ═══════════════════════════════════════════════════════ */}
       {activeSubTab === "charts" && canViewCharts && (
@@ -2466,6 +4044,66 @@ export function ReportsModule({
           leave={leave}
           embedded
         />
+      )}
+
+      {previewJlPhoto && (
+        <div
+          className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-xs flex items-center justify-center p-3 md:p-6"
+          onClick={() => setPreviewJlPhoto(null)}
+        >
+          <div
+            className="w-full max-w-4xl rounded-2xl overflow-hidden border shadow-2xl flex flex-col max-h-[90vh]"
+            style={{
+              backgroundColor: "var(--bg-card)",
+              borderColor: "var(--border-default)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b flex items-center justify-between gap-2" style={{ borderColor: "var(--border-default)" }}>
+              <div className="min-w-0">
+                <div className="text-sm font-bold font-mono tabular-nums truncate" style={{ color: "var(--text-primary)" }}>
+                  {previewJlPhoto.flightNo || "FLT"} · {previewJlPhoto.dep || "—"} → {previewJlPhoto.arr || "—"} · {previewJlPhoto.acft || "—"}
+                </div>
+                <div className="text-[11px] font-mono tabular-nums" style={{ color: "var(--text-muted)" }}>
+                  {previewJlPhoto.flightDate || String(previewJlPhoto.capturedAt || "").slice(0, 10)}
+                  {previewJlPhoto.tflNo ? ` · TFL: ${previewJlPhoto.tflNo}` : ""}
+                  {previewJlPhoto.uploadedBy ? ` · ${previewJlPhoto.uploadedBy}` : ""}
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleDownloadJlPhoto(previewJlPhoto)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{lbl("تحميل الصورة", "Download")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewJlPhoto(null)}
+                  className="w-8 h-8 rounded-lg flex items-center justify-center border hover:opacity-80"
+                  style={{ borderColor: "var(--border-default)", color: "var(--text-primary)" }}
+                  aria-label="Close"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-slate-950 flex items-center justify-center p-2">
+              <img
+                src={resolveJlPhotoPreviewUrl(previewJlPhoto)}
+                alt={previewJlPhoto.flightNo || "Journey Log"}
+                className="max-w-full max-h-[75vh] object-contain rounded"
+              />
+            </div>
+            {previewJlPhoto.notes && (
+              <div className="px-4 py-2.5 border-t text-xs" style={{ borderColor: "var(--border-default)", color: "var(--text-muted)" }}>
+                {previewJlPhoto.notes}
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {editingCompletedFlight && (

@@ -8,7 +8,7 @@ import { Camera, User } from "lucide-react";
 import { uploadFile, toDisplayImageUrl } from "../api";
 import { useT } from "../contexts";
 
-export function AvatarUpload({ value, onChange, name }) {
+export function AvatarUpload({ value, onChange, name, compact = false }) {
   const t = useT();
   const ref = useRef();
   const [busy, setBusy] = useState(false);
@@ -31,8 +31,12 @@ export function AvatarUpload({ value, onChange, name }) {
   const avatarSrc = toDisplayImageUrl(value);
 
   return (
-    <div className="flex items-center gap-3">
-      <div className="w-16 h-16 rounded-full overflow-hidden bg-slate-100 dark:bg-slate-700 border border-slate-300 dark:border-slate-600 flex items-center justify-center flex-shrink-0">
+    <div className={`flex items-center ${compact ? "gap-2 shrink-0" : "gap-3"}`}>
+      <div
+        className={`${
+          compact ? "w-11 h-11" : "w-16 h-16"
+        } rounded-full overflow-hidden bg-slate-100 dark:bg-slate-700 border border-slate-300 dark:border-slate-600 flex items-center justify-center flex-shrink-0`}
+      >
         {avatarSrc ? (
           <img
             src={avatarSrc}
@@ -40,7 +44,7 @@ export function AvatarUpload({ value, onChange, name }) {
             className="w-full h-full object-cover"
           />
         ) : (
-          <User className="w-7 h-7 text-slate-400" />
+          <User className={`${compact ? "w-5 h-5" : "w-7 h-7"} text-slate-400`} />
         )}
       </div>
 
@@ -48,9 +52,11 @@ export function AvatarUpload({ value, onChange, name }) {
         type="button"
         onClick={() => ref.current.click()}
         disabled={busy}
-        className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm text-slate-700 dark:text-slate-200 disabled:opacity-50"
+        className={`flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 disabled:opacity-50 cursor-pointer whitespace-nowrap ${
+          compact ? "px-2 py-1 text-[11px] font-semibold" : "px-3 py-1.5 text-sm"
+        }`}
       >
-        <Camera className="w-3.5 h-3.5" />
+        <Camera className="w-3 h-3" />
         {busy ? "…" : t.avatar}
       </button>
 

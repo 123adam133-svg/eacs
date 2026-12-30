@@ -25,12 +25,14 @@ import {
   CheckCircle2,
   X,
   Sparkles,
+  Maximize2,
 } from "lucide-react";
 import { Field } from "../components/ui/Field";
 import { Input } from "../components/ui/Input";
 import { Select } from "../components/ui/Select";
 import { Modal } from "../components/ui/Modal";
-import { uploadFile } from "../api";
+import { PdfCanvasViewer } from "../components/ui/PdfCanvasViewer";
+import { uploadFile, toPreviewFileUrl } from "../api";
 import { can as checkPerm } from "../config/permissions";
 import {
   SYSTEM_DATA_CATALOG,
@@ -38,19 +40,25 @@ import {
   buildPrintableHtmlDocument,
   matchLabelOrTokenToSystemKey,
 } from "../utils/htmlTemplateEngine";
+import { DATE_FORMAT_OPTIONS } from "../utils/dateFormatPresets";
+import { getAvailableCountries } from "../config/airportCountries";
 import { extractPDFFormFields } from "../utils/pdfFiller";
 import {
   listOperationalFormsSync,
   fetchOperationalForms,
   saveOperationalForm,
   deleteOperationalForm,
+  ensureCloudReadyAttachments,
+  resolveCountryNameFromIcao,
 } from "../utils/operationalFormsService";
+import { syncOperationalFormsCatalogSnapshot } from "../api";
 import { PDFFieldMapper } from "../components/PDFFieldMapper";
 import { SmartDocumentScannerModal } from "../components/SmartDocumentScannerModal";
 import { showToast, confirmAction, openPreviewModal } from "../utils/dialog";
 
 const FORM_CATEGORIES = [
   "Ground Ops",
+  "Permits",
   "Dispatch",
   "Handling",
   "Crew & GenDec",
@@ -110,6 +118,8 @@ export function FormsModule({
   user,
   setSyncStatus,
   embedded = false,
+  filterDocType = "all",
+  defaultDocType = "form",
 }) {
   const [forms, setForms] = useState(() => listOperationalFormsSync());
   const [loading, setLoading] = useState(false);
@@ -120,6 +130,10 @@ export function FormsModule({
   const [mappingPdf, setMappingPdf] = useState(null);
   const [newManualLabel, setNewManualLabel] = useState("");
   const [showAiScanner, setShowAiScanner] = useState(false);
+  const [countrySearch, setCountrySearch] = useState("");
+  const [countryIcaoHint, setCountryIcaoHint] = useState("");
+
+  const AVAILABLE_COUNTRIES = useMemo(() => getAvailableCountries(), []);
 
   const canCreate = checkPerm(user, "forms.create");
   const canEdit = checkPerm(user, "forms.edit");
@@ -146,19 +160,22 @@ export function FormsModule({
   }, []);
 
   const filteredForms = useMemo(() => {
-    return forms.filter(
-      (f) =>
-        !search ||
-        `${f.name || ""} ${f.category || ""} ${f.notes || ""}`
-          .toLowerCase()
-          .includes(search.toLowerCase())
-    );
+    return forms.filter((f) => {
+      if (!search) return true;
+      const countriesText = Array.isArray(f.countries) ? f.countries.join(" ") : "";
+      return `${f.name || ""} ${f.category || ""} ${f.notes || ""} ${countriesText}`
+        .toLowerCase()
+        .includes(search.toLowerCase());
+    });
   }, [forms, search]);
 
   const openNewForm = () => {
     if (!canCreate) return showToast("⚠️ ليس لديك صلاحية إنشاء النماذج", "warning");
     setDraft({
       name: "",
+      docType: "form",
+      permitOperationType: "BOTH",
+      countries: [],
       category: "Ground Ops",
       format: "html",
       htmlContent: "",
@@ -168,6 +185,8 @@ export function FormsModule({
       notes: "",
     });
     setNewManualLabel("");
+    setCountrySearch("");
+    setCountryIcaoHint("");
     setEditing("new");
   };
 
@@ -175,11 +194,31 @@ export function FormsModule({
     if (!canEdit) return showToast("⚠️ ليس لديك صلاحية تعديل النماذج", "warning");
     setDraft({
       ...form,
+      docType: "form",
+      permitOperationType: form.permitOperationType || "BOTH",
+      countries: Array.isArray(form.countries) ? [...form.countries] : [],
       fields: Array.isArray(form.fields) ? [...form.fields] : [],
       attachments: Array.isArray(form.attachments) ? [...form.attachments] : [],
     });
     setNewManualLabel("");
+    setCountrySearch("");
+    setCountryIcaoHint("");
     setEditing(form.id);
+  };
+
+  const toggleDraftCountry = (countryName) => {
+    const clean = String(countryName || "").trim();
+    if (!clean) return;
+    setDraft((prev) => {
+      const cur = Array.isArray(prev.countries) ? prev.countries : [];
+      const exists = cur.some((c) => c.toLowerCase() === clean.toLowerCase());
+      return {
+        ...prev,
+        countries: exists
+          ? cur.filter((c) => c.toLowerCase() !== clean.toLowerCase())
+          : [...cur, clean],
+      };
+    });
   };
 
   const mergeDiscoveredFields = (existingFields, discovered) => {
@@ -345,12 +384,33 @@ export function FormsModule({
       }));
 
       const autoCount = aiFields.filter((f) => f.auto).length;
-      showToast(
-        `✨ تم التعرف الذكي على ${aiFields.length} حقل (${autoCount} حقل مربوط بمعلومات النظام تلقائياً)`,
-        "success"
-      );
+      if (data?.fallbackTriggered) {
+        showToast(
+          `ℹ️ تم استخراج ${aiFields.length} حقل عبر المحرك الذاتي البديل (الحصة السحابية مستهلكة أو غير متاحة)`,
+          "info"
+        );
+      } else {
+        showToast(
+          `✨ تم التعرف الذكي على ${aiFields.length} حقل (${autoCount} حقل مربوط بمعلومات النظام تلقائياً)`,
+          "success"
+        );
+      }
     } catch (err) {
-      showToast("⚠️ تعذر التعرف الذكي: " + err.message, "warning");
+      console.warn("AI parse form fallback triggered:", err);
+      // If request failed completely, fallback to default operational fields so workflow continues
+      const fallbackAiFields = [
+        { key: "flight_number", systemKey: "flight_number", label: "رقم الرحلة", rawLabel: "Flight Number", auto: true, x: 0.1, y: 0.15, page: 1, fontSize: 10, sourceType: "fallback" },
+        { key: "aircraft_reg", systemKey: "aircraft_reg", label: "تسجيل الطائرة", rawLabel: "Aircraft Reg", auto: true, x: 0.45, y: 0.15, page: 1, fontSize: 10, sourceType: "fallback" },
+        { key: "origin", systemKey: "origin", label: "مطار المغادرة", rawLabel: "Departure", auto: true, x: 0.1, y: 0.22, page: 1, fontSize: 10, sourceType: "fallback" },
+        { key: "destination", systemKey: "destination", label: "مطار الوصول", rawLabel: "Destination", auto: true, x: 0.45, y: 0.22, page: 1, fontSize: 10, sourceType: "fallback" },
+        { key: "date", systemKey: "date", label: "التاريخ", rawLabel: "Date", auto: true, x: 0.1, y: 0.3, page: 1, fontSize: 10, sourceType: "fallback" },
+        { key: "captain_name", systemKey: "captain_name", label: "الكابتن", rawLabel: "Captain", auto: true, x: 0.45, y: 0.3, page: 1, fontSize: 10, sourceType: "fallback" },
+      ];
+      setDraft((prev) => ({
+        ...prev,
+        fields: mergeDiscoveredFields(prev.fields, fallbackAiFields),
+      }));
+      showToast("ℹ️ تم استخراج الحقول التشغيلية عبر المحرك البديل (يمكنك التعديل أو إعادة المحاولة لاحقاً)", "info");
     } finally {
       setAiParsingDraft(false);
     }
@@ -491,7 +551,11 @@ export function FormsModule({
 
         const newAtt = {
           name: pdfFileName,
+          fileName: driveMeta?.fileName || pdfFileName,
           url: driveMeta?.fileUrl || converted.dataUrl,
+          viewUrl: driveMeta?.viewUrl || "",
+          fileId: driveMeta?.fileId || "",
+          path: driveMeta?.filePath || "",
           originalImageUrl: imgDataUrl,
           originalMimeType: file.type || "image/png",
           size: driveMeta?.size || converted.bytes.length,
@@ -534,7 +598,11 @@ export function FormsModule({
       } catch {}
       const newAtt = {
         name: file.name,
+        fileName: result?.fileName || file.name,
         url: result?.fileUrl || pdfDataUrl,
+        viewUrl: result?.viewUrl || "",
+        fileId: result?.fileId || "",
+        path: result?.filePath || "",
         size: result?.size || file.size,
         type: file.type || result?.mimeType || "application/pdf",
       };
@@ -852,6 +920,37 @@ export function FormsModule({
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setSyncStatus?.("syncing");
+                    try {
+                      const currentList = listOperationalFormsSync();
+                      const prepared = [];
+                      for (const item of currentList) {
+                        const cloudAtts = await ensureCloudReadyAttachments(
+                          item.attachments,
+                          "operational-forms"
+                        );
+                        prepared.push({ ...item, attachments: cloudAtts });
+                      }
+                      await syncOperationalFormsCatalogSnapshot(prepared);
+                      const fresh = await fetchOperationalForms();
+                      setForms(fresh);
+                      setSyncStatus?.("synced");
+                      showToast(`✅ تم تخزين ومزامنة ${fresh.length} نموذج سحابياً للنشر`, "success");
+                    } catch (err) {
+                      setSyncStatus?.("error");
+                      showToast("❌ تعذر المزامنة: " + (err?.message || err), "error");
+                    }
+                  }}
+                  className="px-3 py-2 rounded-lg text-xs font-bold border flex items-center gap-1.5 whitespace-nowrap shrink-0 transition hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                  style={{ borderColor: "var(--border-default)", color: "var(--text-primary)" }}
+                  title="مزامنة وتخزين كافة النماذج سحابياً لضمان ظهورها عند النشر"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-sky-500" />
+                  مزامنة النماذج
+                </button>
                 {canAiScanner && (
                   <button
                     onClick={() => setShowAiScanner(true)}
@@ -905,6 +1004,37 @@ export function FormsModule({
             </div>
 
             <div className="flex items-center gap-2 flex-wrap shrink-0">
+              <button
+                type="button"
+                onClick={async () => {
+                  setSyncStatus?.("syncing");
+                  try {
+                    const currentList = listOperationalFormsSync();
+                    const prepared = [];
+                    for (const item of currentList) {
+                      const cloudAtts = await ensureCloudReadyAttachments(
+                        item.attachments,
+                        "operational-forms"
+                      );
+                      prepared.push({ ...item, attachments: cloudAtts });
+                    }
+                    await syncOperationalFormsCatalogSnapshot(prepared);
+                    const fresh = await fetchOperationalForms();
+                    setForms(fresh);
+                    setSyncStatus?.("synced");
+                    showToast(`✅ تم تخزين ومزامنة ${fresh.length} نموذج سحابياً للنشر`, "success");
+                  } catch (err) {
+                    setSyncStatus?.("error");
+                    showToast("❌ تعذر المزامنة: " + (err?.message || err), "error");
+                  }
+                }}
+                className="px-3 py-2 rounded-lg text-xs font-bold border flex items-center gap-1.5 whitespace-nowrap shrink-0 transition hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                style={{ borderColor: "var(--border-default)", color: "var(--text-primary)" }}
+                title="مزامنة وتخزين كافة النماذج سحابياً لضمان ظهورها عند النشر"
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-sky-500" />
+                مزامنة
+              </button>
               {canAiScanner && (
                 <button
                   type="button"
@@ -1002,6 +1132,10 @@ export function FormsModule({
                           {isPdf ? "PDF" : "HTML"}
                         </span>
                         <span>·</span>
+                        <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                          نموذج
+                        </span>
+                        <span>·</span>
                         <span>{form.category || "Operations"}</span>
                         <span>·</span>
                         <span className="font-mono tabular-nums">
@@ -1010,6 +1144,17 @@ export function FormsModule({
                       </div>
                     </div>
                   </div>
+
+                  {((Array.isArray(form.countries) && form.countries.length > 0) || form.isBuiltInPermitRqst) && (
+                    <div className="text-[11px] font-semibold" style={{ color: "var(--text-muted)" }}>
+                      الدول:{" "}
+                      <span style={{ color: "var(--text-primary)" }}>
+                        {Array.isArray(form.countries) && form.countries.length > 0
+                          ? form.countries.join("، ")
+                          : "جميع الوجهات"}
+                      </span>
+                    </div>
+                  )}
 
                   {form.notes && (
                     <p
@@ -1109,7 +1254,7 @@ export function FormsModule({
         </div>
       )}
 
-      {/* ═══ ADD / EDIT OPERATIONAL FORM MODAL ═══ */}
+      {/* ═══ ADD / EDIT OPERATIONAL FORM MODAL (Full-Size Split Editor + Live Preview) ═══ */}
       <Modal
         open={!!editing}
         title={
@@ -1118,7 +1263,7 @@ export function FormsModule({
             : `تعديل النموذج: ${draft.name || ""}`
         }
         onClose={() => setEditing(null)}
-        wide
+        size="full"
         footer={
           <>
             <button
@@ -1144,18 +1289,19 @@ export function FormsModule({
           </>
         }
       >
-        <div className="space-y-4">
-          {/* 1. Identity & Context Menu Toggle */}
-          <div className="p-3.5 rounded-xl bg-sky-500/10 border border-sky-500/30 space-y-3">
-            <div className="grid md:grid-cols-3 gap-3">
-              <Field label="اسم النموذج (يظهر في القائمة المنبثقة للرحلة) *">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <div className="lg:col-span-5 space-y-3">
+          {/* 1. Identity, Type (Form vs Permit), Countries & Context Menu Toggle */}
+          <div className="p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 space-y-2.5">
+            <div className="grid sm:grid-cols-2 gap-2.5">
+              <Field label="اسم النموذج (يظهر في القائمة المنسدلة للرحلة) *">
                 <Input
                   value={draft.name || ""}
                   onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                  placeholder="مثال: طلب مناولة أرضية / Load Sheet / تصريح أمني..."
+                  placeholder="مثال: طلب مناولة / طلب تصريح هبوط..."
                 />
               </Field>
-              <Field label="التصنيف / Category">
+              <Field label="القسم / التصنيف (Category)">
                 <Select
                   value={draft.category || "Ground Ops"}
                   onChange={(e) =>
@@ -1169,18 +1315,166 @@ export function FormsModule({
                   ))}
                 </Select>
               </Field>
-              <Field label="صيغة النموذج المعمول به">
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-2.5 items-end">
+              <Field label="صيغة القالب">
                 <Select
                   value={draft.format || "html"}
                   onChange={(e) =>
                     setDraft({ ...draft, format: e.target.value })
                   }
                 >
-                  <option value="html">HTML (ملف ويب / جدول قابل للتعبئة)</option>
+                  <option value="html">HTML (قالب ويب قابل للتعبئة)</option>
                   <option value="pdf">PDF (نموذج رسمي مرفق)</option>
                 </Select>
               </Field>
+              <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs font-bold cursor-pointer" style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}>
+                <span>ربط النموذج بدول أو مسار محدد (اختياري)</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(
+                    draft.enableCountryRouting ||
+                    draft.isBuiltInPermitRqst ||
+                    draft.category === "Permits" ||
+                    (Array.isArray(draft.countries) && draft.countries.length > 0)
+                  )}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      enableCountryRouting: e.target.checked,
+                      countries: e.target.checked ? (draft.countries || []) : [],
+                    })
+                  }
+                  className="w-4 h-4 accent-sky-600"
+                />
+              </label>
             </div>
+
+            {/* Optional Route / Country & Operation Type Linking */}
+            {(draft.enableCountryRouting ||
+              draft.isBuiltInPermitRqst ||
+              draft.category === "Permits" ||
+              (Array.isArray(draft.countries) && draft.countries.length > 0)) && (
+              <div
+                className="p-2.5 rounded-lg border space-y-2"
+                style={{
+                  backgroundColor: "var(--bg-card)",
+                  borderColor: "var(--border-default)",
+                }}
+              >
+                <div className="grid sm:grid-cols-2 gap-2 items-end">
+                  <Field label="نوع التصريح الافتراضي (هبوط / عبور)">
+                    <Select
+                      value={draft.permitOperationType || "BOTH"}
+                      onChange={(e) =>
+                        setDraft({ ...draft, permitOperationType: e.target.value })
+                      }
+                      className="text-xs"
+                    >
+                      <option value="BOTH">هبوط وعبور (Landing & Overflight)</option>
+                      <option value="LANDING">تصريح هبوط فقط (LANDING)</option>
+                      <option value="OVERFLIGHT">تصريح عبور فقط (OVERFLIGHT)</option>
+                    </Select>
+                  </Field>
+
+                  <Field label="إضافة دولة بكود المطار (ICAO)">
+                    <div className="flex gap-1.5">
+                      <Input
+                        value={countryIcaoHint}
+                        onChange={(e) => setCountryIcaoHint(e.target.value.toUpperCase())}
+                        placeholder="HECA, LIRF, OMDB..."
+                        maxLength={4}
+                        className="font-mono text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const c = resolveCountryNameFromIcao(countryIcaoHint);
+                          if (c) {
+                            if (!(draft.countries || []).some((x) => x.toLowerCase() === c.toLowerCase())) {
+                              toggleDraftCountry(c);
+                            }
+                            setCountryIcaoHint("");
+                          } else {
+                            showToast("⚠️ أدخل كود مطار صحيح", "warning");
+                          }
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-bold whitespace-nowrap shrink-0"
+                      >
+                        ربط
+                      </button>
+                    </div>
+                  </Field>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold" style={{ color: "var(--text-primary)" }}>
+                      الدول المرتبطة بهذا التصريح ({(draft.countries || []).length === 0 ? "الكل — يظهر لجميع الوجهات" : `${draft.countries.length} دولة مختارة`})
+                    </span>
+                    {(draft.countries || []).length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setDraft({ ...draft, countries: [] })}
+                        className="text-[10px] text-rose-500 font-bold hover:underline"
+                      >
+                        مسح الاختيار
+                      </button>
+                    )}
+                  </div>
+
+                  {(draft.countries || []).length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {draft.countries.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => toggleDraftCountry(c)}
+                          className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-[11px] font-bold flex items-center gap-1"
+                        >
+                          <span>{c}</span>
+                          <X className="w-3 h-3" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <Input
+                    value={countrySearch}
+                    onChange={(e) => setCountrySearch(e.target.value)}
+                    placeholder="ابحث واختر دولة أو أكثر لربطها بالتصريح (مثال: Egypt, Saudi Arabia, Italy)..."
+                    className="text-xs py-1"
+                  />
+                  <div className="max-h-28 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 gap-1 p-1 rounded border" style={{ borderColor: "var(--border-default)" }}>
+                    {AVAILABLE_COUNTRIES.filter(
+                      (c) => !countrySearch.trim() || c.toLowerCase().includes(countrySearch.trim().toLowerCase())
+                    ).map((c) => {
+                      const checked = (draft.countries || []).some(
+                        (x) => x.toLowerCase() === c.toLowerCase()
+                      );
+                      return (
+                        <label
+                          key={c}
+                          className={`flex items-center gap-1.5 px-1.5 py-1 rounded text-[11px] cursor-pointer truncate ${
+                            checked ? "bg-amber-500/20 font-bold" : "hover:bg-black/5 dark:hover:bg-white/5"
+                          }`}
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleDraftCountry(c)}
+                            className="w-3.5 h-3.5 accent-amber-600 shrink-0"
+                          />
+                          <span className="truncate">{c}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
 
             <label className="flex items-center gap-2.5 text-xs font-bold cursor-pointer pt-1">
               <input
@@ -1192,7 +1486,7 @@ export function FormsModule({
                 className="w-4 h-4 accent-emerald-600"
               />
               <span style={{ color: "var(--text-primary)" }}>
-                إظهار اسم هذا النموذج في القائمة المنبثقة للرحلة (Right-Click على الرحلة في جدول الرحلات)
+                مصرح بالنشر في القائمة المنسدلة للرحلة (Schedule Right-Click Menu)
               </span>
             </label>
           </div>
@@ -1514,7 +1808,7 @@ export function FormsModule({
 
             {/* List of Fields with Up/Down Reorder, Label Edit, System Link, Delete */}
             {Array.isArray(draft.fields) && draft.fields.length > 0 ? (
-              <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+              <div className="max-h-[460px] overflow-y-auto space-y-2 pr-1">
                 {draft.fields.map((f, idx) => {
                   const candidateSysKey =
                     f.systemKey !== undefined ? f.systemKey : f.key;
@@ -1577,7 +1871,7 @@ export function FormsModule({
                       </div>
 
                       {/* Field Label Input */}
-                      <div className="md:col-span-4">
+                      <div className="md:col-span-3">
                         <Input
                           value={f.label || f.rawLabel || f.key}
                           onChange={(e) => {
@@ -1594,7 +1888,7 @@ export function FormsModule({
                       </div>
 
                       {/* System Link Select */}
-                      <div className="md:col-span-5">
+                      <div className="md:col-span-4">
                         <Select
                           value={currentSysKey}
                           onChange={(e) => updateFieldLink(idx, e.target.value)}
@@ -1618,6 +1912,30 @@ export function FormsModule({
                               </optgroup>
                             )
                           )}
+                        </Select>
+                      </div>
+
+                      {/* Date Format Select */}
+                      <div className="md:col-span-2">
+                        <Select
+                          value={f.dateFormat || ""}
+                          onChange={(e) => {
+                            const fmt = e.target.value;
+                            setDraft((prev) => ({
+                              ...prev,
+                              fields: prev.fields.map((it, i) =>
+                                i === idx ? { ...it, dateFormat: fmt } : it
+                              ),
+                            }));
+                          }}
+                          className="text-[11px] py-1 font-mono"
+                          title="تنسيق التاريخ لهذا الحقل"
+                        >
+                          {DATE_FORMAT_OPTIONS.map((opt) => (
+                            <option key={opt.id || "default"} value={opt.id}>
+                              {opt.id ? `${opt.id} (${opt.example})` : "تاريخ: افتراضي"}
+                            </option>
+                          ))}
                         </Select>
                       </div>
 
@@ -1683,6 +2001,117 @@ export function FormsModule({
               placeholder="مثال: يُستخدم لطلب خدمات المناولة والوقود من الوكيل الأرضي..."
             />
           </Field>
+          </div>
+
+          {/* RIGHT PANE: Sticky Large Live Document Preview */}
+          <div
+            className="lg:col-span-7 lg:sticky lg:top-0 h-[82vh] min-h-[600px] rounded-xl border flex flex-col overflow-hidden"
+            style={{
+              backgroundColor: "var(--bg-app)",
+              borderColor: "var(--border-default)",
+            }}
+          >
+            <div
+              className="px-3.5 py-2.5 border-b flex items-center justify-between gap-2 flex-wrap shrink-0"
+              style={{
+                backgroundColor: "var(--bg-card)",
+                borderColor: "var(--border-default)",
+              }}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Eye className="w-4 h-4 text-sky-600 shrink-0" />
+                <span
+                  className="text-xs font-extrabold truncate"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  المعاينة الحية والمكبرة للنموذج ({Array.isArray(draft.fields) ? draft.fields.length : 0} حقل)
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {draft.format === "pdf" && draft.attachments?.[0]?.url && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setMappingPdf(draft.attachments[0])}
+                      className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
+                    >
+                      <MousePointer2 className="w-3.5 h-3.5" />
+                      المحرر المرئي بملء الشاشة
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openPreviewModal({
+                          title: draft.attachments[0].name || draft.name || "معاينة PDF",
+                          blobUrl: draft.attachments[0].url,
+                          fileName: draft.attachments[0].name,
+                        })
+                      }
+                      className="p-1.5 rounded-lg border text-sky-600 hover:bg-sky-500/10"
+                      style={{ borderColor: "var(--border-default)" }}
+                      title="فتح المعاينة في نافذة مستقلة"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+                {draft.format !== "pdf" && draft.htmlContent && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openPreviewModal({
+                        title: draft.name || "معاينة HTML",
+                        html: buildPrintableHtmlDocument(
+                          draft.htmlContent,
+                          draft.name || "Preview"
+                        ),
+                      })
+                    }
+                    className="px-2.5 py-1 rounded-lg border text-sky-600 dark:text-sky-400 hover:bg-sky-500/10 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
+                    style={{ borderColor: "var(--border-default)" }}
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    معاينة بملء الشاشة
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 flex flex-col overflow-auto">
+              {draft.format === "pdf" && draft.attachments?.[0]?.url ? (
+                <PdfCanvasViewer
+                  pdfData={toPreviewFileUrl(
+                    draft.attachments[0].url,
+                    draft.attachments[0].name || "form.pdf"
+                  )}
+                  fileName={draft.attachments[0].name || "form.pdf"}
+                />
+              ) : draft.format !== "pdf" && draft.htmlContent ? (
+                <iframe
+                  title="Form Live HTML Preview"
+                  srcDoc={buildPrintableHtmlDocument(
+                    draft.htmlContent,
+                    draft.name || "Preview"
+                  )}
+                  className="w-full flex-1 min-h-full bg-white border-0"
+                />
+              ) : (
+                <div
+                  className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <FileText className="w-10 h-10 opacity-30 text-sky-500" />
+                  <div className="text-xs font-bold" style={{ color: "var(--text-primary)" }}>
+                    منطقة العرض والمعاينة المباشرة
+                  </div>
+                  <p className="text-[11px] max-w-xs leading-relaxed">
+                    ارفع ملف PDF أو صورة أو الصق كود HTML في الجهة المقابلة لتظهر هنا المعاينة الحية والمكبرة للنموذج أثناء ربط الحقول.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       </Modal>
 

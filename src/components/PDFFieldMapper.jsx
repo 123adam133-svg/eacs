@@ -33,7 +33,14 @@ import {
   ChevronDown,
   Search,
   Maximize2,
+  Minimize2,
   Layers,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pin,
 } from "lucide-react";
 import { Input } from "./ui/Input";
 import { Select } from "./ui/Select";
@@ -42,6 +49,7 @@ import {
   extractPDFFormFields,
 } from "../utils/pdfFiller";
 import { PERMIT_FIELD_CATALOG } from "../config/permitCatalog";
+import { DATE_FORMAT_OPTIONS, formatDateWithPreset } from "../utils/dateFormatPresets";
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 
 if (typeof window !== "undefined") {
@@ -173,14 +181,22 @@ const SAMPLE_VALUES_CATALOG = {
 
 export function getSampleValueForField(field) {
   if (!field) return "";
+  if (field.isStaticText || (field.staticText !== undefined && String(field.staticText) !== "")) {
+    return String(field.staticText ?? "");
+  }
   const k = field.systemKey || field.key || "";
+  let val = "";
   if (SAMPLE_VALUES_CATALOG[k]) {
-    return SAMPLE_VALUES_CATALOG[k];
+    val = SAMPLE_VALUES_CATALOG[k];
+  } else if (field.label && field.label !== field.key) {
+    val = field.label;
+  } else {
+    val = field.key || "بيانات المعاينة";
   }
-  if (field.label && field.label !== field.key) {
-    return field.label;
+  if (field.dateFormat && val) {
+    val = formatDateWithPreset(val, field.dateFormat);
   }
-  return field.key || "بيانات المعاينة";
+  return val;
 }
 
 export function PDFFieldMapper({
@@ -196,6 +212,8 @@ export function PDFFieldMapper({
   const [selectedPresetKey, setSelectedPresetKey] = useState("flightNo");
   const [customKey, setCustomKey] = useState("");
   const [customLabel, setCustomLabel] = useState("");
+  const [staticTextValue, setStaticTextValue] = useState("");
+  const [staticTextLabel, setStaticTextLabel] = useState("");
   const [fontSize, setFontSize] = useState(11);
   const [bold, setBold] = useState(true);
   const [align, setAlign] = useState("center"); // "center" | "left" | "right"
@@ -208,6 +226,12 @@ export function PDFFieldMapper({
   const [currentPage, setCurrentPage] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [pageSize, setPageSize] = useState({ width: 0, height: 0 });
+  const [pdfBaseSize, setPdfBaseSize] = useState({ width: 595, height: 842 });
+  const [manualScale, setManualScale] = useState(1.65);
+  const [fitWidthMode, setFitWidthMode] = useState(true);
+  const [displayZoomPct, setDisplayZoomPct] = useState(165);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [pdfDoc, setPdfDoc] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -222,6 +246,7 @@ export function PDFFieldMapper({
 
   const canvasRef = useRef(null);
   const canvasContainerRef = useRef(null);
+  const renderTaskRef = useRef(null);
 
   const [fieldSearch, setFieldSearch] = useState("");
   const [activeCategory, setActiveCategory] = useState("all");
@@ -284,8 +309,10 @@ export function PDFFieldMapper({
   }, [activeCategory, fieldSearch]);
 
   const addBoxAtCenter = () => {
-    const centerX = Math.round(595 / 2 - 70);
-    const centerY = Math.round(842 / 2 - 12);
+    const baseW = pdfBaseSize.width || 595;
+    const baseH = pdfBaseSize.height || 842;
+    const centerX = Math.round(baseW / 2 - 70);
+    const centerY = Math.round(baseH / 2 - 12);
     commitBoxField(centerX, centerY, 140, 24);
   };
 
@@ -338,8 +365,6 @@ export function PDFFieldMapper({
           return pdf;
         });
         setTotalPages(pdf.numPages);
-        await renderPage(pdf, 0);
-        setPdfRendered(true);
         setLoading(false);
       } catch (err) {
         console.error("PDF load error:", err);
@@ -358,65 +383,121 @@ export function PDFFieldMapper({
   // Clean up pdfDoc on unmount
   useEffect(() => {
     return () => {
+      if (renderTaskRef.current) {
+        try { renderTaskRef.current.cancel(); } catch {}
+      }
       if (pdfDoc) {
         try { pdfDoc.destroy(); } catch {}
       }
     };
   }, [pdfDoc]);
 
-  const renderPage = async (pdf, pageNum) => {
+  const renderPage = useCallback(async (pdf, pageNum) => {
+    if (!pdf) return;
+    if (renderTaskRef.current) {
+      try { renderTaskRef.current.cancel(); } catch {}
+      renderTaskRef.current = null;
+    }
+
     const page = await pdf.getPage(pageNum + 1);
-    const viewport = page.getViewport({ scale: 1.35 });
+    const baseVp = page.getViewport({ scale: 1 });
+    setPdfBaseSize({ width: baseVp.width, height: baseVp.height });
+
+    let targetScale = manualScale;
+    if (fitWidthMode && canvasContainerRef.current) {
+      const availW = canvasContainerRef.current.clientWidth;
+      if (availW > 140) {
+        targetScale = Math.max(1.0, Math.min(2.6, (availW - 48) / baseVp.width));
+      }
+    }
+    setDisplayZoomPct(Math.round(targetScale * 100));
+
+    const dpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2.5);
+    const cssViewport = page.getViewport({ scale: targetScale });
+    const renderViewport = page.getViewport({ scale: targetScale * dpr });
     const canvas = canvasRef.current;
     if (!canvas) return;
     const context = canvas.getContext("2d");
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    setPageSize({ width: viewport.width, height: viewport.height });
-    await page.render({ canvasContext: context, viewport }).promise;
-  };
+    canvas.width = Math.round(renderViewport.width);
+    canvas.height = Math.round(renderViewport.height);
+    canvas.style.width = `${Math.round(cssViewport.width)}px`;
+    canvas.style.height = `${Math.round(cssViewport.height)}px`;
+    setPageSize({ width: cssViewport.width, height: cssViewport.height });
 
-  const changePage = async (delta) => {
+    const task = page.render({ canvasContext: context, viewport: renderViewport });
+    renderTaskRef.current = task;
+    try {
+      await task.promise;
+      setPdfRendered(true);
+    } catch (err) {
+      if (err?.name !== "RenderingCancelledException") {
+        console.error("PDF render error:", err);
+      }
+    }
+  }, [fitWidthMode, manualScale]);
+
+  useEffect(() => {
+    if (!pdfDoc) return;
+    renderPage(pdfDoc, currentPage);
+  }, [pdfDoc, currentPage, renderPage, sidebarOpen]);
+
+  const changePage = (delta) => {
     const newPage = currentPage + delta;
     if (newPage < 0 || newPage >= totalPages || !pdfDoc) return;
     setCurrentPage(newPage);
     setSelectedIdx(null);
-    await renderPage(pdfDoc, newPage);
   };
 
-  // Convert mouse event coordinates on canvas container to PDF points (595x842)
+  // Convert mouse event coordinates on canvas container to PDF points
   const getPdfCoordinatesFromEvent = useCallback(
     (e) => {
       if (!canvasRef.current || !pageSize.width || !pageSize.height) {
         return { x: 0, yFromTop: 0 };
       }
+      const baseW = pdfBaseSize.width || 595;
+      const baseH = pdfBaseSize.height || 842;
       const rect = canvasRef.current.getBoundingClientRect();
       const domX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
       const domY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
 
-      const ptX = (domX / rect.width) * 595;
-      const ptYFromTop = (domY / rect.height) * 842;
+      const ptX = (domX / rect.width) * baseW;
+      const ptYFromTop = (domY / rect.height) * baseH;
       return { x: ptX, yFromTop: ptYFromTop };
     },
-    [pageSize]
+    [pageSize, pdfBaseSize]
   );
 
   // Commit a newly drawn or clicked rectangle
   const commitBoxField = useCallback(
     (leftPt, topPt, widthPt, heightPt) => {
+      const baseW = pdfBaseSize.width || 595;
+      const baseH = pdfBaseSize.height || 842;
       const finalWidth = Math.max(25, Math.round(widthPt));
       const finalHeight = Math.max(12, Math.round(heightPt));
-      const finalLeft = Math.max(0, Math.min(595 - finalWidth, Math.round(leftPt)));
-      const finalTop = Math.max(0, Math.min(842 - finalHeight, Math.round(topPt)));
+      const finalLeft = Math.max(0, Math.min(baseW - finalWidth, Math.round(leftPt)));
+      const finalTop = Math.max(0, Math.min(baseH - finalHeight, Math.round(topPt)));
 
       // Bottom-up PDF Y coordinate:
-      const pdfY = 842 - (finalTop + finalHeight);
+      const pdfY = Math.round(baseH - (finalTop + finalHeight));
 
       let baseSysKey = selectedPresetKey;
       let labelToUse = "";
       let autoFlag = true;
+      let isStaticField = false;
+      let staticTxt = undefined;
 
-      if (selectedPresetKey === "__custom__") {
+      if (selectedPresetKey === "__static_text__") {
+        const cleanStatic = staticTextValue.trim();
+        if (!cleanStatic) {
+          setError("⚠️ أدخل النص الثابت الدائم أولاً في القائمة الجانبية");
+          return;
+        }
+        baseSysKey = `staticText_${Date.now()}_${fields.length + 1}`;
+        labelToUse = staticTextLabel.trim() || `نص دائم: ${cleanStatic.slice(0, 24)}`;
+        autoFlag = true;
+        isStaticField = true;
+        staticTxt = cleanStatic;
+      } else if (selectedPresetKey === "__custom__") {
         const cleanKey = customKey.trim().replace(/\s+/g, "_");
         if (!cleanKey) {
           setError("⚠️ أدخل اسم الحقل اليدوي المخصص أولاً في القائمة الجانبية");
@@ -431,9 +512,11 @@ export function PDFFieldMapper({
         autoFlag = cat ? cat.auto : false;
       }
 
-      const existingCount = fields.filter(
-        (f) => f.systemKey === baseSysKey || f.key === baseSysKey
-      ).length;
+      const existingCount = isStaticField
+        ? 0
+        : fields.filter(
+            (f) => f.systemKey === baseSysKey || f.key === baseSysKey
+          ).length;
 
       const keyToUse =
         existingCount > 0
@@ -442,12 +525,13 @@ export function PDFFieldMapper({
 
       const newFieldObj = {
         key: keyToUse,
-        systemKey: baseSysKey,
+        systemKey: isStaticField ? "staticText" : baseSysKey,
         label:
           existingCount > 0
             ? `${labelToUse} (موقع ${existingCount + 1})`
             : labelToUse,
         auto: autoFlag,
+        ...(isStaticField ? { isStaticText: true, staticText: staticTxt } : {}),
         x: finalLeft,
         y: pdfY,
         width: finalWidth,
@@ -459,6 +543,8 @@ export function PDFFieldMapper({
         align,
         valign,
         coordOrigin: "bottom",
+        coordBaseWidth: Math.round(baseW),
+        coordBaseHeight: Math.round(baseH),
       };
 
       const nextFields = [...fields, newFieldObj];
@@ -467,7 +553,7 @@ export function PDFFieldMapper({
       setError("");
 
       // Advance to next preset key if standard
-      if (selectedPresetKey !== "__custom__") {
+      if (selectedPresetKey !== "__custom__" && selectedPresetKey !== "__static_text__") {
         const currCatIdx = PERMIT_FIELD_CATALOG.findIndex(
           (c) => c.key === selectedPresetKey
         );
@@ -481,11 +567,14 @@ export function PDFFieldMapper({
       selectedPresetKey,
       customKey,
       customLabel,
+      staticTextValue,
+      staticTextLabel,
       currentPage,
       fontSize,
       bold,
       align,
       valign,
+      pdfBaseSize,
     ]
   );
 
@@ -526,8 +615,10 @@ export function PDFFieldMapper({
       if (dragAction) {
         const rect = canvasRef.current?.getBoundingClientRect();
         if (!rect) return;
-        const scaleX = 595 / rect.width;
-        const scaleY = 842 / rect.height;
+        const baseW = pdfBaseSize.width || 595;
+        const baseH = pdfBaseSize.height || 842;
+        const scaleX = baseW / rect.width;
+        const scaleY = baseH / rect.height;
 
         const deltaPtX = (e.clientX - dragAction.startMouseX) * scaleX;
         const deltaPtY = (e.clientY - dragAction.startMouseY) * scaleY;
@@ -540,13 +631,17 @@ export function PDFFieldMapper({
 
             const startHeight = start.height || 22;
             const startWidth = start.width || start.maxWidth || 120;
-            // start.y is bottom-up coordinate: topFromBottom = start.y + startHeight
-            // In top-down deltaPtY: dragging down increases topFromTop -> decreases topFromBottom
 
             if (dragAction.type === "move") {
-              const newLeft = Math.max(0, Math.min(595 - startWidth, Math.round(start.x + deltaPtX)));
-              const newBottomY = Math.max(0, Math.min(842 - startHeight, Math.round(start.y - deltaPtY)));
-              return { ...f, x: newLeft, y: newBottomY };
+              const newLeft = Math.max(0, Math.min(baseW - startWidth, Math.round(start.x + deltaPtX)));
+              const newBottomY = Math.max(0, Math.min(baseH - startHeight, Math.round(start.y - deltaPtY)));
+              return {
+                ...f,
+                x: newLeft,
+                y: newBottomY,
+                coordBaseWidth: Math.round(baseW),
+                coordBaseHeight: Math.round(baseH),
+              };
             }
 
             // Handle individual resize anchor points
@@ -558,7 +653,7 @@ export function PDFFieldMapper({
 
             if (h.includes("e")) {
               newWidth = Math.max(20, Math.round(startWidth + deltaPtX));
-              newWidth = Math.min(595 - newX, newWidth);
+              newWidth = Math.min(baseW - newX, newWidth);
             }
             if (h.includes("w")) {
               const maxDelta = startWidth - 20;
@@ -567,12 +662,10 @@ export function PDFFieldMapper({
               newWidth = Math.max(20, Math.round(startWidth - appliedDelta));
             }
             if (h.includes("s")) {
-              // Dragging bottom edge downward: deltaPtY > 0 -> height increases, bottom-up y decreases
               newHeight = Math.max(12, Math.round(startHeight + deltaPtY));
               newBottomY = Math.max(0, Math.round(start.y - deltaPtY));
             }
             if (h.includes("n")) {
-              // Dragging top edge upward: deltaPtY < 0 -> height increases, bottom-up y stays unchanged
               newHeight = Math.max(12, Math.round(startHeight - deltaPtY));
             }
 
@@ -583,6 +676,8 @@ export function PDFFieldMapper({
               width: newWidth,
               maxWidth: newWidth,
               height: newHeight,
+              coordBaseWidth: Math.round(baseW),
+              coordBaseHeight: Math.round(baseH),
             };
           })
         );
@@ -622,7 +717,7 @@ export function PDFFieldMapper({
       window.removeEventListener("mousemove", handleWindowMouseMove);
       window.removeEventListener("mouseup", handleWindowMouseUp);
     };
-  }, [isDrawing, drawStart, dragAction, getPdfCoordinatesFromEvent, commitBoxField]);
+  }, [isDrawing, drawStart, dragAction, getPdfCoordinatesFromEvent, commitBoxField, pdfBaseSize]);
 
   // Start Move Drag
   const handleBoxMouseDown = (idx, e) => {
@@ -662,11 +757,13 @@ export function PDFFieldMapper({
   // Nudge Selected Field Position
   const nudgeField = (dx, dy) => {
     if (selectedIdx === null || !fields[selectedIdx]) return;
+    const baseW = pdfBaseSize.width || 595;
+    const baseH = pdfBaseSize.height || 842;
     setFields((prev) =>
       prev.map((f, i) => {
         if (i !== selectedIdx) return f;
-        const newX = Math.max(0, Math.min(595 - (f.width || 120), (f.x || 0) + dx));
-        const newY = Math.max(0, Math.min(842 - (f.height || 22), (f.y || 0) + dy));
+        const newX = Math.max(0, Math.min(baseW - (f.width || 120), (f.x || 0) + dx));
+        const newY = Math.max(0, Math.min(baseH - (f.height || 22), (f.y || 0) + dy));
         return { ...f, x: newX, y: newY };
       })
     );
@@ -675,11 +772,12 @@ export function PDFFieldMapper({
   // Adjust Box Width
   const adjustFieldWidth = (delta) => {
     if (selectedIdx === null || !fields[selectedIdx]) return;
+    const baseW = pdfBaseSize.width || 595;
     setFields((prev) =>
       prev.map((f, i) => {
         if (i !== selectedIdx) return f;
         const curW = Number(f.width || f.maxWidth || 120);
-        const nextW = Math.max(25, Math.min(595 - f.x, curW + delta));
+        const nextW = Math.max(25, Math.min(baseW - f.x, curW + delta));
         return { ...f, width: nextW, maxWidth: nextW };
       })
     );
@@ -688,26 +786,29 @@ export function PDFFieldMapper({
   // Adjust Box Height
   const adjustFieldHeight = (delta) => {
     if (selectedIdx === null || !fields[selectedIdx]) return;
+    const baseH = pdfBaseSize.height || 842;
     setFields((prev) =>
       prev.map((f, i) => {
         if (i !== selectedIdx) return f;
         const curH = Number(f.height || 22);
-        const nextH = Math.max(12, Math.min(842 - f.y, curH + delta));
+        const nextH = Math.max(12, Math.min(baseH - f.y, curH + delta));
         return { ...f, height: nextH };
       })
     );
   };
 
-  // Update Font Size
+  // Update Font Size (arbitrary scaling up to 96pt)
   const updateSelectedFontSize = (deltaOrVal) => {
     if (selectedIdx === null || !fields[selectedIdx]) return;
     setFields((prev) =>
       prev.map((f, i) => {
         if (i !== selectedIdx) return f;
-        const nextSize =
-          typeof deltaOrVal === "number" && deltaOrVal > 0 && deltaOrVal <= 36
-            ? deltaOrVal
-            : Math.max(6, Math.min(36, (f.fontSize || 11) + deltaOrVal));
+        let nextSize;
+        if (typeof deltaOrVal === "number" && deltaOrVal >= 4 && deltaOrVal <= 96) {
+          nextSize = deltaOrVal;
+        } else {
+          nextSize = Math.max(4, Math.min(96, (Number(f.fontSize) || 11) + deltaOrVal));
+        }
         setFontSize(nextSize);
         return { ...f, fontSize: nextSize };
       })
@@ -745,6 +846,14 @@ export function PDFFieldMapper({
     );
   };
 
+  // Change Date Format
+  const updateSelectedDateFormat = (newFmt) => {
+    if (selectedIdx === null || !fields[selectedIdx]) return;
+    setFields((prev) =>
+      prev.map((f, i) => (i === selectedIdx ? { ...f, dateFormat: newFmt } : f))
+    );
+  };
+
   // Duplicate Selected Field
   const duplicateSelectedField = () => {
     if (selectedIdx === null || !fields[selectedIdx]) return;
@@ -756,14 +865,17 @@ export function PDFFieldMapper({
     const sameCount = fields.filter((f) => f.systemKey === sysKey || f.key === sysKey).length;
     const newLabel = `${String(cur.label).replace(/\(موقع \d+\)/, "").trim()} (موقع ${sameCount + 1})`;
 
+    const baseW = pdfBaseSize.width || 595;
     const dup = {
       ...cur,
       key: newKey,
       systemKey: sysKey,
       label: newLabel,
-      x: Math.min(580 - (cur.width || 120), cur.x + 12),
+      x: Math.max(0, Math.min(baseW - (cur.width || 120) - 10, cur.x + 12)),
       y: Math.max(10, cur.y - 15),
       page: currentPage,
+      coordBaseWidth: cur.coordBaseWidth || Math.round(baseW),
+      coordBaseHeight: cur.coordBaseHeight || Math.round(pdfBaseSize.height || 842),
     };
 
     const next = [...fields, dup];
@@ -801,9 +913,26 @@ export function PDFFieldMapper({
 
   const selectedField = selectedIdx !== null ? fields[selectedIdx] : null;
 
+  const mapperRootRef = useRef(null);
+
+  const toggleFullscreenMode = () => {
+    setIsFullscreen((prev) => {
+      const next = !prev;
+      try {
+        if (next && !document.fullscreenElement && mapperRootRef.current?.requestFullscreen) {
+          mapperRootRef.current.requestFullscreen().catch(() => {});
+        } else if (!next && document.fullscreenElement && document.exitFullscreen) {
+          document.exitFullscreen().catch(() => {});
+        }
+      } catch {}
+      return next;
+    });
+  };
+
   return (
     <div
-      className="fixed inset-0 z-[95] w-screen h-screen flex flex-col overflow-hidden"
+      ref={mapperRootRef}
+      className={`fixed inset-0 ${isFullscreen ? "z-[250]" : "z-[95]"} w-screen h-screen flex flex-col overflow-hidden`}
       style={{ backgroundColor: "rgba(10, 15, 29, 0.95)" }}
       onClick={onClose}
     >
@@ -817,52 +946,76 @@ export function PDFFieldMapper({
       >
         {/* ═══ HEADER ═══ */}
         <div
-          className="flex justify-between items-center px-4 py-2.5 border-b"
+          className={`flex justify-between items-center px-3 ${isFullscreen ? "py-1.5" : "py-2"} border-b`}
           style={{ borderColor: "var(--border-default)" }}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <div
-              className="w-8 h-8 rounded-xl flex items-center justify-center text-white shrink-0"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0"
               style={{ background: "var(--brand-gradient)" }}
             >
-              <Square className="w-4 h-4" />
+              <Square className="w-3.5 h-3.5" />
             </div>
             <div className="min-w-0">
               <h2
-                className="text-sm md:text-base font-bold truncate flex items-center gap-2"
+                className="text-xs md:text-sm font-bold truncate"
                 style={{ color: "var(--text-primary)" }}
               >
-                <span>تحديد مواضع حقول النموذج وضبط الخط (Visual Field Box Mapper)</span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 font-bold border border-emerald-500/30 flex items-center gap-1">
-                  <Maximize2 className="w-2.5 h-2.5" /> شاشة كاملة
-                </span>
+                تحديد مواضع حقول النموذج وضبط الخط والتاريخ (Visual Field Box Mapper)
               </h2>
-              <p
-                className="text-xs truncate"
-                style={{ color: "var(--text-muted)" }}
-              >
-                اسحب بالماوس لرسم مربع على كامل الخانة، وستظهر الكتابة في وسط المربع المحدد تماماً بالخط والمعاينة المعينة
-              </p>
+              {!isFullscreen && (
+                <p
+                  className="text-[11px] truncate"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  اسحب بالماوس لرسم مربع على كامل الخانة، وستظهر الكتابة في وسط المربع المحدد تماماً بالخط والمعاينة المعينة
+                </p>
+              )}
             </div>
           </div>
 
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-xl border transition hover:opacity-80"
-            style={{
-              borderColor: "var(--border-default)",
-              color: "var(--text-muted)",
-            }}
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleFullscreenMode}
+              className="p-1.5 rounded-xl border transition hover:opacity-80 flex items-center gap-1 text-xs cursor-pointer"
+              style={{
+                borderColor: "var(--border-default)",
+                color: "var(--text-muted)",
+              }}
+              title={isFullscreen ? "استعادة الحجم الطبيعي" : "شاشة كاملة (Fullscreen)"}
+            >
+              {isFullscreen ? (
+                <>
+                  <Minimize2 className="w-4 h-4 text-purple-400" />
+                  <span className="hidden sm:inline text-[11px] font-bold">تصغير</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="w-4 h-4 text-sky-400" />
+                  <span className="hidden sm:inline text-[11px] font-bold">ملء الشاشة</span>
+                </>
+              )}
+            </button>
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-xl border transition hover:opacity-80 cursor-pointer"
+              style={{
+                borderColor: "var(--border-default)",
+                color: "var(--text-muted)",
+              }}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* ═══ WORKSPACE BODY ═══ */}
         <div className="flex-1 overflow-hidden flex flex-col md:flex-row">
-          {/* LEFT / SIDEBAR CONTROLS */}
+          {/* LEFT / SIDEBAR CONTROLS (Full-Screen Compact Ergonomic Panel) */}
+          {sidebarOpen && (
           <div
-            className="w-full md:w-[420px] p-3.5 border-b md:border-b-0 md:border-e overflow-y-auto space-y-3.5 shrink-0"
+            className="w-full md:w-[228px] p-1.5 border-b md:border-b-0 md:border-e overflow-y-auto space-y-1.5 shrink-0 max-h-[38vh] md:max-h-none text-[11px]"
             style={{
               borderColor: "var(--border-default)",
               backgroundColor: "var(--bg-card)",
@@ -870,7 +1023,7 @@ export function PDFFieldMapper({
           >
             {/* Tool Mode Selector */}
             <div
-              className="p-1 rounded-xl border flex gap-1 text-xs font-bold"
+              className="p-0.5 rounded-lg border flex gap-1 text-[11px] font-bold"
               style={{
                 backgroundColor: "var(--bg-app)",
                 borderColor: "var(--border-default)",
@@ -879,90 +1032,116 @@ export function PDFFieldMapper({
               <button
                 type="button"
                 onClick={() => setToolMode("draw")}
-                className={`flex-1 py-1.5 px-2 rounded-lg flex items-center justify-center gap-1.5 transition ${
+                className={`flex-1 py-1 px-1.5 rounded-md flex items-center justify-center gap-1 transition ${
                   toolMode === "draw"
                     ? "bg-sky-600 text-white shadow-xs"
                     : "text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
                 }`}
               >
-                <Square className="w-3.5 h-3.5" />
-                رسم مربع جديد (Draw)
+                <Square className="w-3 h-3" />
+                <span>رسم (Draw)</span>
               </button>
               <button
                 type="button"
                 onClick={() => setToolMode("select")}
-                className={`flex-1 py-1.5 px-2 rounded-lg flex items-center justify-center gap-1.5 transition ${
+                className={`flex-1 py-1 px-1.5 rounded-md flex items-center justify-center gap-1 transition ${
                   toolMode === "select"
                     ? "bg-purple-600 text-white shadow-xs"
                     : "text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
                 }`}
               >
-                <MousePointer2 className="w-3.5 h-3.5" />
-                تحريك وضبط المربع
+                <MousePointer2 className="w-3 h-3" />
+                <span>تحريك (Move)</span>
               </button>
             </div>
 
-            {/* Field Preset Selector with Categories & Instant Search */}
-            <div className="p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 space-y-2.5">
-              <div className="flex items-center justify-between">
+            {/* Compact Field Preset + Permanent Static Text Selector */}
+            <div className="p-2 rounded-lg bg-sky-500/10 border border-sky-500/30 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
                 <span
-                  className="text-xs font-bold flex items-center gap-1.5"
+                  className="text-[11px] font-bold flex items-center gap-1 truncate"
                   style={{ color: "var(--text-primary)" }}
                 >
-                  <Layers className="w-3.5 h-3.5 text-sky-500" />
-                  المعلومة المُراد تحديد مربعها:
+                  <Layers className="w-3 h-3 text-sky-500 shrink-0" />
+                  <span>حقل النموذج</span>
+                  <span className="font-mono text-[10px] text-sky-600 dark:text-sky-400">
+                    ({filteredCatalog.length})
+                  </span>
                 </span>
-                <span className="text-[10px] font-mono text-sky-600 dark:text-sky-400 font-bold">
-                  {filteredCatalog.length} حقل متاح
-                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedPresetKey((prev) =>
+                      prev === "__static_text__"
+                        ? filteredCatalog[0]?.key || "flightNo"
+                        : "__static_text__"
+                    )
+                  }
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold flex items-center gap-1 border transition shrink-0 ${
+                    selectedPresetKey === "__static_text__"
+                      ? "bg-indigo-600 text-white border-indigo-600"
+                      : "bg-white/80 dark:bg-slate-800 text-indigo-600 dark:text-indigo-300 border-indigo-400/50 hover:bg-indigo-50"
+                  }`}
+                  title="إضافة نص ثابت دائم يُطبع في كل النماذج"
+                >
+                  <Pin className="w-2.5 h-2.5" />
+                  <span>نص دائم</span>
+                </button>
               </div>
 
               {/* Instant Search Bar */}
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-2.5 text-slate-400" />
-                <input
-                  type="text"
-                  value={fieldSearch}
-                  onChange={(e) => setFieldSearch(e.target.value)}
-                  placeholder="بحث سريع (PAX, FERRY, Route, Crew...)..."
-                  className="w-full ps-8 pe-7 py-1.5 text-xs rounded-lg border outline-none bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600 focus:border-sky-500"
-                />
-                {fieldSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setFieldSearch("")}
-                    className="absolute top-1/2 -translate-y-1/2 end-2 text-slate-400 hover:text-slate-600"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
+              {selectedPresetKey !== "__static_text__" && (
+                <>
+                  <div className="relative">
+                    <Search className="w-3 h-3 absolute top-1/2 -translate-y-1/2 start-2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={fieldSearch}
+                      onChange={(e) => setFieldSearch(e.target.value)}
+                      placeholder="بحث (PAX, Route, Crew...)"
+                      className="w-full ps-6 pe-6 py-1 text-[11px] rounded border outline-none bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600 focus:border-sky-500"
+                    />
+                    {fieldSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setFieldSearch("")}
+                        className="absolute top-1/2 -translate-y-1/2 end-1.5 text-slate-400 hover:text-slate-600"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
 
-              {/* Category Filter Pills */}
-              <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto pt-0.5">
-                {CATEGORIES.map((cat) => (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setActiveCategory(cat.id)}
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition border ${
-                      activeCategory === cat.id
-                        ? "bg-sky-600 text-white border-sky-600 shadow-xs"
-                        : "bg-white/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-sky-50 dark:hover:bg-slate-700"
-                    }`}
-                  >
-                    {cat.label}
-                  </button>
-                ))}
-              </div>
+                  {/* Category Filter Strip */}
+                  <div className="flex flex-wrap gap-0.5 max-h-14 overflow-y-auto">
+                    {CATEGORIES.map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setActiveCategory(cat.id)}
+                        className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold transition border ${
+                          activeCategory === cat.id
+                            ? "bg-sky-600 text-white border-sky-600"
+                            : "bg-white/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700"
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
 
-              {/* Main Field Dropdown + Direct Add to Center Button */}
-              <div className="flex items-center gap-1.5">
+              {/* Main Field Dropdown + Add */}
+              <div className="flex items-center gap-1">
                 <Select
                   value={selectedPresetKey}
                   onChange={(e) => setSelectedPresetKey(e.target.value)}
-                  className="text-xs flex-1"
+                  className="text-[11px] flex-1 !py-1"
                 >
+                  <option value="__static_text__">
+                    📌 نص تكست دائم (Static Text)
+                  </option>
                   {filteredCatalog.map((it) => (
                     <option key={it.key} value={it.key}>
                       {it.auto ? "⚡ " : "✍️ "}
@@ -970,29 +1149,49 @@ export function PDFFieldMapper({
                     </option>
                   ))}
                   <option value="__custom__">
-                    ➕ حقل يدوي مخصص آخر (Custom Field)...
+                    ➕ حقل يدوي مخصص (Custom)
                   </option>
                 </Select>
                 <button
                   type="button"
                   onClick={addBoxAtCenter}
-                  className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold whitespace-nowrap shadow-xs flex items-center gap-1 transition"
+                  className="px-2 py-1 rounded bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold whitespace-nowrap flex items-center gap-0.5 transition shrink-0"
                   title="إضافة مربع الحقل إلى مركز الصفحة مباشرة"
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-3 h-3" />
                   <span>إضافة</span>
                 </button>
               </div>
 
-              {/* Quick Preset Chips for Faster Tap */}
-              {filteredCatalog.length > 0 && (
-                <div className="flex flex-wrap gap-1 max-h-16 overflow-y-auto pt-1 border-t border-sky-500/20">
+              {/* Permanent Static Text Inputs */}
+              {selectedPresetKey === "__static_text__" && (
+                <div className="space-y-1 pt-0.5 p-1.5 rounded bg-indigo-500/10 border border-indigo-500/30">
+                  <input
+                    type="text"
+                    value={staticTextValue}
+                    onChange={(e) => setStaticTextValue(e.target.value)}
+                    placeholder="اكتب النص الثابت الدائم (مثال: COMMERCIAL PAX)"
+                    className="w-full px-2 py-1 text-[11px] rounded border bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border-indigo-400/50 focus:outline-none focus:border-indigo-500 font-bold"
+                  />
+                  <input
+                    type="text"
+                    value={staticTextLabel}
+                    onChange={(e) => setStaticTextLabel(e.target.value)}
+                    placeholder="وصف مختصر بالقائمة (اختياري)"
+                    className="w-full px-2 py-0.5 text-[10px] rounded border bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700"
+                  />
+                </div>
+              )}
+
+              {/* Quick Preset Chips */}
+              {selectedPresetKey !== "__static_text__" && filteredCatalog.length > 0 && (
+                <div className="flex flex-wrap gap-0.5 max-h-12 overflow-y-auto pt-0.5 border-t border-sky-500/20">
                   {filteredCatalog.slice(0, 8).map((it) => (
                     <button
                       key={it.key}
                       type="button"
                       onClick={() => setSelectedPresetKey(it.key)}
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono transition border truncate max-w-[130px] ${
+                      className={`px-1 py-0.5 rounded text-[9.5px] font-mono transition border truncate max-w-[95px] ${
                         selectedPresetKey === it.key
                           ? "bg-purple-600 text-white border-purple-600 font-bold"
                           : "bg-white/90 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:border-sky-400"
@@ -1006,380 +1205,362 @@ export function PDFFieldMapper({
               )}
 
               {selectedPresetKey === "__custom__" && (
-                <div className="space-y-1.5 pt-1">
+                <div className="space-y-1 pt-0.5">
                   <Input
                     value={customKey}
                     onChange={(e) => setCustomKey(e.target.value)}
-                    placeholder="المفتاح بالإنجليزية (مثال: handlingAgentNote)"
-                    className="text-xs"
+                    placeholder="المفتاح (مثال: handlingAgentNote)"
+                    className="text-[11px] !py-1"
                   />
                   <Input
                     value={customLabel}
                     onChange={(e) => setCustomLabel(e.target.value)}
-                    placeholder="عنوان الحقل للمستخدم (مثال: ملاحظة المناولة)"
-                    className="text-xs"
+                    placeholder="عنوان الحقل للمستخدم"
+                    className="text-[11px] !py-1"
                   />
                 </div>
               )}
             </div>
 
-            {/* Inspector for Selected Box */}
+            {/* Compact Inspector for Selected Box */}
             {selectedField ? (
-              <div className="p-3.5 rounded-xl bg-purple-500/10 border border-purple-500/40 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-purple-600 dark:text-purple-400 flex items-center gap-1.5">
-                    <Move className="w-3.5 h-3.5" />
-                    التحكم بالمربع المحدد:
+              <div className="p-2 rounded-lg bg-purple-500/10 border border-purple-500/40 space-y-1.5">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[11px] font-bold text-purple-600 dark:text-purple-400 flex items-center gap-1 truncate">
+                    <Move className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{selectedField.label || selectedField.key}</span>
                   </span>
-                  <span className="font-mono text-[10px] bg-purple-500/20 text-purple-700 dark:text-purple-300 px-1.5 py-0.5 rounded">
+                  <span className="font-mono text-[10px] bg-purple-500/20 text-purple-700 dark:text-purple-300 px-1 py-0.5 rounded shrink-0">
                     #{selectedIdx + 1}
                   </span>
                 </div>
 
-                <div
-                  className="font-bold text-xs truncate"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  {selectedField.label || selectedField.key}
-                </div>
-
-                {/* Live Sample Value Box */}
-                <div
-                  className="p-2.5 rounded-lg border text-xs font-mono space-y-1"
-                  style={{
-                    backgroundColor: "var(--bg-app)",
-                    borderColor: "var(--border-default)",
-                  }}
-                >
-                  <span className="text-[10px] font-bold text-purple-600 dark:text-purple-400 block">
-                    💬 عينة النص في وسط المربع:
-                  </span>
-                  <div className="font-bold text-slate-800 dark:text-slate-100 truncate text-center py-0.5">
+                {/* Editable Static Text Value inside Inspector */}
+                {(selectedField.isStaticText || selectedField.staticText !== undefined) ? (
+                  <div className="space-y-0.5">
+                    <label className="text-[10px] font-bold text-indigo-600 dark:text-indigo-300 flex items-center gap-1">
+                      <Pin className="w-2.5 h-2.5" />
+                      <span>النص الثابت الدائم (Live):</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={selectedField.staticText ?? ""}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setFields((prev) =>
+                          prev.map((f, i) =>
+                            i === selectedIdx
+                              ? {
+                                  ...f,
+                                  isStaticText: true,
+                                  staticText: val,
+                                  label: val ? `نص دائم: ${val.slice(0, 24)}` : f.label,
+                                }
+                              : f
+                          )
+                        );
+                      }}
+                      className="w-full px-1.5 py-1 text-[11px] font-bold rounded border bg-white dark:bg-slate-800 border-indigo-400/60"
+                    />
+                  </div>
+                ) : (
+                  <div
+                    className="px-1.5 py-1 rounded border text-[10.5px] font-mono truncate text-center font-bold"
+                    style={{
+                      backgroundColor: "var(--bg-app)",
+                      borderColor: "var(--border-default)",
+                      color: "var(--text-primary)",
+                    }}
+                    title={getSampleValueForField(selectedField)}
+                  >
                     "{getSampleValueForField(selectedField)}"
                   </div>
-                </div>
+                )}
 
-                {/* Box Dimensions (Width & Height) */}
-                <div className="space-y-2 pt-1 border-t border-purple-500/20">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-slate-700 dark:text-slate-300">
-                      عرض المربع (Width):
-                    </span>
-                    <span className="font-mono font-bold text-purple-600 dark:text-purple-400">
-                      {selectedField.width || selectedField.maxWidth || 120} pt
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => adjustFieldWidth(-10)}
-                      className="px-2 py-1 rounded text-[11px] font-bold bg-slate-200 dark:bg-slate-700 hover:bg-purple-600 hover:text-white transition"
-                    >
-                      -10
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => adjustFieldWidth(-5)}
-                      className="px-2 py-1 rounded text-[11px] font-bold bg-slate-200 dark:bg-slate-700 hover:bg-purple-600 hover:text-white transition"
-                    >
-                      -5
-                    </button>
-                    <input
-                      type="number"
-                      min={20}
-                      max={550}
-                      value={selectedField.width || selectedField.maxWidth || 120}
-                      onChange={(e) => {
-                        const val = Number(e.target.value) || 20;
-                        setFields((prev) =>
-                          prev.map((f, i) =>
-                            i === selectedIdx ? { ...f, width: val, maxWidth: val } : f
-                          )
-                        );
-                      }}
-                      className="w-16 px-1.5 py-1 text-xs font-mono text-center rounded border bg-white dark:bg-slate-800"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => adjustFieldWidth(5)}
-                      className="px-2 py-1 rounded text-[11px] font-bold bg-slate-200 dark:bg-slate-700 hover:bg-purple-600 hover:text-white transition"
-                    >
-                      +5
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => adjustFieldWidth(10)}
-                      className="px-2 py-1 rounded text-[11px] font-bold bg-slate-200 dark:bg-slate-700 hover:bg-purple-600 hover:text-white transition"
-                    >
-                      +10
-                    </button>
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs pt-1">
-                    <span className="font-bold text-slate-700 dark:text-slate-300">
-                      ارتفاع المربع (Height):
-                    </span>
-                    <span className="font-mono font-bold text-purple-600 dark:text-purple-400">
-                      {selectedField.height || 22} pt
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => adjustFieldHeight(-5)}
-                      className="px-2 py-1 rounded text-[11px] font-bold bg-slate-200 dark:bg-slate-700 hover:bg-purple-600 hover:text-white transition"
-                    >
-                      -5
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => adjustFieldHeight(-2)}
-                      className="px-2 py-1 rounded text-[11px] font-bold bg-slate-200 dark:bg-slate-700 hover:bg-purple-600 hover:text-white transition"
-                    >
-                      -2
-                    </button>
-                    <input
-                      type="number"
-                      min={10}
-                      max={250}
-                      value={selectedField.height || 22}
-                      onChange={(e) => {
-                        const val = Number(e.target.value) || 10;
-                        setFields((prev) =>
-                          prev.map((f, i) =>
-                            i === selectedIdx ? { ...f, height: val } : f
-                          )
-                        );
-                      }}
-                      className="w-16 px-1.5 py-1 text-xs font-mono text-center rounded border bg-white dark:bg-slate-800"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => adjustFieldHeight(2)}
-                      className="px-2 py-1 rounded text-[11px] font-bold bg-slate-200 dark:bg-slate-700 hover:bg-purple-600 hover:text-white transition"
-                    >
-                      +2
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => adjustFieldHeight(5)}
-                      className="px-2 py-1 rounded text-[11px] font-bold bg-slate-200 dark:bg-slate-700 hover:bg-purple-600 hover:text-white transition"
-                    >
-                      +5
-                    </button>
-                  </div>
-                </div>
-
-                {/* Font Size & Bold Controls */}
-                <div className="space-y-2 pt-1 border-t border-purple-500/20">
-                  <div className="flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-1 font-bold">
-                      <Type className="w-3.5 h-3.5 text-purple-500" />
-                      <span>حجم الخط:</span>
+                {/* Width & Height on ONE compact 2-column row */}
+                <div className="grid grid-cols-2 gap-1 pt-1 border-t border-purple-500/20">
+                  <div>
+                    <div className="text-[9.5px] font-bold text-slate-600 dark:text-slate-300 mb-0.5 flex justify-between">
+                      <span>العرض (W)</span>
+                      <span className="font-mono text-purple-600 dark:text-purple-300">
+                        {selectedField.width || selectedField.maxWidth || 120}
+                      </span>
                     </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => adjustFieldWidth(-5)}
+                        className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-200 dark:bg-slate-700 hover:bg-purple-600 hover:text-white"
+                      >
+                        -5
+                      </button>
+                      <input
+                        type="number"
+                        min={20}
+                        max={550}
+                        value={selectedField.width || selectedField.maxWidth || 120}
+                        onChange={(e) => {
+                          const val = Number(e.target.value) || 20;
+                          setFields((prev) =>
+                            prev.map((f, i) =>
+                              i === selectedIdx ? { ...f, width: val, maxWidth: val } : f
+                            )
+                          );
+                        }}
+                        className="w-full min-w-0 px-0.5 py-0.5 text-[10.5px] font-mono text-center rounded border bg-white dark:bg-slate-800"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => adjustFieldWidth(5)}
+                        className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-200 dark:bg-slate-700 hover:bg-purple-600 hover:text-white"
+                      >
+                        +5
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[9.5px] font-bold text-slate-600 dark:text-slate-300 mb-0.5 flex justify-between">
+                      <span>الارتفاع (H)</span>
+                      <span className="font-mono text-purple-600 dark:text-purple-300">
+                        {selectedField.height || 22}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => adjustFieldHeight(-2)}
+                        className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-200 dark:bg-slate-700 hover:bg-purple-600 hover:text-white"
+                      >
+                        -2
+                      </button>
+                      <input
+                        type="number"
+                        min={10}
+                        max={250}
+                        value={selectedField.height || 22}
+                        onChange={(e) => {
+                          const val = Number(e.target.value) || 10;
+                          setFields((prev) =>
+                            prev.map((f, i) =>
+                              i === selectedIdx ? { ...f, height: val } : f
+                            )
+                          );
+                        }}
+                        className="w-full min-w-0 px-0.5 py-0.5 text-[10.5px] font-mono text-center rounded border bg-white dark:bg-slate-800"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => adjustFieldHeight(2)}
+                        className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-200 dark:bg-slate-700 hover:bg-purple-600 hover:text-white"
+                      >
+                        +2
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Font Size + Bold + Presets (Ultra-Compact) */}
+                <div className="space-y-1 pt-1 border-t border-purple-500/20">
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-0.5">
+                      <Type className="w-3 h-3 text-purple-500" />
                       <button
                         type="button"
                         onClick={() => updateSelectedFontSize(-1)}
-                        className="w-6 h-6 rounded bg-slate-200 dark:bg-slate-700 font-bold text-xs hover:bg-purple-600 hover:text-white transition"
+                        className="w-5 h-5 rounded bg-slate-200 dark:bg-slate-700 font-bold text-[10px] hover:bg-purple-600 hover:text-white"
                       >
                         -
                       </button>
-                      <span className="font-mono font-bold text-xs px-1">
-                        {selectedField.fontSize || 11} pt
-                      </span>
+                      <input
+                        type="number"
+                        min={4}
+                        max={96}
+                        value={selectedField.fontSize || 11}
+                        onChange={(e) => {
+                          const val = Math.max(4, Math.min(96, Number(e.target.value) || 11));
+                          updateSelectedFontSize(val);
+                        }}
+                        className="w-10 px-0.5 py-0.5 text-[10.5px] font-mono font-bold text-center rounded border bg-white dark:bg-slate-800"
+                      />
                       <button
                         type="button"
                         onClick={() => updateSelectedFontSize(1)}
-                        className="w-6 h-6 rounded bg-slate-200 dark:bg-slate-700 font-bold text-xs hover:bg-purple-600 hover:text-white transition"
+                        className="w-5 h-5 rounded bg-slate-200 dark:bg-slate-700 font-bold text-[10px] hover:bg-purple-600 hover:text-white"
                       >
                         +
                       </button>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={toggleSelectedBold}
+                      className={`px-2 py-0.5 rounded text-[10.5px] font-black border transition ${
+                        selectedField.bold
+                          ? "bg-purple-600 text-white border-purple-600"
+                          : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700"
+                      }`}
+                      title="خط عريض (Bold)"
+                    >
+                      B عريض
+                    </button>
                   </div>
 
-                  <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(selectedField.bold)}
-                      onChange={toggleSelectedBold}
-                      className="w-4 h-4 accent-purple-600"
-                    />
-                    <span>خط عريض (Bold)</span>
-                  </label>
-                </div>
-
-                {/* Horizontal & Vertical Centering Controls */}
-                <div className="space-y-2 pt-1 border-t border-purple-500/20 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold">المحاذاة الأفقية:</span>
-                    <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-0.5 flex-wrap">
+                    {[9, 11, 14, 18, 24, 32].map((sz) => (
                       <button
+                        key={sz}
                         type="button"
-                        onClick={() => updateSelectedAlign("right")}
-                        className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
-                          selectedField.align === "right"
-                            ? "bg-purple-600 text-white"
-                            : "bg-slate-200 dark:bg-slate-700"
-                        }`}
-                        title="محاذاة يمين"
-                      >
-                        يمين
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateSelectedAlign("center")}
-                        className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
-                          (selectedField.align || "center") === "center"
-                            ? "bg-purple-600 text-white"
-                            : "bg-slate-200 dark:bg-slate-700"
-                        }`}
-                        title="وسط المربع (افتراضي)"
-                      >
-                        وسط
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateSelectedAlign("left")}
-                        className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
-                          selectedField.align === "left"
-                            ? "bg-purple-600 text-white"
-                            : "bg-slate-200 dark:bg-slate-700"
-                        }`}
-                        title="محاذاة يسار"
-                      >
-                        يسار
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold">المحاذاة العمودية:</span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => updateSelectedValign("top")}
-                        className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
-                          selectedField.valign === "top"
-                            ? "bg-purple-600 text-white"
-                            : "bg-slate-200 dark:bg-slate-700"
+                        onClick={() => updateSelectedFontSize(sz)}
+                        className={`px-1 py-0.5 rounded text-[9.5px] font-mono font-bold border ${
+                          Number(selectedField.fontSize || 11) === sz
+                            ? "bg-purple-600 text-white border-purple-600"
+                            : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700"
                         }`}
                       >
-                        أعلى
+                        {sz}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => updateSelectedValign("middle")}
-                        className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
-                          (selectedField.valign || "middle") === "middle"
-                            ? "bg-purple-600 text-white"
-                            : "bg-slate-200 dark:bg-slate-700"
-                        }`}
-                      >
-                        وسط (Middle)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateSelectedValign("bottom")}
-                        className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
-                          selectedField.valign === "bottom"
-                            ? "bg-purple-600 text-white"
-                            : "bg-slate-200 dark:bg-slate-700"
-                        }`}
-                      >
-                        أسفل
-                      </button>
-                    </div>
+                    ))}
                   </div>
                 </div>
 
-                {/* Fine-Tuning Nudge Controls */}
-                <div className="flex flex-col items-center gap-1 py-1 pt-2 border-t border-purple-500/20">
-                  <span className="text-[10px] font-bold text-slate-500 mb-0.5">
-                    التحريك الدقيق (Nudge):
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => nudgeField(0, 2)}
-                    className="px-3 py-1 rounded bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1"
-                  >
-                    <ArrowUp className="w-3.5 h-3.5" /> أعلى (+2)
-                  </button>
-                  <div className="flex items-center gap-2">
+                {/* Date Format */}
+                <Select
+                  value={selectedField.dateFormat || ""}
+                  onChange={(e) => updateSelectedDateFormat(e.target.value)}
+                  className="text-[10px] font-mono !py-0.5"
+                >
+                  {DATE_FORMAT_OPTIONS.map((opt) => (
+                    <option key={opt.id || "default"} value={opt.id}>
+                      {opt.label_ar} — {opt.example}
+                    </option>
+                  ))}
+                </Select>
+
+                {/* Horizontal & Vertical Alignments Compact */}
+                <div className="grid grid-cols-2 gap-1 pt-0.5 border-t border-purple-500/20 text-[10px]">
+                  <div className="flex items-center gap-0.5">
+                    {[
+                      { id: "right", label: "يمين" },
+                      { id: "center", label: "وسط" },
+                      { id: "left", label: "يسار" },
+                    ].map((a) => (
+                      <button
+                        key={a.id}
+                        type="button"
+                        onClick={() => updateSelectedAlign(a.id)}
+                        className={`flex-1 py-0.5 rounded font-bold ${
+                          (selectedField.align || "center") === a.id
+                            ? "bg-purple-600 text-white"
+                            : "bg-slate-200 dark:bg-slate-700"
+                        }`}
+                      >
+                        {a.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-0.5">
+                    {[
+                      { id: "top", label: "أعلى" },
+                      { id: "middle", label: "وسط" },
+                      { id: "bottom", label: "أسفل" },
+                    ].map((v) => (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => updateSelectedValign(v.id)}
+                        className={`flex-1 py-0.5 rounded font-bold ${
+                          (selectedField.valign || "middle") === v.id
+                            ? "bg-purple-600 text-white"
+                            : "bg-slate-200 dark:bg-slate-700"
+                        }`}
+                      >
+                        {v.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Compact Nudge Cluster + Duplicate & Delete on same footer row */}
+                <div className="flex items-center justify-between gap-1 pt-1 border-t border-purple-500/20">
+                  <div className="flex items-center gap-0.5">
                     <button
                       type="button"
                       onClick={() => nudgeField(-2, 0)}
-                      className="px-3 py-1 rounded bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1"
+                      className="p-1 rounded bg-purple-600 hover:bg-purple-700 text-white"
+                      title="يسار"
                     >
-                      <ArrowLeft className="w-3.5 h-3.5" /> يسار
+                      <ArrowLeft className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => nudgeField(0, 2)}
+                      className="p-1 rounded bg-purple-600 hover:bg-purple-700 text-white"
+                      title="أعلى"
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => nudgeField(0, -2)}
+                      className="p-1 rounded bg-purple-600 hover:bg-purple-700 text-white"
+                      title="أسفل"
+                    >
+                      <ArrowDown className="w-3 h-3" />
                     </button>
                     <button
                       type="button"
                       onClick={() => nudgeField(2, 0)}
-                      className="px-3 py-1 rounded bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1"
+                      className="p-1 rounded bg-purple-600 hover:bg-purple-700 text-white"
+                      title="يمين"
                     >
-                      يمين <ArrowRight className="w-3.5 h-3.5" />
+                      <ArrowRight className="w-3 h-3" />
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => nudgeField(0, -2)}
-                    className="px-3 py-1 rounded bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1"
-                  >
-                    <ArrowDown className="w-3.5 h-3.5" /> أسفل (-2)
-                  </button>
-                </div>
 
-                {/* Duplicate / Delete Buttons */}
-                <div className="flex gap-2 pt-2 border-t border-purple-500/20">
-                  <button
-                    type="button"
-                    onClick={duplicateSelectedField}
-                    className="flex-1 py-1.5 px-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center justify-center gap-1 shadow-xs"
-                    title="تكرار المربع لنفس المعلومة في موقع آخر على الصفحة"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    تكرار المربع
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => removeField(selectedIdx)}
-                    className="p-1.5 rounded-lg bg-rose-500/20 text-rose-500 hover:bg-rose-500 hover:text-white transition"
-                    title="حذف هذا المربع"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={duplicateSelectedField}
+                      className="py-1 px-2 rounded bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-bold flex items-center gap-0.5"
+                      title="تكرار المربع"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>تكرار</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeField(selectedIdx)}
+                      className="p-1 rounded bg-rose-500/20 text-rose-500 hover:bg-rose-500 hover:text-white transition"
+                      title="حذف المربع"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : (
               <div
-                className="p-4 rounded-xl border border-dashed text-center text-xs space-y-1"
+                className="p-2 rounded-lg border border-dashed text-center text-[10.5px]"
                 style={{
                   borderColor: "var(--border-default)",
                   color: "var(--text-muted)",
                 }}
               >
-                <Square className="w-6 h-6 mx-auto opacity-40 text-sky-500" />
-                <div className="font-bold text-slate-700 dark:text-slate-200">
-                  اسحب بالماوس لتحديد مربع الخانة
-                </div>
-                <p className="text-[11px] leading-relaxed">
-                  أو انقر على أي خانة موجودة لضبط أبعادها وخطها وتوسيط النص بداخلها.
-                </p>
+                اسحب على المستند أو اضغط إضافة لتحديد موضع الحقل
               </div>
             )}
 
             {error && (
-              <div className="p-2.5 rounded-xl bg-rose-500/15 text-rose-500 text-xs font-bold">
+              <div className="p-1.5 rounded-lg bg-rose-500/15 text-rose-500 text-[10.5px] font-bold">
                 {error}
               </div>
             )}
 
-            {/* Mapped Fields List */}
-            <div className="space-y-1.5 pt-1">
+            {/* Compact Mapped Fields List */}
+            <div className="space-y-1 pt-0.5">
               <div className="flex items-center justify-between">
                 <span
-                  className="text-xs font-bold"
+                  className="text-[11px] font-bold"
                   style={{ color: "var(--text-primary)" }}
                 >
                   الحقول المعينة ({fields.length})
@@ -1398,17 +1579,18 @@ export function PDFFieldMapper({
                 )}
               </div>
 
-              <div className="max-h-48 overflow-y-auto space-y-1 pr-1">
+              <div className="max-h-36 overflow-y-auto space-y-1 pr-0.5">
                 {fields.map((f, idx) => {
                   const isSelected = selectedIdx === idx;
+                  const isStatic = f.isStaticText || f.staticText !== undefined;
                   const sampleVal = getSampleValueForField(f);
                   return (
                     <div
                       key={`${f.key}-${idx}`}
                       onClick={() => setSelectedIdx(idx)}
-                      className={`p-2 rounded-lg text-xs flex items-center justify-between gap-2 cursor-pointer transition border ${
+                      className={`p-1.5 rounded text-[11px] flex items-center justify-between gap-1 cursor-pointer transition border ${
                         isSelected
-                          ? "bg-purple-500/20 border-purple-500 shadow-xs"
+                          ? "bg-purple-500/20 border-purple-500"
                           : "bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:border-slate-400"
                       }`}
                     >
@@ -1417,11 +1599,11 @@ export function PDFFieldMapper({
                           className="font-bold truncate flex items-center gap-1"
                           style={{ color: "var(--text-primary)" }}
                         >
-                          <span>{f.auto !== false ? "⚡" : "✍️"}</span>
+                          <span>{isStatic ? "📌" : f.auto !== false ? "⚡" : "✍️"}</span>
                           <span className="truncate">{f.label || f.key}</span>
                         </div>
-                        <div className="text-[10px] font-mono text-purple-600 dark:text-purple-300 truncate">
-                          "{sampleVal}" · {f.width || 120}×{f.height || 22}pt
+                        <div className="text-[9.5px] font-mono text-purple-600 dark:text-purple-300 truncate">
+                          "{sampleVal}" · {f.width || 120}×{f.height || 22}
                         </div>
                       </div>
                       <button
@@ -1430,9 +1612,9 @@ export function PDFFieldMapper({
                           e.stopPropagation();
                           removeField(idx);
                         }}
-                        className="p-1 text-rose-500 hover:bg-rose-500/20 rounded"
+                        className="p-0.5 text-rose-500 hover:bg-rose-500/20 rounded"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-3 h-3" />
                       </button>
                     </div>
                   );
@@ -1440,61 +1622,171 @@ export function PDFFieldMapper({
               </div>
             </div>
           </div>
+          )}
 
           {/* RIGHT / MAIN CANVAS WORKSPACE */}
           <div
-            className="flex-1 overflow-auto p-4 flex flex-col items-center relative"
+            className="flex-1 overflow-auto p-3 md:p-4 flex flex-col items-center relative"
             style={{ backgroundColor: "var(--bg-app)" }}
             ref={canvasContainerRef}
+            onWheel={(e) => {
+              if (e.ctrlKey || e.metaKey) {
+                e.preventDefault();
+                const baseScale = fitWidthMode ? displayZoomPct / 100 : manualScale;
+                const next = Math.max(
+                  0.75,
+                  Math.min(3.0, Number((baseScale + (e.deltaY < 0 ? 0.15 : -0.15)).toFixed(2)))
+                );
+                setFitWidthMode(false);
+                setManualScale(next);
+              }
+            }}
           >
-            {/* Top Toolbar */}
+            {/* Full-Width Top Canvas & Zoom Toolbar */}
             <div
-              className="mb-3 flex items-center justify-between gap-3 text-xs w-full max-w-3xl p-2 rounded-xl border shadow-xs flex-wrap"
+              className="mb-3 flex items-center justify-between gap-2 text-xs w-full px-3 py-2 rounded-xl border shadow-xs flex-wrap"
               style={{
                 backgroundColor: "var(--bg-card)",
                 borderColor: "var(--border-default)",
               }}
             >
-              {totalPages > 1 ? (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => changePage(-1)}
-                    disabled={currentPage === 0}
-                    className="px-3 py-1 rounded-lg border font-bold disabled:opacity-40"
-                    style={{ borderColor: "var(--border-default)" }}
-                  >
-                    ◀ السابق
-                  </button>
-                  <span
-                    className="font-bold font-mono"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    صفحة {currentPage + 1} من {totalPages}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => changePage(1)}
-                    disabled={currentPage === totalPages - 1}
-                    className="px-3 py-1 rounded-lg border font-bold disabled:opacity-40"
-                    style={{ borderColor: "var(--border-default)" }}
-                  >
-                    التالي ▶
-                  </button>
-                </div>
-              ) : (
-                <span
-                  className="font-bold font-mono text-slate-500"
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen((v) => !v)}
+                  className="px-2.5 py-1.5 rounded-lg border font-bold text-xs flex items-center gap-1.5 transition hover:bg-black/5 dark:hover:bg-white/5 whitespace-nowrap shrink-0"
+                  style={{ borderColor: "var(--border-default)", color: "var(--text-primary)" }}
+                  title={sidebarOpen ? "إخفاء لوحة الحقول لتوسيع المعاينة" : "إظهار لوحة الحقول"}
                 >
-                  صفحة PDF 1 من 1
+                  {sidebarOpen ? (
+                    <PanelLeftClose className="w-3.5 h-3.5 text-sky-600" />
+                  ) : (
+                    <PanelLeftOpen className="w-3.5 h-3.5 text-sky-600" />
+                  )}
+                  <span>{sidebarOpen ? "توسيع العرض" : "إظهار لوحة الحقول"}</span>
+                </button>
+
+                {totalPages > 1 ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => changePage(-1)}
+                      disabled={currentPage === 0}
+                      className="px-2.5 py-1 rounded-lg border font-bold disabled:opacity-40 whitespace-nowrap"
+                      style={{ borderColor: "var(--border-default)" }}
+                    >
+                      ◀ السابق
+                    </button>
+                    <span
+                      className="font-bold font-mono px-1"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      {currentPage + 1} / {totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => changePage(1)}
+                      disabled={currentPage === totalPages - 1}
+                      className="px-2.5 py-1 rounded-lg border font-bold disabled:opacity-40 whitespace-nowrap"
+                      style={{ borderColor: "var(--border-default)" }}
+                    >
+                      التالي ▶
+                    </button>
+                  </div>
+                ) : (
+                  <span className="font-bold font-mono text-slate-500 whitespace-nowrap">
+                    صفحة PDF 1 / 1 ({Math.round(pdfBaseSize.width)}×{Math.round(pdfBaseSize.height)}pt)
+                  </span>
+                )}
+              </div>
+
+              {/* Zoom & Scale Controls */}
+              <div className="flex items-center gap-1 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const base = fitWidthMode ? displayZoomPct / 100 : manualScale;
+                    setFitWidthMode(false);
+                    setManualScale(Math.max(0.75, Number((base - 0.15).toFixed(2))));
+                  }}
+                  className="p-1.5 rounded-lg border hover:bg-black/5 dark:hover:bg-white/5 transition"
+                  style={{ borderColor: "var(--border-default)", color: "var(--text-primary)" }}
+                  title="تصغير المعاينة"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <span
+                  className="px-2 py-1 rounded-lg text-[11px] font-mono font-bold border min-w-[54px] text-center"
+                  style={{ borderColor: "var(--border-default)", color: "var(--text-primary)" }}
+                >
+                  {displayZoomPct}%
                 </span>
-              )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const base = fitWidthMode ? displayZoomPct / 100 : manualScale;
+                    setFitWidthMode(false);
+                    setManualScale(Math.min(3.0, Number((base + 0.15).toFixed(2))));
+                  }}
+                  className="p-1.5 rounded-lg border hover:bg-black/5 dark:hover:bg-white/5 transition"
+                  style={{ borderColor: "var(--border-default)", color: "var(--text-primary)" }}
+                  title="تكبير المعاينة"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFitWidthMode(true)}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition whitespace-nowrap ${
+                    fitWidthMode
+                      ? "bg-sky-600 text-white border-sky-600"
+                      : "hover:bg-black/5 dark:hover:bg-white/5"
+                  }`}
+                  style={fitWidthMode ? undefined : { borderColor: "var(--border-default)", color: "var(--text-primary)" }}
+                  title="ملء عرض الشاشة"
+                >
+                  ملء العرض
+                </button>
+                {[1.0, 1.5, 2.0].map((preset) => {
+                  const isActive = !fitWidthMode && Math.abs(manualScale - preset) < 0.05;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        setFitWidthMode(false);
+                        setManualScale(preset);
+                      }}
+                      className={`px-2 py-1 rounded-lg text-[11px] font-mono font-bold border transition hidden sm:inline-flex ${
+                        isActive
+                          ? "bg-sky-600 text-white border-sky-600"
+                          : "hover:bg-black/5 dark:hover:bg-white/5"
+                      }`}
+                      style={isActive ? undefined : { borderColor: "var(--border-default)", color: "var(--text-primary)" }}
+                    >
+                      {Math.round(preset * 100)}%
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFitWidthMode(true);
+                    setManualScale(1.65);
+                  }}
+                  className="p-1.5 rounded-lg border hover:bg-black/5 dark:hover:bg-white/5 transition"
+                  style={{ borderColor: "var(--border-default)", color: "var(--text-muted)" }}
+                  title="إعادة ضبط التكبير"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              </div>
 
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setPreviewSampleData(!previewSampleData)}
-                  className={`px-3 py-1.5 rounded-lg font-bold text-xs flex items-center gap-1.5 transition ${
+                  className={`px-3 py-1.5 rounded-lg font-bold text-xs flex items-center gap-1.5 transition whitespace-nowrap shrink-0 ${
                     previewSampleData
                       ? "bg-purple-600 text-white shadow-xs"
                       : "bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200"
@@ -1511,16 +1803,18 @@ export function PDFFieldMapper({
 
             {/* Canvas Box Drawing Container */}
             <div
-              className="relative border-2 shadow-2xl inline-block bg-white select-none"
+              className="relative border-2 shadow-2xl inline-block bg-white select-none shrink-0"
               style={{
                 borderColor: toolMode === "draw" ? "#0284c7" : "var(--border-default)",
                 cursor: toolMode === "draw" ? "crosshair" : "default",
+                width: pageSize.width > 0 ? `${Math.round(pageSize.width)}px` : undefined,
+                height: pageSize.height > 0 ? `${Math.round(pageSize.height)}px` : undefined,
               }}
               onMouseDown={handleCanvasMouseDown}
             >
               <canvas
                 ref={canvasRef}
-                className="block max-w-full h-auto pointer-events-none"
+                className="block pointer-events-none"
               />
 
               {/* Dynamic In-Progress Drawing Box Overlay */}
@@ -1528,10 +1822,10 @@ export function PDFFieldMapper({
                 <div
                   className="absolute pointer-events-none z-30"
                   style={{
-                    left: `${(currentDrawRect.left / 595) * 100}%`,
-                    top: `${(currentDrawRect.top / 842) * 100}%`,
-                    width: `${(currentDrawRect.width / 595) * 100}%`,
-                    height: `${(currentDrawRect.height / 842) * 100}%`,
+                    left: `${(currentDrawRect.left / (pdfBaseSize.width || 595)) * 100}%`,
+                    top: `${(currentDrawRect.top / (pdfBaseSize.height || 842)) * 100}%`,
+                    width: `${(currentDrawRect.width / (pdfBaseSize.width || 595)) * 100}%`,
+                    height: `${(currentDrawRect.height / (pdfBaseSize.height || 842)) * 100}%`,
                     border: "2px dashed #0284c7",
                     backgroundColor: "rgba(14, 165, 233, 0.25)",
                     borderRadius: "2px",
@@ -1550,20 +1844,21 @@ export function PDFFieldMapper({
                     .map((f, idx) => ({ ...f, origIdx: idx }))
                     .filter((f) => !f.isAcro && (f.page || 0) === currentPage)
                     .map((f) => {
+                      const boxBaseW = Number(f.coordBaseWidth) || pdfBaseSize.width || 595;
+                      const boxBaseH = Number(f.coordBaseHeight) || pdfBaseSize.height || 842;
                       const boxW = Number(f.width || f.maxWidth || 120);
                       const boxH = Number(f.height || 22);
 
-                      const leftPct = (f.x / 595) * 100;
-                      // Distance from top = 842 - (f.y + boxH)
-                      const topPct = ((842 - (f.y + boxH)) / 842) * 100;
-                      const widthPct = (boxW / 595) * 100;
-                      const heightPct = (boxH / 842) * 100;
+                      const leftPct = (f.x / boxBaseW) * 100;
+                      const topPct = ((boxBaseH - (f.y + boxH)) / boxBaseH) * 100;
+                      const widthPct = (boxW / boxBaseW) * 100;
+                      const heightPct = (boxH / boxBaseH) * 100;
 
                       const isSelected = selectedIdx === f.origIdx;
 
                       // Scaled font size in DOM canvas pixels
                       const rawFontSize = Number(f.fontSize) || 11;
-                      const canvasScale = pageSize.height > 0 ? pageSize.height / 842 : 1;
+                      const canvasScale = pageSize.height > 0 ? pageSize.height / boxBaseH : 1;
                       const scaledFontSizePx = Math.max(8, Math.round(rawFontSize * canvasScale));
 
                       const displayText = previewSampleData
@@ -1609,11 +1904,15 @@ export function PDFFieldMapper({
                             textAlign: hAlign,
                             backgroundColor: isSelected
                               ? "rgba(147, 51, 234, 0.42)"
+                              : f.isStaticText || f.staticText !== undefined
+                              ? "rgba(79, 70, 229, 0.32)"
                               : f.auto !== false
                               ? "rgba(16, 185, 129, 0.32)"
                               : "rgba(245, 158, 11, 0.35)",
                             border: isSelected
                               ? "2px solid #7e22ce"
+                              : f.isStaticText || f.staticText !== undefined
+                              ? "1.5px solid #4f46e5"
                               : f.auto !== false
                               ? "1.5px solid #059669"
                               : "1.5px solid #d97706",

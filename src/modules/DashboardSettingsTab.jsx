@@ -35,14 +35,12 @@ import {
   Edit3,
   Layers,
   Star,
-  Cloud,
-  HardDrive,
-  RefreshCw,
   ExternalLink,
   SlidersHorizontal,
 } from "lucide-react";
 
 import { useAuth } from "../contexts/AuthContext";
+import { useBiText, useLangMode } from "../contexts";
 import {
   can as checkPerm,
   ROLE_TEMPLATES,
@@ -66,6 +64,8 @@ import { WidgetLibraryModal } from "../dashboard/WidgetLibraryModal";
 
 const SCOPE_OPTIONS = [
   { id: "main", label_en: "Main Dashboard", label_ar: "لوحة التحكم الرئيسية" },
+  { id: "top_management", label_en: "Top Management", label_ar: "الإدارة العليا والمدير العام" },
+  { id: "sales", label_en: "Sales & Charter", label_ar: "المبيعات والرحلات العارضة" },
   { id: "quality", label_en: "Quality Management", label_ar: "إدارة الجودة" },
   { id: "camo", label_en: "CAMO Airworthiness", label_ar: "إدارة الصلاحية (CAMO)" },
   { id: "training", label_en: "Crew Training", label_ar: "التدريب والتأهيل" },
@@ -75,17 +75,21 @@ const SCOPE_OPTIONS = [
 const SCOPE_FILTER_TABS = [
   { id: "all", label_en: "All Boards", label_ar: "الكل" },
   { id: "main", label_en: "Main", label_ar: "الرئيسية" },
+  { id: "top_management", label_en: "Top Mgmt", label_ar: "الإدارة العليا" },
+  { id: "sales", label_en: "Sales", label_ar: "المبيعات" },
   { id: "quality", label_en: "Quality", label_ar: "الجودة" },
   { id: "camo", label_en: "CAMO", label_ar: "CAMO" },
   { id: "training", label_en: "Training", label_ar: "التدريب" },
 ];
 
-function getScopeLabel(scopeId, isAr) {
+function getScopeLabel(scopeId, lbl) {
   const item = SCOPE_OPTIONS.find((s) => s.id === scopeId) || SCOPE_OPTIONS[0];
-  return isAr ? item.label_ar : item.label_en;
+  return lbl(item.label_ar, item.label_en);
 }
 
 function getTabForScope(scopeId) {
+  if (scopeId === "top_management") return "topManagement";
+  if (scopeId === "sales") return "sales";
   if (scopeId === "quality") return "quality";
   if (scopeId === "camo") return "camo";
   if (scopeId === "training") return "training";
@@ -108,14 +112,11 @@ export function DashboardSettingsTab({
   loginHistory = [],
   settings = {},
   setTab,
-  lang: langProp,
 }) {
   const { user } = useAuth();
-  const lang =
-    langProp ||
-    (typeof document !== "undefined" ? document.documentElement.lang : "en") ||
-    "en";
-  const isAr = lang === "ar";
+  const lbl = useBiText();
+  const langMode = useLangMode();
+  const lang = langMode;
 
   const can = useCallback(
     (perm) => {
@@ -132,6 +133,8 @@ export function DashboardSettingsTab({
   const canManageDashboards =
     can("settings.dashboards_manage") ||
     can("dashboard.manage_named") ||
+    can("top_management.manage_dashboards") ||
+    can("sales.manage_dashboards") ||
     can("quality.manage_dashboards") ||
     can("camo.manage_dashboards") ||
     can("training.manage_dashboards") ||
@@ -445,6 +448,10 @@ export function DashboardSettingsTab({
     const key =
       presetKey && presetKey !== "default"
         ? presetKey
+        : form.scope === "top_management"
+        ? "top_management"
+        : form.scope === "sales"
+        ? "sales"
         : form.scope === "quality"
         ? "quality"
         : form.scope === "camo"
@@ -466,7 +473,7 @@ export function DashboardSettingsTab({
     const cleanNameAr = String(form.nameAr || form.name || "").trim();
     if (!cleanName && !cleanNameAr) {
       showToast(
-        isAr ? "يرجى إدخال اسم اللوحة أولاً" : "Please enter a dashboard name",
+        lbl("يرجى إدخال اسم اللوحة أولاً", "Please enter a dashboard name"),
         "warning"
       );
       return;
@@ -496,9 +503,10 @@ export function DashboardSettingsTab({
           setSelectedBoardId(created.id);
         }
         showToast(
-          isAr
-            ? "✅ تم إنشاء اللوحة وتسميتها وحفظ البطاقات والصلاحيات"
-            : "✅ Dashboard created and synced",
+          lbl(
+            "✅ تم إنشاء اللوحة وتسميتها وحفظ البطاقات والصلاحيات",
+            "✅ Dashboard created and synced"
+          ),
           "success"
         );
       } else {
@@ -516,15 +524,16 @@ export function DashboardSettingsTab({
           isDefault: form.isDefault,
         });
         showToast(
-          isAr
-            ? "✅ تم حفظ تعديلات اللوحة وعرضها في الداشبورد"
-            : "✅ Dashboard customization saved",
+          lbl(
+            "✅ تم حفظ تعديلات اللوحة وعرضها في الداشبورد",
+            "✅ Dashboard customization saved"
+          ),
           "success"
         );
       }
     } catch (err) {
       showToast(
-        (isAr ? "❌ تعذر الحفظ: " : "❌ Save failed: ") + (err?.message || ""),
+        lbl("❌ تعذر الحفظ: ", "❌ Save failed: ") + (err?.message || ""),
         "error"
       );
     } finally {
@@ -537,18 +546,19 @@ export function DashboardSettingsTab({
     const dup = await duplicateDashboard(dash.id);
     if (dup) {
       loadBoardIntoForm(dup);
-      showToast(isAr ? "✅ تم نسخ اللوحة" : "✅ Dashboard duplicated", "success");
+      showToast(lbl("✅ تم نسخ اللوحة", "✅ Dashboard duplicated"), "success");
     }
   };
 
   const handleDelete = async (dash) => {
     if (!canManageDashboards || !dash) return;
-    const label = isAr ? dash.nameAr || dash.name : dash.name || dash.nameAr;
+    const label = lbl(dash.nameAr || dash.name, dash.name || dash.nameAr);
     const ok = await confirmAction(
-      isAr
-        ? `هل تريد حذف اللوحة "${label}" نهائياً؟`
-        : `Permanently delete dashboard "${label}"?`,
-      isAr ? "تأكيد الحذف" : "Confirm Delete",
+      lbl(
+        `هل تريد حذف اللوحة "${label}" نهائياً؟`,
+        `Permanently delete dashboard "${label}"?`
+      ),
+      lbl("تأكيد الحذف", "Confirm Delete"),
       "danger"
     );
     if (!ok) return;
@@ -556,7 +566,7 @@ export function DashboardSettingsTab({
     if (selectedBoardId === dash.id) {
       setSelectedBoardId("");
     }
-    showToast(isAr ? "🗑️ تم حذف اللوحة" : "🗑️ Dashboard deleted", "info");
+    showToast(lbl("🗑️ تم حذف اللوحة", "🗑️ Dashboard deleted"), "info");
   };
 
   const widgetSharedProps = useMemo(
@@ -629,45 +639,21 @@ export function DashboardSettingsTab({
               className="text-sm sm:text-base font-bold"
               style={{ color: "var(--text-primary)" }}
             >
-              {isAr
-                ? "إدارة وتخصيص وتسمية لوحات التحكم"
-                : "Dashboard Builder, Naming & Access Control"}
+              {lbl(
+                "إدارة وتخصيص وتسمية لوحات التحكم",
+                "Dashboard Builder, Naming & Access Control"
+              )}
             </h3>
             <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
-              {isAr
-                ? "يتم إنشاء كل لوحة وتسميتها وتحديد صلاحياتها وترتيب بطاقاتها هنا في الإعدادات فقط، ثم تُعرض مباشرة في الداشبورد العادي."
-                : "Create, name, assign permissions, and arrange cards here in Settings; configured boards render read-only in the live dashboards."}
+              {lbl(
+                "يتم إنشاء كل لوحة وتسميتها وتحديد صلاحياتها وترتيب بطاقاتها هنا في الإعدادات فقط، ثم تُعرض مباشرة في الداشبورد العادي.",
+                "Create, name, assign permissions, and arrange cards here in Settings; configured boards render read-only in the live dashboards."
+              )}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
-          <span
-            className="text-[11px] font-mono tabular-nums inline-flex items-center gap-1 px-2.5 py-1 rounded-lg"
-            style={{
-              backgroundColor: "var(--bg-app)",
-              border: "1px solid var(--border-default)",
-              color: "var(--text-muted)",
-            }}
-          >
-            {syncState === "syncing" ? (
-              <>
-                <RefreshCw className="w-3 h-3 animate-spin" />
-                {isAr ? "مزامنة..." : "Syncing..."}
-              </>
-            ) : syncState === "synced" ? (
-              <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                <Cloud className="w-3 h-3" />
-                {isAr ? "متزامن سحابياً" : "Synced"}
-              </span>
-            ) : (
-              <>
-                <HardDrive className="w-3 h-3" />
-                {isAr ? "محفوظ محلياً" : "Local"}
-              </>
-            )}
-          </span>
-
           {canManageDashboards && (
             <button
               type="button"
@@ -676,7 +662,7 @@ export function DashboardSettingsTab({
               style={{ background: "var(--brand-gradient)" }}
             >
               <Plus className="w-3.5 h-3.5" />
-              {isAr ? "إنشاء لوحة جديدة" : "New Dashboard"}
+              {lbl("إنشاء لوحة جديدة", "New Dashboard")}
             </button>
           )}
         </div>
@@ -715,7 +701,7 @@ export function DashboardSettingsTab({
                       : { color: "var(--text-muted)" }
                   }
                 >
-                  {isAr ? sc.label_ar : sc.label_en}
+                  {lbl(sc.label_ar, sc.label_en)}
                 </button>
               );
             })}
@@ -731,7 +717,7 @@ export function DashboardSettingsTab({
               type="text"
               value={boardSearch}
               onChange={(e) => setBoardSearch(e.target.value)}
-              placeholder={isAr ? "بحث عن لوحة..." : "Search dashboards..."}
+              placeholder={lbl("بحث عن لوحة...", "Search dashboards...")}
               className="w-full ps-8 pe-3 py-1.5 rounded-lg text-xs outline-none"
               style={{
                 backgroundColor: "var(--bg-app)",
@@ -745,9 +731,7 @@ export function DashboardSettingsTab({
           <div className="space-y-1.5 max-h-[540px] overflow-y-auto">
             {filteredBoards.map((dash) => {
               const isSelected = !isCreating && selectedBoardId === dash.id;
-              const title = isAr
-                ? dash.nameAr || dash.name
-                : dash.name || dash.nameAr;
+              const title = lbl(dash.nameAr || dash.name, dash.name || dash.nameAr);
               const widgetCount = Array.isArray(dash.widgets)
                 ? dash.widgets.length
                 : 0;
@@ -786,10 +770,10 @@ export function DashboardSettingsTab({
                       className="text-[11px] flex items-center gap-1.5 flex-wrap font-mono tabular-nums"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      <span>{getScopeLabel(dash.scope, isAr)}</span>
+                      <span>{getScopeLabel(dash.scope, lbl)}</span>
                       <span aria-hidden="true">·</span>
                       <span>
-                        {widgetCount} {isAr ? "بطاقات" : "widgets"}
+                        {widgetCount} {lbl("بطاقات", "widgets")}
                       </span>
                     </div>
                   </div>
@@ -808,7 +792,7 @@ export function DashboardSettingsTab({
                           border: "1px solid var(--border-default)",
                           color: "var(--text-muted)",
                         }}
-                        title={isAr ? "نسخ اللوحة" : "Duplicate"}
+                        title={lbl("نسخ اللوحة", "Duplicate")}
                       >
                         <Copy className="w-3 h-3" />
                       </button>
@@ -816,7 +800,7 @@ export function DashboardSettingsTab({
                         type="button"
                         onClick={() => handleDelete(dash)}
                         className="p-1.5 rounded-md bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/25 transition"
-                        title={isAr ? "حذف اللوحة" : "Delete"}
+                        title={lbl("حذف اللوحة", "Delete")}
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -831,7 +815,7 @@ export function DashboardSettingsTab({
                 className="py-8 text-center text-xs"
                 style={{ color: "var(--text-muted)" }}
               >
-                {isAr ? "لا توجد لوحات مطابقة" : "No dashboards match filter"}
+                {lbl("لا توجد لوحات مطابقة", "No dashboards match filter")}
               </div>
             )}
           </div>
@@ -860,12 +844,11 @@ export function DashboardSettingsTab({
                 style={{ color: "var(--text-primary)" }}
               >
                 {isCreating
-                  ? isAr
-                    ? "إنشاء لوحة جديدة"
-                    : "Create New Dashboard"
-                  : isAr
-                  ? `تعديل وتسمية: ${selectedBoard?.nameAr || selectedBoard?.name || ""}`
-                  : `Editing: ${selectedBoard?.name || ""}`}
+                  ? lbl("إنشاء لوحة جديدة", "Create New Dashboard")
+                  : lbl(
+                      `تعديل وتسمية: ${selectedBoard?.nameAr || selectedBoard?.name || ""}`,
+                      `Editing: ${selectedBoard?.name || ""}`
+                    )}
               </h4>
             </div>
 
@@ -882,7 +865,7 @@ export function DashboardSettingsTab({
                   }}
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  <span>{isAr ? "معاينة في الداشبورد" : "Open Dashboard"}</span>
+                  <span>{lbl("معاينة في الداشبورد", "Open Dashboard")}</span>
                 </button>
               )}
 
@@ -897,12 +880,8 @@ export function DashboardSettingsTab({
                   <Save className="w-3.5 h-3.5" />
                   <span>
                     {saving
-                      ? isAr
-                        ? "جاري الحفظ..."
-                        : "Saving..."
-                      : isAr
-                      ? "حفظ التخصيص والصلاحيات"
-                      : "Save Customization"}
+                      ? lbl("جاري الحفظ...", "Saving...")
+                      : lbl("حفظ التخصيص والصلاحيات", "Save Customization")}
                   </span>
                 </button>
               )}
@@ -917,7 +896,7 @@ export function DashboardSettingsTab({
                   className="block text-xs font-bold mb-1"
                   style={{ color: "var(--text-primary)" }}
                 >
-                  {isAr ? "اسم اللوحة (بالعربية) *" : "Dashboard Name (Arabic) *"}
+                  {lbl("اسم اللوحة (بالعربية) *", "Dashboard Name (Arabic) *")}
                 </label>
                 <input
                   type="text"
@@ -925,7 +904,7 @@ export function DashboardSettingsTab({
                   disabled={!canManageDashboards}
                   value={form.nameAr}
                   onChange={(e) => setForm({ ...form, nameAr: e.target.value })}
-                  placeholder={isAr ? "مثال: لوحة متابعة العمليات" : "e.g. لوحة متابعة العمليات"}
+                  placeholder={lbl("مثال: لوحة متابعة العمليات", "e.g. لوحة متابعة العمليات")}
                   className="w-full px-3 py-2 rounded-lg text-xs outline-none"
                   style={{
                     backgroundColor: "var(--bg-app)",
@@ -940,7 +919,7 @@ export function DashboardSettingsTab({
                   className="block text-xs font-bold mb-1"
                   style={{ color: "var(--text-primary)" }}
                 >
-                  {isAr ? "اسم اللوحة (بالإنجليزية) *" : "Dashboard Name (English) *"}
+                  {lbl("اسم اللوحة (بالإنجليزية) *", "Dashboard Name (English) *")}
                 </label>
                 <input
                   type="text"
@@ -965,7 +944,7 @@ export function DashboardSettingsTab({
                   className="block text-xs font-bold mb-1"
                   style={{ color: "var(--text-primary)" }}
                 >
-                  {isAr ? "القسم المعروضة فيه اللوحة" : "Target Dashboard Section"}
+                  {lbl("القسم المعروضة فيه اللوحة", "Target Dashboard Section")}
                 </label>
                 <select
                   disabled={!canManageDashboards}
@@ -980,7 +959,7 @@ export function DashboardSettingsTab({
                 >
                   {SCOPE_OPTIONS.map((sc) => (
                     <option key={sc.id} value={sc.id}>
-                      {isAr ? sc.label_ar : sc.label_en}
+                      {lbl(sc.label_ar, sc.label_en)}
                     </option>
                   ))}
                 </select>
@@ -1004,9 +983,10 @@ export function DashboardSettingsTab({
                   className="w-4 h-4 accent-sky-600"
                 />
                 <span>
-                  {isAr
-                    ? "تعيين كلوحة افتراضية لهذا القسم عند الفتح"
-                    : "Set as default dashboard for this section"}
+                  {lbl(
+                    "تعيين كلوحة افتراضية لهذا القسم عند الفتح",
+                    "Set as default dashboard for this section"
+                  )}
                 </span>
               </label>
             </div>
@@ -1016,7 +996,7 @@ export function DashboardSettingsTab({
                 className="block text-xs font-bold mb-1"
                 style={{ color: "var(--text-primary)" }}
               >
-                {isAr ? "وصف مختصر (اختياري)" : "Description (Optional)"}
+                {lbl("وصف مختصر (اختياري)", "Description (Optional)")}
               </label>
               <input
                 type="text"
@@ -1025,11 +1005,10 @@ export function DashboardSettingsTab({
                 onChange={(e) =>
                   setForm({ ...form, description: e.target.value })
                 }
-                placeholder={
-                  isAr
-                    ? "نبذة مختصرة عن هدف اللوحة ومؤشراتها..."
-                    : "Short description of dashboard metrics and audience..."
-                }
+                placeholder={lbl(
+                  "نبذة مختصرة عن هدف اللوحة ومؤشراتها...",
+                  "Short description of dashboard metrics and audience..."
+                )}
                 className="w-full px-3 py-2 rounded-lg text-xs outline-none"
                 style={{
                   backgroundColor: "var(--bg-app)",
@@ -1055,9 +1034,10 @@ export function DashboardSettingsTab({
                   className="text-xs font-bold"
                   style={{ color: "var(--text-primary)" }}
                 >
-                  {isAr
-                    ? "صلاحيات العرض والتعديل على اللوحة"
-                    : "Dashboard Access Permissions"}
+                  {lbl(
+                    "صلاحيات العرض والتعديل على اللوحة",
+                    "Dashboard Access Permissions"
+                  )}
                 </h5>
               </div>
 
@@ -1081,7 +1061,7 @@ export function DashboardSettingsTab({
                   }
                 >
                   <Lock className="w-3 h-3" />
-                  {isAr ? "مقيدة بصلاحيات" : "Restricted"}
+                  {lbl("مقيدة بصلاحيات", "Restricted")}
                 </button>
                 <button
                   type="button"
@@ -1099,7 +1079,7 @@ export function DashboardSettingsTab({
                   }
                 >
                   <Globe className="w-3 h-3" />
-                  {isAr ? "متاحة للجميع" : "All Users"}
+                  {lbl("متاحة للجميع", "All Users")}
                 </button>
               </div>
             </div>
@@ -1118,7 +1098,7 @@ export function DashboardSettingsTab({
                     className="text-xs font-bold"
                     style={{ color: "var(--text-primary)" }}
                   >
-                    {isAr ? "حسب الدور الوظيفي" : "By Role"}
+                    {lbl("حسب الدور الوظيفي", "By Role")}
                   </div>
                   <div className="space-y-1 max-h-48 overflow-y-auto">
                     {unifiedRoleOptions.map((r) => {
@@ -1134,7 +1114,7 @@ export function DashboardSettingsTab({
                             className="font-semibold truncate"
                             style={{ color: "var(--text-primary)" }}
                           >
-                            {isAr ? r.labelAr : r.labelEn}
+                            {lbl(r.labelAr, r.labelEn)}
                           </span>
                           <div className="flex items-center gap-2 shrink-0">
                             <button
@@ -1148,7 +1128,7 @@ export function DashboardSettingsTab({
                               }`}
                             >
                               <Eye className="w-3 h-3" />
-                              {isAr ? "عرض" : "View"}
+                              {lbl("عرض", "View")}
                             </button>
                             <button
                               type="button"
@@ -1161,7 +1141,7 @@ export function DashboardSettingsTab({
                               }`}
                             >
                               <Edit3 className="w-3 h-3" />
-                              {isAr ? "تعديل" : "Edit"}
+                              {lbl("تعديل", "Edit")}
                             </button>
                           </div>
                         </div>
@@ -1183,13 +1163,13 @@ export function DashboardSettingsTab({
                       className="text-xs font-bold"
                       style={{ color: "var(--text-primary)" }}
                     >
-                      {isAr ? "مستخدمون محددون" : "Specific Users"}
+                      {lbl("مستخدمون محددون", "Specific Users")}
                     </span>
                     <input
                       type="text"
                       value={userSearch}
                       onChange={(e) => setUserSearch(e.target.value)}
-                      placeholder={isAr ? "بحث..." : "Search..."}
+                      placeholder={lbl("بحث...", "Search...")}
                       className="px-2 py-1 rounded text-[11px] w-32 outline-none"
                       style={{
                         backgroundColor: "var(--bg-card)",
@@ -1227,7 +1207,7 @@ export function DashboardSettingsTab({
                               }`}
                             >
                               <Eye className="w-3 h-3" />
-                              {isAr ? "عرض" : "View"}
+                              {lbl("عرض", "View")}
                             </button>
                             <button
                               type="button"
@@ -1240,7 +1220,7 @@ export function DashboardSettingsTab({
                               }`}
                             >
                               <Edit3 className="w-3 h-3" />
-                              {isAr ? "تعديل" : "Edit"}
+                              {lbl("تعديل", "Edit")}
                             </button>
                           </div>
                         </div>
@@ -1251,7 +1231,7 @@ export function DashboardSettingsTab({
                         className="text-center py-6 text-[11px]"
                         style={{ color: "var(--text-muted)" }}
                       >
-                        {isAr ? "لا يوجد مستخدمون" : "No users found"}
+                        {lbl("لا يوجد مستخدمون", "No users found")}
                       </div>
                     )}
                   </div>
@@ -1276,15 +1256,17 @@ export function DashboardSettingsTab({
                     style={{ color: "var(--brand-primary)" }}
                   />
                   <span>
-                    {isAr
-                      ? `بطاقات وتخطيط اللوحة (${form.widgets.length})`
-                      : `Dashboard Widgets & Layout (${form.widgets.length})`}
+                    {lbl(
+                      `بطاقات وتخطيط اللوحة (${form.widgets.length})`,
+                      `Dashboard Widgets & Layout (${form.widgets.length})`
+                    )}
                   </span>
                 </h5>
                 <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                  {isAr
-                    ? "أضف بطاقات من المكتبة، اسحبها لإعادة الترتيب، وغيّر حجم كل بطاقة (S/M/L) ثم احفظ."
-                    : "Add widgets, drag to reorder, and resize cards (S/M/L), then click Save."}
+                  {lbl(
+                    "أضف بطاقات من المكتبة، اسحبها لإعادة الترتيب، وغيّر حجم كل بطاقة (S/M/L) ثم احفظ.",
+                    "Add widgets, drag to reorder, and resize cards (S/M/L), then click Save."
+                  )}
                 </p>
               </div>
 
@@ -1302,7 +1284,7 @@ export function DashboardSettingsTab({
                         color: "var(--text-primary)",
                       }}
                     >
-                      {isAr ? preset.label_ar : preset.label_en}
+                      {lbl(preset.label_ar, preset.label_en)}
                     </button>
                   ))}
 
@@ -1313,7 +1295,7 @@ export function DashboardSettingsTab({
                     style={{ backgroundColor: "var(--brand-primary)" }}
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>{isAr ? "إضافة بطاقة" : "Add Widget"}</span>
+                    <span>{lbl("إضافة بطاقة", "Add Widget")}</span>
                   </button>
                 </div>
               )}
@@ -1328,9 +1310,10 @@ export function DashboardSettingsTab({
                 }}
               >
                 <p className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
-                  {isAr
-                    ? "لا توجد بطاقات مضافة لهذه اللوحة بعد."
-                    : "No widgets assigned to this dashboard yet."}
+                  {lbl(
+                    "لا توجد بطاقات مضافة لهذه اللوحة بعد.",
+                    "No widgets assigned to this dashboard yet."
+                  )}
                 </p>
                 {canManageDashboards && (
                   <button
@@ -1340,7 +1323,7 @@ export function DashboardSettingsTab({
                     style={{ backgroundColor: "var(--brand-primary)" }}
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    {isAr ? "فتح مكتبة البطاقات" : "Open Widgets Library"}
+                    {lbl("فتح مكتبة البطاقات", "Open Widgets Library")}
                   </button>
                 )}
               </div>

@@ -15,7 +15,7 @@ import {
   Zap,
   AlertTriangle,
 } from "lucide-react";
-import { useT } from "../contexts";
+import { useT, useBiText } from "../contexts";
 import { standbyAPI } from "../api";
 import { fmtDuty, timeDiffMin, todayISO } from "../utils/helpers";
 import { STANDBY_TYPES, calcEasaStandby } from "../config/constants";
@@ -27,7 +27,7 @@ export function StandbyModule({
   setSyncStatus,
 }) {
   const t = useT();
-  const lang = document.documentElement.lang || "en";
+  const lbl = useBiText();
 
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
@@ -270,7 +270,7 @@ export function StandbyModule({
           <option value="">{t.all}</option>
           {Object.entries(STANDBY_TYPES).map(([k, v]) => (
             <option key={k} value={k}>
-              {v.icon} {lang === "ar" ? v.label_ar : v.label_en}
+              {v.icon} {lbl(v.label_ar, v.label_en)}
             </option>
           ))}
         </select>
@@ -344,7 +344,7 @@ export function StandbyModule({
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${t2.color}`}
                         >
                           <span>{t2.icon}</span>
-                          {lang === "ar" ? t2.label_ar : t2.label_en}
+                          {lbl(t2.label_ar, t2.label_en)}
                         </span>
                       </td>
                       <td className="px-3 py-2 text-center font-mono text-slate-700 dark:text-slate-300">
@@ -476,7 +476,7 @@ export function StandbyModule({
                 >
                   {Object.entries(STANDBY_TYPES).map(([k, v]) => (
                     <option key={k} value={k}>
-                      {v.icon} {lang === "ar" ? v.label_ar : v.label_en}
+                      {v.icon} {lbl(v.label_ar, v.label_en)}
                     </option>
                   ))}
                 </select>

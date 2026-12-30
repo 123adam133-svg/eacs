@@ -94,6 +94,7 @@ export const TRANSLATIONS = {
     scheduleBoard: "SCHEDULE BOARD",
     ftl: "FTL",
     sales: "Sales & Charter",
+    topManagement: "Top Management",
     reports: "Reports",
     roster: "Roster",
     standby: "Standby",
@@ -864,6 +865,11 @@ export const TRANSLATIONS = {
     noCrewForAircraft: "No crew assigned to this aircraft",
     noCrewForAircraftHint:
       "Please assign crew to this aircraft from Crew → Edit → Aircraft",
+    loadsheet: "Flight Plan & Loadsheet",
+    updateData: "Update Data",
+    updateHistory: "Update History",
+    updateReason: "Update Reason / Note (Optional)",
+    updatedBy: "Updated By",
   },
 
   ar: {
@@ -954,6 +960,7 @@ export const TRANSLATIONS = {
     scheduleBoard: "جدول التشغيل",
     ftl: "FTL",
     sales: "المبيعات والرحلات العارضة",
+    topManagement: "الإدارة العليا",
     reports: "التقارير",
     roster: "الجدول",
     standby: "الاحتياطي",
@@ -1724,8 +1731,39 @@ export const TRANSLATIONS = {
     noCrewForAircraft: "لا يوجد طاقم معيَّن على هذه الطائرة",
     noCrewForAircraftHint:
       "يرجى تعيين أعضاء الطاقم للطائرة من صفحة Crew → Edit → Aircraft",
+    loadsheet: "فلايت بلان واللودشيت",
+    updateData: "تحديث البيانات",
+    updateHistory: "سجل التحديثات",
+    updateReason: "سبب / ملاحظة التحديث (اختياري)",
+    updatedBy: "تم التحديث بواسطة",
   },
 };
 
-export const getTranslation = (lang = "en") =>
-  TRANSLATIONS[lang] || TRANSLATIONS.en;
+function buildBilingualTranslations(arDict, enDict) {
+  const bi = { ...enDict, ...arDict, dir: "rtl", code: "bi" };
+  const keys = new Set([...Object.keys(enDict), ...Object.keys(arDict)]);
+  for (const key of keys) {
+    if (key === "dir" || key === "code" || key === "version") continue;
+    const arVal = arDict[key];
+    const enVal = enDict[key];
+    if (typeof arVal === "string" && typeof enVal === "string") {
+      const a = arVal.trim();
+      const e = enVal.trim();
+      if (!a) bi[key] = e;
+      else if (!e || a.toLowerCase() === e.toLowerCase() || a.toLowerCase().includes(e.toLowerCase())) {
+        bi[key] = a;
+      } else {
+        bi[key] = `${a} / ${e}`;
+      }
+    }
+  }
+  return bi;
+}
+
+TRANSLATIONS.bi = buildBilingualTranslations(TRANSLATIONS.ar, TRANSLATIONS.en);
+
+export const getTranslation = (lang = "en") => {
+  const normalized = String(lang || "en").toLowerCase();
+  return TRANSLATIONS[normalized] || TRANSLATIONS.en;
+};
+

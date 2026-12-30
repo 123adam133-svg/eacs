@@ -27,17 +27,25 @@ import {
   RefreshCw,
   Activity,
   Gauge,
+  History,
+  Settings,
+  Check,
+  Clock,
+  User,
 } from "lucide-react";
 import { Field } from "../components/ui/Field";
 import { Input } from "../components/ui/Input";
 import { Select } from "../components/ui/Select";
 import { Modal } from "../components/ui/Modal";
 import { AttachmentsEditor } from "../components/AttachmentsEditor";
+import { UpdateHistoryModal } from "../components/UpdateHistoryModal";
 import { ReadOnlyDocsList } from "./Fleet";
 import { camoAPI, melAPI } from "../api";
 import { IntegrityDashboard } from "../components/IntegrityDashboard";
 import { EmbeddedSectionDashboard } from "../dashboard/EmbeddedSectionDashboard";
 import { can as checkPerm } from "../config/permissions";
+import { useBiText } from "../contexts";
+import { AIRCRAFT_STATUSES } from "../config/constants";
 import { fmtDate, daysUntil } from "../utils/helpers";
 import { logSafe } from "../utils/audit";
 import {
@@ -46,7 +54,6 @@ import {
   buildUnifiedFleetAndCamo,
   saveAircraftFromCamo,
   saveAircraftDocsBothWays,
-  deleteAircraftBothWays,
   syncAllFleetAndCamo,
 } from "../utils/fleetCamoSync";
 
@@ -100,6 +107,15 @@ const MEL_STATUS_COLORS = {
 
 const CATEGORY_DAYS = { A: 1, B: 3, C: 10, D: 120 };
 
+const fmtDateTime = (iso) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return fmtDate(iso);
+  return `${fmtDate(iso)} ${String(d.getHours()).padStart(2, "0")}:${String(
+    d.getMinutes()
+  ).padStart(2, "0")}`;
+};
+
 const getCheckStatus = (acft) => {
   if (acft?.status === "GROUNDED") return "GROUNDED";
   const nextCheckDate = acft?.nextCheckDate;
@@ -139,6 +155,7 @@ export function CAMOModule({
   lang,
   setSyncStatus,
 }) {
+  const lbl = useBiText();
   const canDashboardView =
     checkPerm(user, "camo.dashboard_view") || checkPerm(user, "camo.view");
   const [activeTab, setActiveTab] = useState(() =>
@@ -161,7 +178,9 @@ export function CAMOModule({
   const [editingAircraft, setEditingAircraft] = useState(null);
   const [beforeEditReg, setBeforeEditReg] = useState("");
   const [draftAircraft, setDraftAircraft] = useState({});
+  const [updateReason, setUpdateReason] = useState("");
   const [savingAircraft, setSavingAircraft] = useState(false);
+  const [historyAcft, setHistoryAcft] = useState(null);
 
   const [docsAcft, setDocsAcft] = useState(null);
   const [docsDraft, setDocsDraft] = useState([]);
@@ -170,6 +189,7 @@ export function CAMOModule({
     insuranceExpiry: "",
     noiseCertExpiry: "",
   });
+  const [docsUpdateReason, setDocsUpdateReason] = useState("");
   const [docsSaving, setDocsSaving] = useState(false);
 
   const [editingMel, setEditingMel] = useState(null);
@@ -183,7 +203,12 @@ export function CAMOModule({
     checkPerm(user, "camo.edit") || checkPerm(user, "fleet.docs_edit");
   const canDocsDownload =
     checkPerm(user, "camo.view") || checkPerm(user, "fleet.docs_download");
+  const canViewHistory = checkPerm(user, "fleet.history");
   const canMelEdit = checkPerm(user, "mel.edit");
+  const canManageInSettings =
+    checkPerm(user, "settings.fleet_manage") ||
+    checkPerm(user, "settings.general_edit") ||
+    checkPerm(user, "settings.view");
 
   // Only load locally if parent didn't pass camoList/melList
   useEffect(() => {
@@ -239,44 +264,20 @@ export function CAMOModule({
     }
   };
 
-  /* ═══ Aircraft CRUD (Two-Way Synced with Fleet) ═══ */
-  const openNewAircraft = () => {
-    if (!canEdit) return showToast("⚠️ ليس لديك صلاحية", "warning");
-    setBeforeEditReg("");
-    setDraftAircraft({
-      reg: "",
-      type: "",
-      tah: 0,
-      tac: 0,
-      lastCheckDate: "",
-      lastCheckType: "A",
-      nextCheckDate: "",
-      nextCheckType: "A",
-      coaExpiry: "",
-      insuranceExpiry: "",
-      noiseCertExpiry: "",
-      engine1Hours: 0,
-      engine1Cycles: 0,
-      engine2Hours: 0,
-      engine2Cycles: 0,
-      apuHours: 0,
-      apuCycles: 0,
-      llpHours: 0,
-      llpCycles: 0,
-      notes: "",
-      status: "AIRWORTHY",
-      attachments: [],
-    });
-    setEditingAircraft("new");
-  };
-
+  /* ═══ Aircraft Data Update Only (Add & Delete managed exclusively in Settings) ═══ */
   const openEditAircraft = (a) => {
-    if (!canEdit) return showToast("⚠️ ليس لديك صلاحية", "warning");
+    if (!canEdit) return showToast(lbl("ليس لديك صلاحية تحديث بيانات الطائرة", "No permission to update aircraft"), "warning");
     setBeforeEditReg(a.reg || "");
+    setUpdateReason("");
     setDraftAircraft({
       ...a,
-      lastCheckDate: a.lastCheckDate ? String(a.lastCheckDate).slice(0, 10) : "",
-      nextCheckDate: a.nextCheckDate ? String(a.nextCheckDate).slice(0, 10) : "",
+      msn: a.msn || a.serialNo || "",
+      lastCheckDate: (a.lastCheckDate || a.lastCheck)
+        ? String(a.lastCheckDate || a.lastCheck).slice(0, 10)
+        : "",
+      nextCheckDate: (a.nextCheckDate || a.nextCheck)
+        ? String(a.nextCheckDate || a.nextCheck).slice(0, 10)
+        : "",
       coaExpiry: a.coaExpiry ? String(a.coaExpiry).slice(0, 10) : "",
       insuranceExpiry: a.insuranceExpiry
         ? String(a.insuranceExpiry).slice(0, 10)
@@ -284,81 +285,67 @@ export function CAMOModule({
       noiseCertExpiry: a.noiseCertExpiry
         ? String(a.noiseCertExpiry).slice(0, 10)
         : "",
+      arcExpiry: a.arcExpiry ? String(a.arcExpiry).slice(0, 10) : "",
+      radioLicenseExpiry: a.radioLicenseExpiry
+        ? String(a.radioLicenseExpiry).slice(0, 10)
+        : "",
     });
     setEditingAircraft(a.id);
   };
 
   const saveAircraft = async () => {
+    if (!editingAircraft || editingAircraft === "new" || !canEdit) return;
     if (!draftAircraft.reg)
-      return showToast("⚠️ أدخل رقم التسجيل (Registration)", "warning");
+      return showToast(lbl("يرجى التأكد من رقم تسجيل الطائرة", "Registration is required"), "warning");
     setSavingAircraft(true);
     setSyncStatus?.("syncing");
     try {
       const { camoItem } = await saveAircraftFromCamo({
         draft: draftAircraft,
-        isNew: editingAircraft === "new",
+        isNew: false,
         beforeReg: beforeEditReg,
         fleet: sourceFleet,
         setFleet,
         camoList,
         setCamoList,
         userName: user?.fullName || "",
+        updateContext: {
+          user,
+          sourceModule: "CAMO",
+          reason: updateReason,
+        },
       });
 
       logSafe(
         user,
-        editingAircraft === "new" ? "CREATE" : "UPDATE",
+        "UPDATE",
         "CAMO+Fleet",
         camoItem.id,
         camoItem.reg,
-        { reg: camoItem.reg, type: camoItem.type }
+        { reg: camoItem.reg, type: camoItem.type, reason: updateReason || undefined }
       );
 
       setEditingAircraft(null);
+      setUpdateReason("");
       setSyncStatus?.("synced");
-      showToast("✅ تم حفظ الطائرة ومزامنتها تلقائياً مع Fleet", "success");
+      showToast(lbl("تم تحديث بيانات الطائرة وحفظ سجل التحديثات بنجاح", "Aircraft data updated & history logged"), "success");
     } catch (e) {
-      showToast("فشل الحفظ: " + e.message, "error");
+      showToast(lbl("فشل التحديث: ", "Update failed: ") + e.message, "error");
       setSyncStatus?.("error");
     } finally {
       setSavingAircraft(false);
     }
   };
 
-  const removeAircraft = async (acft) => {
-    if (!canEdit) return showToast("⚠️ ليس لديك صلاحية", "warning");
-    if (
-      !(await confirmAction(
-        `حذف الطائرة (${acft.reg}) من كلٍّ من CAMO والأسطول؟`
-      ))
-    )
-      return;
-    setSyncStatus?.("syncing");
-    try {
-      await deleteAircraftBothWays({
-        reg: acft.reg,
-        fleet: sourceFleet,
-        setFleet,
-        camoList,
-        setCamoList,
-      });
-      logSafe(user, "DELETE", "CAMO+Fleet", acft.id, acft.reg || "", {});
-      setSyncStatus?.("synced");
-      showToast("✅ تم الحذف من CAMO والأسطول", "success");
-    } catch (e) {
-      setSyncStatus?.("error");
-      showToast("فشل الحذف: " + e.message, "error");
-    }
-  };
-
   /* ═══ Documents & Certificates Modal (Two-Way Synced with Fleet) ═══ */
   const openDocsModal = (a) => {
     if (!canDocsView) {
-      showToast("⚠️ ليس لديك صلاحية عرض المستندات", "warning");
+      showToast(lbl("ليس لديك صلاحية عرض المستندات", "No permission to view documents"), "warning");
       return;
     }
     setDocsAcft(a);
     setDocsDraft(parseDocsList(a.attachments));
+    setDocsUpdateReason("");
     setCertDatesDraft({
       coaExpiry: a.coaExpiry ? String(a.coaExpiry).slice(0, 10) : "",
       insuranceExpiry: a.insuranceExpiry
@@ -372,7 +359,7 @@ export function CAMOModule({
 
   const saveDocsModal = async () => {
     if (!canDocsEdit) {
-      showToast("⚠️ ليس لديك صلاحية تعديل المستندات", "warning");
+      showToast(lbl("ليس لديك صلاحية تحديث المستندات", "No permission to update documents"), "warning");
       return;
     }
     if (!docsAcft) return;
@@ -388,6 +375,11 @@ export function CAMOModule({
         camoList,
         setCamoList,
         userName: user?.fullName || "",
+        updateContext: {
+          user,
+          sourceModule: "CAMO (Docs)",
+          reason: docsUpdateReason,
+        },
       });
 
       logSafe(
@@ -396,19 +388,20 @@ export function CAMOModule({
         "CAMO+Fleet (Documents)",
         docsAcft.id,
         docsAcft.reg,
-        { count: docsDraft.length }
+        { count: docsDraft.length, reason: docsUpdateReason || undefined }
       );
 
       setDocsAcft(null);
       setDocsDraft([]);
+      setDocsUpdateReason("");
       setSyncStatus?.("synced");
       showToast(
-        "✅ تم حفظ المستندات والشهادات ومزامنتها مع قسم الأسطول (Fleet)",
+        lbl("تم تحديث المستندات والشهادات ومزامنتها مع الأسطول بنجاح", "Documents & certificates updated and synced with Fleet"),
         "success"
       );
     } catch (e) {
       setSyncStatus?.("error");
-      showToast("❌ فشل الحفظ: " + e.message, "error");
+      showToast(lbl("فشل الحفظ: ", "Save failed: ") + e.message, "error");
     } finally {
       setDocsSaving(false);
     }
@@ -543,34 +536,34 @@ export function CAMOModule({
             </div>
             <div>
               <h2
-                className="text-lg font-bold flex items-center gap-2"
+                className="text-lg font-bold flex items-center gap-2 flex-wrap"
                 style={{ color: "var(--text-primary)" }}
               >
-                <span>CAMO — Continuous Airworthiness</span>
+                <span>{lbl("إدارة الصلاحية المستمرة (CAMO)", "CAMO — Continuous Airworthiness")}</span>
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500">
-                  ⇄ Fleet Linked
+                  ⇄ {lbl("مرتبط بالأسطول", "Fleet Linked")}
                 </span>
               </h2>
               <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                {counters.total} aircraft · {counters.openMel} open MEL items · مرتبط ثنائياً مع الأسطول والمستندات
+                {counters.total} {lbl("طائرة", "aircraft")} · {counters.openMel} {lbl("عنصر MEL مفتوح", "open MEL items")}
               </p>
             </div>
           </div>
 
-          {(canEdit || canDocsEdit) && (
+          {canManageInSettings && setTab && (
             <button
-              onClick={handleManualSync}
-              disabled={syncingBoth}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold border transition hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50"
+              type="button"
+              onClick={() => setTab("settings.fleet-setup")}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition hover:opacity-90 cursor-pointer"
               style={{
                 borderColor: "var(--border-default)",
-                color: "var(--text-primary)",
+                color: "var(--brand-primary)",
+                backgroundColor: "var(--bg-app)",
               }}
+              title={lbl("إضافة أو حذف الطائرات يتم من الإعدادات فقط", "Add / Delete aircraft exclusively in Settings")}
             >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${syncingBoth ? "animate-spin" : ""}`}
-              />
-              مزامنة CAMO ↔ Fleet
+              <Settings className="w-3.5 h-3.5" />
+              <span>{lbl("إضافة / حذف الطائرات من الإعدادات", "Add / Delete in Settings")}</span>
             </button>
           )}
         </div>
@@ -585,20 +578,17 @@ export function CAMOModule({
               ? [
                   {
                     id: "dashboard",
-                    label:
-                      lang === "ar"
-                        ? "داشبورد الكامو والصلاحية"
-                        : "CAMO Dashboard",
+                    label: lbl("لوحة الكامو والصلاحية", "CAMO Dashboard"),
                     icon: Gauge,
                   },
                 ]
               : []),
-            { id: "aircraft", label: "Aircraft", icon: Plane },
-            { id: "checks", label: "Checks", icon: Calendar },
-            { id: "components", label: "Components", icon: Wrench },
-            { id: "documents", label: "Documents (المستندات)", icon: FileText },
+            { id: "aircraft", label: lbl("الطائرات", "Aircraft"), icon: Plane },
+            { id: "checks", label: lbl("الفحوصات", "Checks"), icon: Calendar },
+            { id: "components", label: lbl("المكونات", "Components"), icon: Wrench },
+            { id: "documents", label: lbl("المستندات", "Documents"), icon: FileText },
             { id: "mel", label: "MEL", icon: AlertTriangle },
-            { id: "integrity", label: "Integrity", icon: Activity },
+            { id: "integrity", label: lbl("فحص الترابط", "Integrity"), icon: Activity },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -606,7 +596,7 @@ export function CAMOModule({
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold border-b-2 transition whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold border-b-2 transition whitespace-nowrap shrink-0 cursor-pointer"
                 style={{
                   borderColor: active ? "var(--brand-primary)" : "transparent",
                   color: active ? "var(--brand-primary)" : "var(--text-muted)",
@@ -620,7 +610,7 @@ export function CAMOModule({
           })}
         </div>
 
-        {/* Search + Add */}
+        {/* Search + MEL Add */}
         {activeTab !== "dashboard" && activeTab !== "integrity" && (
           <div className="flex flex-wrap gap-2 items-center mt-3">
             <div className="relative flex-1 min-w-[200px]">
@@ -631,26 +621,17 @@ export function CAMOModule({
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search aircraft, registration, MEL…"
+                placeholder={lbl("ابحث برقم التسجيل أو الطراز أو MEL...", "Search aircraft, registration, MEL…")}
                 className="ps-9"
               />
             </div>
-            {activeTab === "aircraft" && canEdit && (
-              <button
-                onClick={openNewAircraft}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-bold text-white whitespace-nowrap shrink-0"
-                style={{ background: "var(--brand-gradient)" }}
-              >
-                <Plus className="w-4 h-4" /> Add Aircraft
-              </button>
-            )}
             {activeTab === "mel" && canMelEdit && (
               <button
                 onClick={openNewMel}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-bold text-white whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-bold text-white whitespace-nowrap shrink-0 cursor-pointer"
                 style={{ background: "var(--brand-gradient)" }}
               >
-                <Plus className="w-4 h-4" /> Add MEL
+                <Plus className="w-4 h-4" /> {lbl("إضافة MEL", "Add MEL")}
               </button>
             )}
           </div>
@@ -665,19 +646,19 @@ export function CAMOModule({
           }}
         >
           <span>
-            Airworthy: <b className="text-emerald-500">{counters.airworthy}</b>
+            {lbl("صالحة للطيران", "Airworthy")}: <b className="text-emerald-500">{counters.airworthy}</b>
           </span>
           <span>·</span>
           <span>
-            Due Soon: <b className="text-amber-500">{counters.dueSoon}</b>
+            {lbl("مستحقة قريباً", "Due Soon")}: <b className="text-amber-500">{counters.dueSoon}</b>
           </span>
           <span>·</span>
           <span>
-            Overdue: <b className="text-rose-500">{counters.overdue}</b>
+            {lbl("متأخرة", "Overdue")}: <b className="text-rose-500">{counters.overdue}</b>
           </span>
           <span>·</span>
           <span>
-            Open MEL: <b className="text-amber-500">{counters.openMel}</b>
+            {lbl("عناصر MEL مفتوحة", "Open MEL")}: <b className="text-amber-500">{counters.openMel}</b>
           </span>
         </div>
       </div>
@@ -687,7 +668,7 @@ export function CAMOModule({
           className="text-center py-12"
           style={{ color: "var(--text-muted)" }}
         >
-          جاري تحميل بيانات الصلاحية...
+          {lbl("جاري تحميل بيانات الصلاحية...", "Loading airworthiness data...")}
         </div>
       )}
 
@@ -778,7 +759,7 @@ export function CAMOModule({
                     </div>
                   </div>
                   <div className="p-2 rounded col-span-2" style={innerBoxStyle}>
-                    <div style={{ color: "var(--text-muted)" }}>Next Check</div>
+                    <div style={{ color: "var(--text-muted)" }}>{lbl("الفحص القادم", "Next Check")}</div>
                     <div
                       className="font-mono font-bold"
                       style={{ color: "var(--text-primary)" }}
@@ -789,42 +770,66 @@ export function CAMOModule({
                   </div>
                 </div>
 
+                {(a.lastUpdatedBy || a.lastUpdatedAt) && (
+                  <div className="text-[10.5px] px-2 py-1 rounded flex items-center justify-between gap-2" style={innerBoxStyle}>
+                    <span className="truncate" style={{ color: "var(--text-muted)" }}>
+                      {lbl("آخر تحديث", "Updated")}:{" "}
+                      <b style={{ color: "var(--text-primary)" }}>{a.lastUpdatedBy || "—"}</b>
+                      {a.lastUpdatedSource && (
+                        <span className="ms-1 text-[9px] font-mono text-sky-500">
+                          ({a.lastUpdatedSource})
+                        </span>
+                      )}
+                    </span>
+                    <span className="font-mono text-[9.5px] shrink-0" style={{ color: "var(--text-muted)" }}>
+                      {a.lastUpdatedAt ? fmtDateTime(a.lastUpdatedAt) : ""}
+                    </span>
+                  </div>
+                )}
+
                 {openMel > 0 && (
                   <div className="p-2 rounded text-xs bg-amber-500/15 text-amber-500 border border-amber-500/30">
-                    ⚠️ {openMel} MEL item{openMel > 1 ? "s" : ""} open
+                    ⚠️ {openMel} {lbl("عنصر MEL مفتوح", openMel > 1 ? "MEL items open" : "MEL item open")}
                   </div>
                 )}
 
                 <div
-                  className="flex gap-2 pt-2"
+                  className="flex gap-1.5 pt-2"
                   style={{ borderTop: "1px solid var(--border-default)" }}
                 >
                   {canEdit && (
                     <button
+                      type="button"
                       onClick={() => openEditAircraft(a)}
-                      className="flex-1 py-2 rounded-lg bg-amber-500/15 text-amber-500 hover:bg-amber-500/25 text-xs font-bold flex items-center justify-center gap-1 transition"
+                      className="flex-1 py-2 rounded-lg bg-amber-500/15 text-amber-500 hover:bg-amber-500/25 text-xs font-bold flex items-center justify-center gap-1 transition cursor-pointer"
                     >
-                      <Edit className="w-3.5 h-3.5" /> Edit
+                      <RefreshCw className="w-3.5 h-3.5" /> {lbl("تحديث البيانات", "Update Data")}
                     </button>
                   )}
                   {canDocsView && (
                     <button
+                      type="button"
                       onClick={() => openDocsModal(a)}
-                      className="flex-1 py-2 rounded-lg bg-purple-500/15 text-purple-500 hover:bg-purple-500/25 text-xs font-bold flex items-center justify-center gap-1 transition"
+                      className="flex-1 py-2 rounded-lg bg-purple-500/15 text-purple-500 hover:bg-purple-500/25 text-xs font-bold flex items-center justify-center gap-1 transition cursor-pointer"
                     >
                       <Paperclip className="w-3.5 h-3.5" />
-                      <span>مستندات</span>
+                      <span>{lbl("المستندات", "Docs")}</span>
                       <span className="ms-0.5 bg-purple-600 text-white text-[10px] font-bold rounded-full px-1.5">
                         {docs.length}
                       </span>
                     </button>
                   )}
-                  {canEdit && (
+                  {canViewHistory && (
                     <button
-                      onClick={() => removeAircraft(a)}
-                      className="py-2 px-3 rounded-lg bg-rose-500/15 text-rose-500 hover:bg-rose-500/25 text-xs transition"
+                      type="button"
+                      onClick={() => setHistoryAcft(a)}
+                      className="py-2 px-2.5 rounded-lg bg-sky-500/15 text-sky-500 hover:bg-sky-500/25 text-xs font-bold flex items-center justify-center gap-1 transition cursor-pointer"
+                      title={lbl("سجل التحديثات", "Update History")}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <History className="w-3.5 h-3.5" />
+                      {(a.updateHistory || []).length > 0 && (
+                        <span className="font-mono text-[10px]">{(a.updateHistory || []).length}</span>
+                      )}
                     </button>
                   )}
                 </div>
@@ -846,14 +851,14 @@ export function CAMOModule({
             >
               <tr>
                 {[
-                  "Reg",
-                  "Aircraft Type",
-                  "Last Check",
-                  "Check Type",
-                  "Next Check",
-                  "Next Type",
-                  "Days Left",
-                  "Status",
+                  lbl("التسجيل", "Reg"),
+                  lbl("طراز الطائرة", "Aircraft Type"),
+                  lbl("آخر فحص", "Last Check"),
+                  lbl("نوع الفحص", "Check Type"),
+                  lbl("الفحص القادم", "Next Check"),
+                  lbl("النوع القادم", "Next Type"),
+                  lbl("الأيام المتبقية", "Days Left"),
+                  lbl("الحالة", "Status"),
                 ].map((h, idx) => (
                   <th
                     key={`${h}-${idx}`}
@@ -928,8 +933,8 @@ export function CAMOModule({
                     >
                       {days !== null
                         ? days < 0
-                          ? `${Math.abs(days)} overdue`
-                          : `${days}d`
+                          ? lbl(`متأخر ${Math.abs(days)} يوم`, `${Math.abs(days)} overdue`)
+                          : lbl(`${days} يوم`, `${days}d`)
                         : "—"}
                     </td>
                     <td className="px-3 py-2">
@@ -956,25 +961,41 @@ export function CAMOModule({
               className="rounded-xl p-4 space-y-2"
               style={cardStyle}
             >
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <div
                   className="font-bold font-mono"
                   style={{ color: "var(--text-primary)" }}
                 >
                   {a.reg} · {a.type}
                 </div>
-                {canEdit && (
-                  <button
-                    onClick={() => openEditAircraft(a)}
-                    className="px-2.5 py-1 rounded bg-amber-500/15 text-amber-500 text-xs font-bold flex items-center gap-1"
-                  >
-                    <Edit className="w-3 h-3" /> Edit
-                  </button>
-                )}
+                <div className="flex items-center gap-1.5">
+                  {canViewHistory && (
+                    <button
+                      type="button"
+                      onClick={() => setHistoryAcft(a)}
+                      className="px-2 py-1 rounded bg-sky-500/15 text-sky-500 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                      title={lbl("سجل التحديثات", "Update History")}
+                    >
+                      <History className="w-3 h-3" />
+                      {(a.updateHistory || []).length > 0 && (
+                        <span className="font-mono text-[10px]">{(a.updateHistory || []).length}</span>
+                      )}
+                    </button>
+                  )}
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => openEditAircraft(a)}
+                      className="px-2.5 py-1 rounded bg-amber-500/15 text-amber-500 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" /> {lbl("تحديث البيانات", "Update Data")}
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div className="p-2 rounded" style={innerBoxStyle}>
-                  <div style={{ color: "var(--text-muted)" }}>Engine 1</div>
+                  <div style={{ color: "var(--text-muted)" }}>{lbl("المحرك 1", "Engine 1")}</div>
                   <div
                     className="font-mono font-bold"
                     style={{ color: "var(--text-primary)" }}
@@ -984,7 +1005,7 @@ export function CAMOModule({
                   </div>
                 </div>
                 <div className="p-2 rounded" style={innerBoxStyle}>
-                  <div style={{ color: "var(--text-muted)" }}>Engine 2</div>
+                  <div style={{ color: "var(--text-muted)" }}>{lbl("المحرك 2", "Engine 2")}</div>
                   <div
                     className="font-mono font-bold"
                     style={{ color: "var(--text-primary)" }}
@@ -1031,13 +1052,13 @@ export function CAMOModule({
             >
               <tr>
                 {[
-                  "Reg",
-                  "Type",
-                  "COA Expiry",
-                  "Insurance",
-                  "Noise Cert",
-                  "المستندات المرفقة (Fleet ⇄ CAMO)",
-                  "الإجراءات",
+                  lbl("التسجيل", "Reg"),
+                  lbl("الطراز", "Type"),
+                  lbl("انتهاء الصلاحية COA", "COA Expiry"),
+                  lbl("التأمين", "Insurance"),
+                  lbl("شهادة الضوضاء", "Noise Cert"),
+                  lbl("المستندات المرفقة (الأسطول ⇄ الكامو)", "Attached Documents (Fleet ⇄ CAMO)"),
+                  lbl("الإجراءات", "Actions"),
                 ].map((h, idx) => (
                   <th
                     key={`${h}-${idx}`}
@@ -1103,7 +1124,7 @@ export function CAMOModule({
                           className="text-xs"
                           style={{ color: "var(--text-muted)" }}
                         >
-                          لا توجد مرفقات بعد
+                          {lbl("لا توجد مرفقات بعد", "No attachments yet")}
                         </span>
                       ) : (
                         <div className="flex flex-wrap gap-1.5">
@@ -1144,13 +1165,13 @@ export function CAMOModule({
                       <button
                         type="button"
                         onClick={() => openDocsModal(a)}
-                        className="px-3 py-1.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 transition hover:opacity-90 whitespace-nowrap"
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 transition hover:opacity-90 whitespace-nowrap cursor-pointer"
                         style={{ background: "var(--brand-gradient)" }}
                       >
                         <Paperclip className="w-3.5 h-3.5" />
                         {canDocsEdit
-                          ? `إدارة وتعديل (${docs.length})`
-                          : `عرض (${docs.length})`}
+                          ? lbl(`تحديث (${docs.length})`, `Update (${docs.length})`)
+                          : lbl(`عرض (${docs.length})`, `View (${docs.length})`)}
                       </button>
                     </td>
                   </tr>
@@ -1171,7 +1192,7 @@ export function CAMOModule({
                 style={{ color: "var(--text-muted)" }}
               />
               <div style={{ color: "var(--text-muted)" }}>
-                لا توجد عناصر MEL مسجلة
+                {lbl("لا توجد عناصر MEL مسجلة", "No MEL items recorded")}
               </div>
             </div>
           ) : (
@@ -1217,7 +1238,7 @@ export function CAMOModule({
 
                   <div className="grid grid-cols-3 gap-2 text-xs">
                     <div className="p-2 rounded" style={innerBoxStyle}>
-                      <div style={{ color: "var(--text-muted)" }}>Opened</div>
+                      <div style={{ color: "var(--text-muted)" }}>{lbl("تاريخ الفتح", "Opened")}</div>
                       <div
                         className="font-mono"
                         style={{ color: "var(--text-primary)" }}
@@ -1226,7 +1247,7 @@ export function CAMOModule({
                       </div>
                     </div>
                     <div className="p-2 rounded" style={innerBoxStyle}>
-                      <div style={{ color: "var(--text-muted)" }}>Due</div>
+                      <div style={{ color: "var(--text-muted)" }}>{lbl("الاستحقاق", "Due")}</div>
                       <div
                         className={`font-mono ${
                           isOverdue ? "text-rose-500 font-bold" : ""
@@ -1240,7 +1261,7 @@ export function CAMOModule({
                     </div>
                     <div className="p-2 rounded" style={innerBoxStyle}>
                       <div style={{ color: "var(--text-muted)" }}>
-                        Days Left
+                        {lbl("الأيام المتبقية", "Days Left")}
                       </div>
                       <div
                         className={`font-mono font-bold ${
@@ -1253,8 +1274,8 @@ export function CAMOModule({
                       >
                         {days !== null
                           ? days < 0
-                            ? `${Math.abs(days)} overdue`
-                            : `${days}d`
+                            ? lbl(`متأخر ${Math.abs(days)} يوم`, `${Math.abs(days)} overdue`)
+                            : lbl(`${days} يوم`, `${days}d`)
                           : "—"}
                       </div>
                     </div>
@@ -1263,7 +1284,7 @@ export function CAMOModule({
                   {m.restrictions && (
                     <div className="p-2 rounded text-xs" style={innerBoxStyle}>
                       <div style={{ color: "var(--text-muted)" }}>
-                        Restrictions:
+                        {lbl("القيود التشغيلية:", "Restrictions:")}
                       </div>
                       <div style={{ color: "var(--text-primary)" }}>
                         {m.restrictions}
@@ -1287,21 +1308,21 @@ export function CAMOModule({
                     >
                       <button
                         onClick={() => openEditMel(m)}
-                        className="flex-1 py-1.5 rounded bg-amber-500/15 text-amber-500 text-xs font-bold flex items-center justify-center gap-1"
+                        className="flex-1 py-1.5 rounded bg-amber-500/15 text-amber-500 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
                       >
-                        <Edit className="w-3.5 h-3.5" /> Edit
+                        <Edit className="w-3.5 h-3.5" /> {lbl("تحديث", "Edit")}
                       </button>
                       {m.status === "OPEN" && (
                         <button
                           onClick={() => closeMel(m.id)}
-                          className="flex-1 py-1.5 rounded bg-emerald-500/15 text-emerald-500 text-xs font-bold flex items-center justify-center gap-1"
+                          className="flex-1 py-1.5 rounded bg-emerald-500/15 text-emerald-500 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Close
+                          <CheckCircle2 className="w-3.5 h-3.5" /> {lbl("إغلاق", "Close")}
                         </button>
                       )}
                       <button
                         onClick={() => removeMel(m.id)}
-                        className="py-1.5 px-3 rounded bg-rose-500/15 text-rose-500 text-xs"
+                        className="py-1.5 px-3 rounded bg-rose-500/15 text-rose-500 text-xs cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1323,311 +1344,616 @@ export function CAMOModule({
         />
       )}
 
-      {/* ═══ MODAL: AIRCRAFT (Synced with Fleet) ═══ */}
+      {/* ═══ FULL-SCREEN SINGLE-PAGE AIRCRAFT UPDATE (Mirrored & Synced 2-Way with Settings Fleet) ═══ */}
       <Modal
         open={!!editingAircraft}
-        title={
-          editingAircraft === "new"
-            ? "Add Aircraft (CAMO ⇄ Fleet)"
-            : `Edit Aircraft — ${draftAircraft.reg || ""}`
-        }
+        title={`${lbl("تحديد وتحديث بيانات الطائرة الشاملة", "Aircraft Master & CAMO Profile")} — ${draftAircraft.reg || ""}`}
         onClose={() => setEditingAircraft(null)}
-        wide
+        size="screen"
         footer={
           <>
             <button
+              type="button"
               onClick={() => setEditingAircraft(null)}
-              className="px-4 py-2 rounded-lg text-sm font-bold border"
+              className="px-3.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer"
               style={{
                 borderColor: "var(--border-default)",
                 color: "var(--text-muted)",
               }}
             >
-              Cancel
+              {lbl("إلغاء", "Cancel")}
             </button>
             <button
+              type="button"
               onClick={saveAircraft}
               disabled={savingAircraft}
-              className="px-4 py-2 rounded-lg text-sm font-bold text-white flex items-center gap-2 disabled:opacity-50"
+              className="px-4 py-1.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
               style={{ background: "var(--brand-gradient)" }}
             >
-              <Save className="w-4 h-4" />{" "}
-              {savingAircraft ? "Saving…" : "Save & Sync Fleet"}
+              <Save className="w-3.5 h-3.5" />{" "}
+              {savingAircraft
+                ? lbl("جاري المزامنة…", "Syncing…")
+                : lbl("حفظ ومزامنة مع الإعدادات والأسطول", "Save & Sync with Settings/Fleet")}
             </button>
           </>
         }
       >
-        <div className="space-y-4">
-          <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-600 dark:text-emerald-400 font-semibold">
-            ⇄ يتم تحديث الطائرة ومواعيد الصيانة والشهادات تلقائياً في كلٍّ من CAMO وقسم الأسطول (Fleet).
-          </div>
+        <div className="w-full grid grid-cols-1 xl:grid-cols-12 gap-2 items-start">
+          {/* LEFT COLUMN (7 cols): Identity, Hours, Status & Technical Specs */}
+          <div className="xl:col-span-7 space-y-2">
+            {/* Identity, Operational Hours & Status */}
+            <section
+              className="p-2.5 rounded-lg border space-y-2"
+              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
+            >
+              <div className="flex items-center justify-between gap-2 pb-1 border-b" style={{ borderColor: "var(--border-default)" }}>
+                <div className="text-[11px] font-bold flex items-center gap-1.5" style={{ color: "var(--text-primary)" }}>
+                  <Plane className="w-3.5 h-3.5 text-sky-500" />
+                  <span>{lbl("الهوية والتسجيل وساعات التشغيل والحالة", "Identity, Hours & Operational Status")}</span>
+                </div>
+                <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-600 dark:text-sky-400">
+                  {draftAircraft.reg || "AIRCRAFT"}
+                </span>
+              </div>
 
-          <div className="grid md:grid-cols-3 gap-3">
-            <Field label="Registration">
-              <Input
-                value={draftAircraft.reg || ""}
-                onChange={(e) =>
-                  setDraftAircraft({
-                    ...draftAircraft,
-                    reg: e.target.value.toUpperCase(),
-                  })
-                }
-                className="font-mono"
-              />
-            </Field>
-            <Field label="Type">
-              <Input
-                value={draftAircraft.type || ""}
-                onChange={(e) =>
-                  setDraftAircraft({ ...draftAircraft, type: e.target.value })
-                }
-              />
-            </Field>
-            <Field label="Status">
-              <Select
-                value={draftAircraft.status || "AIRWORTHY"}
-                onChange={(e) =>
-                  setDraftAircraft({ ...draftAircraft, status: e.target.value })
-                }
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
+                <Field label={lbl("رقم التسجيل *", "Registration *")} compact>
+                  <Input
+                    value={draftAircraft.reg || ""}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        reg: e.target.value.toUpperCase(),
+                      })
+                    }
+                    className="font-mono h-7 text-[11px] px-2"
+                  />
+                </Field>
+                <Field label={lbl("طراز الطائرة", "Aircraft Type")} compact>
+                  <Input
+                    value={draftAircraft.type || ""}
+                    onChange={(e) =>
+                      setDraftAircraft({ ...draftAircraft, type: e.target.value })
+                    }
+                    className="h-7 text-[11px] px-2"
+                  />
+                </Field>
+                <Field label={lbl("رمز الإيكاو (ICAO)", "ICAO Type")} compact>
+                  <Input
+                    value={draftAircraft.icaoCode || ""}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        icaoCode: e.target.value.toUpperCase().slice(0, 6),
+                      })
+                    }
+                    className="font-mono h-7 text-[11px] px-2"
+                  />
+                </Field>
+                <Field label={lbl("الشركة المصنعة", "Manufacturer")} compact>
+                  <Input
+                    value={draftAircraft.manufacturer || ""}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        manufacturer: e.target.value,
+                      })
+                    }
+                    className="h-7 text-[11px] px-2"
+                  />
+                </Field>
+                <Field label={lbl("الرقم التسلسلي MSN", "MSN")} compact>
+                  <Input
+                    value={draftAircraft.msn || ""}
+                    onChange={(e) =>
+                      setDraftAircraft({ ...draftAircraft, msn: e.target.value })
+                    }
+                    className="font-mono h-7 text-[11px] px-2"
+                  />
+                </Field>
+                <Field label={lbl("سنة الصنع", "Year")} compact>
+                  <Input
+                    type="number"
+                    value={draftAircraft.yearBuilt || ""}
+                    onChange={(e) =>
+                      setDraftAircraft({ ...draftAircraft, yearBuilt: e.target.value })
+                    }
+                    className="font-mono h-7 text-[11px] px-2 tabular-nums"
+                  />
+                </Field>
+                <Field label={lbl("القاعدة (Base)", "Home Base")} compact>
+                  <Input
+                    value={draftAircraft.homeBase || ""}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        homeBase: e.target.value.toUpperCase().slice(0, 4),
+                      })
+                    }
+                    className="font-mono h-7 text-[11px] px-2"
+                  />
+                </Field>
+                <Field label={lbl("المشغل / المالك", "Operator")} compact>
+                  <Input
+                    value={draftAircraft.operatorName || ""}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        operatorName: e.target.value,
+                      })
+                    }
+                    className="h-7 text-[11px] px-2"
+                  />
+                </Field>
+                <Field label="TAH (Hours)" compact>
+                  <Input
+                    type="number"
+                    value={draftAircraft.tah || 0}
+                    onChange={(e) =>
+                      setDraftAircraft({ ...draftAircraft, tah: +e.target.value })
+                    }
+                    className="font-mono h-7 text-[11px] px-2 tabular-nums"
+                  />
+                </Field>
+                <Field label="TAC (Cycles)" compact>
+                  <Input
+                    type="number"
+                    value={draftAircraft.tac || 0}
+                    onChange={(e) =>
+                      setDraftAircraft({ ...draftAircraft, tac: +e.target.value })
+                    }
+                    className="font-mono h-7 text-[11px] px-2 tabular-nums"
+                  />
+                </Field>
+              </div>
+
+              {/* Operational Status Selector */}
+              <div className="pt-0.5">
+                <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  {lbl("حالة الطائرة (Status)", "Aircraft Status")}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-1">
+                  {AIRCRAFT_STATUSES.map((s) => {
+                    const active = draftAircraft.status === s.key;
+                    return (
+                      <button
+                        key={s.key}
+                        type="button"
+                        onClick={() =>
+                          setDraftAircraft({ ...draftAircraft, status: s.key })
+                        }
+                        className="flex items-center gap-1.5 px-2 py-1 rounded border text-[10.5px] font-semibold cursor-pointer transition"
+                        style={{
+                          backgroundColor: active ? "var(--bg-card)" : "transparent",
+                          borderColor: active
+                            ? "var(--brand-primary)"
+                            : "var(--border-default)",
+                        }}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ background: s.dot }}
+                        />
+                        <span
+                          className="truncate flex-1 text-start"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {lbl(s.ar, s.en)}
+                        </span>
+                        {active && (
+                          <Check
+                            className="w-3 h-3 shrink-0"
+                            style={{ color: "var(--brand-primary)" }}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+
+            {/* Technical Specs, Capacity & Notes */}
+            <section
+              className="p-2.5 rounded-lg border space-y-1.5"
+              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
+            >
+              <div
+                className="text-[11px] font-bold flex items-center gap-1.5 pb-1 border-b"
+                style={{ color: "var(--text-primary)", borderColor: "var(--border-default)" }}
               >
-                <option value="AIRWORTHY">AIRWORTHY</option>
-                <option value="GROUNDED">GROUNDED</option>
-              </Select>
-            </Field>
-            <Field label="TAH">
-              <Input
-                type="number"
-                value={draftAircraft.tah || 0}
-                onChange={(e) =>
-                  setDraftAircraft({ ...draftAircraft, tah: +e.target.value })
-                }
-              />
-            </Field>
-            <Field label="TAC">
-              <Input
-                type="number"
-                value={draftAircraft.tac || 0}
-                onChange={(e) =>
-                  setDraftAircraft({ ...draftAircraft, tac: +e.target.value })
-                }
-              />
-            </Field>
-          </div>
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                <span>{lbl("المواصفات الفنية والأداء والملاحظات", "Technical Specs, Performance & Notes")}</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
+                <Field label={lbl("سعة الركاب Max PAX", "Max PAX")} compact>
+                  <Input
+                    type="number"
+                    value={draftAircraft.maxPax || ""}
+                    onChange={(e) =>
+                      setDraftAircraft({ ...draftAircraft, maxPax: e.target.value })
+                    }
+                    className="font-mono h-7 text-[11px] px-2 tabular-nums"
+                  />
+                </Field>
+                <Field label={lbl("أقصى وزن MTOW kg", "MTOW (kg)")} compact>
+                  <Input
+                    type="number"
+                    value={draftAircraft.mtowKg || ""}
+                    onChange={(e) =>
+                      setDraftAircraft({ ...draftAircraft, mtowKg: e.target.value })
+                    }
+                    className="font-mono h-7 text-[11px] px-2 tabular-nums"
+                  />
+                </Field>
+                <Field label={lbl("المدى Range NM", "Range (NM)")} compact>
+                  <Input
+                    type="number"
+                    value={draftAircraft.rangeNm || ""}
+                    onChange={(e) =>
+                      setDraftAircraft({ ...draftAircraft, rangeNm: e.target.value })
+                    }
+                    className="font-mono h-7 text-[11px] px-2 tabular-nums"
+                  />
+                </Field>
+                <Field label={lbl("سعة الوقود", "Fuel Capacity")} compact>
+                  <Input
+                    value={draftAircraft.fuelCapacity || ""}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        fuelCapacity: e.target.value,
+                      })
+                    }
+                    className="font-mono h-7 text-[11px] px-2"
+                  />
+                </Field>
+                <Field label={lbl("سرعة الطيران", "Cruise Speed")} compact>
+                  <Input
+                    value={draftAircraft.cruiseSpeed || ""}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        cruiseSpeed: e.target.value,
+                      })
+                    }
+                    className="font-mono h-7 text-[11px] px-2"
+                  />
+                </Field>
+                <div className="col-span-2 sm:col-span-3 lg:col-span-5">
+                  <Field
+                    label={lbl(
+                      "ملاحظات فنية وتشغيلية",
+                      "Technical & Operational Notes (RVSM / ETOPS / Equipment)"
+                    )}
+                    compact
+                  >
+                    <Input
+                      value={draftAircraft.notes || ""}
+                      onChange={(e) =>
+                        setDraftAircraft({ ...draftAircraft, notes: e.target.value })
+                      }
+                      className="h-7 text-[11px] px-2"
+                    />
+                  </Field>
+                </div>
+              </div>
+            </section>
 
-          <div className="grid md:grid-cols-4 gap-3">
-            <Field label="Last Check">
-              <Input
-                type="date"
-                value={draftAircraft.lastCheckDate || ""}
-                onChange={(e) =>
-                  setDraftAircraft({
-                    ...draftAircraft,
-                    lastCheckDate: e.target.value,
-                  })
-                }
-              />
-            </Field>
-            <Field label="Last Type">
-              <Select
-                value={draftAircraft.lastCheckType || "A"}
-                onChange={(e) =>
-                  setDraftAircraft({
-                    ...draftAircraft,
-                    lastCheckType: e.target.value,
-                  })
-                }
+            {/* Engines, APU & LLP Counters */}
+            <section
+              className="p-2.5 rounded-lg border space-y-1.5"
+              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
+            >
+              <div
+                className="text-[11px] font-bold flex items-center gap-1.5 pb-1 border-b"
+                style={{ color: "var(--text-primary)", borderColor: "var(--border-default)" }}
               >
-                {["A", "B", "C", "D"].map((ct) => (
-                  <option key={ct} value={ct}>
-                    {ct}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Next Check">
-              <Input
-                type="date"
-                value={draftAircraft.nextCheckDate || ""}
-                onChange={(e) =>
-                  setDraftAircraft({
-                    ...draftAircraft,
-                    nextCheckDate: e.target.value,
-                  })
-                }
-              />
-            </Field>
-            <Field label="Next Type">
-              <Select
-                value={draftAircraft.nextCheckType || "A"}
-                onChange={(e) =>
-                  setDraftAircraft({
-                    ...draftAircraft,
-                    nextCheckType: e.target.value,
-                  })
-                }
+                <Wrench className="w-3.5 h-3.5 text-amber-500" />
+                <span>{lbl("عدادات المحركات و APU و LLP", "Engines, APU & LLP Counters")}</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5">
+                <Field label={lbl("محرك 1 (ساعات)", "ENG 1 (h)")} compact>
+                  <Input
+                    type="number"
+                    value={draftAircraft.engine1Hours || 0}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        engine1Hours: +e.target.value,
+                      })
+                    }
+                    className="font-mono h-7 text-[11px] px-2 tabular-nums"
+                  />
+                </Field>
+                <Field label={lbl("محرك 1 (دورات)", "ENG 1 (c)")} compact>
+                  <Input
+                    type="number"
+                    value={draftAircraft.engine1Cycles || 0}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        engine1Cycles: +e.target.value,
+                      })
+                    }
+                    className="font-mono h-7 text-[11px] px-2 tabular-nums"
+                  />
+                </Field>
+                <Field label={lbl("محرك 2 (ساعات)", "ENG 2 (h)")} compact>
+                  <Input
+                    type="number"
+                    value={draftAircraft.engine2Hours || 0}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        engine2Hours: +e.target.value,
+                      })
+                    }
+                    className="font-mono h-7 text-[11px] px-2 tabular-nums"
+                  />
+                </Field>
+                <Field label={lbl("محرك 2 (دورات)", "ENG 2 (c)")} compact>
+                  <Input
+                    type="number"
+                    value={draftAircraft.engine2Cycles || 0}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        engine2Cycles: +e.target.value,
+                      })
+                    }
+                    className="font-mono h-7 text-[11px] px-2 tabular-nums"
+                  />
+                </Field>
+                <Field label="APU (h)" compact>
+                  <Input
+                    type="number"
+                    value={draftAircraft.apuHours || 0}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        apuHours: +e.target.value,
+                      })
+                    }
+                    className="font-mono h-7 text-[11px] px-2 tabular-nums"
+                  />
+                </Field>
+                <Field label="APU (c)" compact>
+                  <Input
+                    type="number"
+                    value={draftAircraft.apuCycles || 0}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        apuCycles: +e.target.value,
+                      })
+                    }
+                    className="font-mono h-7 text-[11px] px-2 tabular-nums"
+                  />
+                </Field>
+                <Field label="LLP (h)" compact>
+                  <Input
+                    type="number"
+                    value={draftAircraft.llpHours || 0}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        llpHours: +e.target.value,
+                      })
+                    }
+                    className="font-mono h-7 text-[11px] px-2 tabular-nums"
+                  />
+                </Field>
+                <Field label="LLP (c)" compact>
+                  <Input
+                    type="number"
+                    value={draftAircraft.llpCycles || 0}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        llpCycles: +e.target.value,
+                      })
+                    }
+                    className="font-mono h-7 text-[11px] px-2 tabular-nums"
+                  />
+                </Field>
+              </div>
+            </section>
+          </div>
+
+          {/* RIGHT COLUMN (5 cols): Maintenance Checks, Certificates & Two-Way Audit Trail */}
+          <div className="xl:col-span-5 space-y-2">
+            <section
+              className="p-2.5 rounded-lg border space-y-1.5"
+              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
+            >
+              <div
+                className="text-[11px] font-bold flex items-center justify-between gap-1.5 pb-1 border-b"
+                style={{ color: "var(--text-primary)", borderColor: "var(--border-default)" }}
               >
-                {["A", "B", "C", "D"].map((ct) => (
-                  <option key={ct} value={ct}>
-                    {ct}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          </div>
+                <span>{lbl("الفحوصات الدورية والشهادات الرسمية", "Maintenance Checks & Statutory Certificates")}</span>
+                <span className="text-[9.5px] font-mono text-emerald-500">FLEET ⇄ CAMO</span>
+              </div>
 
-          <div className="grid md:grid-cols-3 gap-3">
-            <Field label="COA Expiry">
-              <Input
-                type="date"
-                value={draftAircraft.coaExpiry || ""}
-                onChange={(e) =>
-                  setDraftAircraft({
-                    ...draftAircraft,
-                    coaExpiry: e.target.value,
-                  })
-                }
-              />
-            </Field>
-            <Field label="Insurance Expiry">
-              <Input
-                type="date"
-                value={draftAircraft.insuranceExpiry || ""}
-                onChange={(e) =>
-                  setDraftAircraft({
-                    ...draftAircraft,
-                    insuranceExpiry: e.target.value,
-                  })
-                }
-              />
-            </Field>
-            <Field label="Noise Cert Expiry">
-              <Input
-                type="date"
-                value={draftAircraft.noiseCertExpiry || ""}
-                onChange={(e) =>
-                  setDraftAircraft({
-                    ...draftAircraft,
-                    noiseCertExpiry: e.target.value,
-                  })
-                }
-              />
-            </Field>
-          </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                <Field label={lbl("آخر فحص", "Last Check")} compact>
+                  <Input
+                    type="date"
+                    value={draftAircraft.lastCheckDate || ""}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        lastCheckDate: e.target.value,
+                        lastCheck: e.target.value,
+                      })
+                    }
+                    className="h-7 text-[11px] px-1.5 font-mono"
+                  />
+                </Field>
+                <Field label={lbl("نوع آخر فحص", "Last Type")} compact>
+                  <Select
+                    value={draftAircraft.lastCheckType || "A"}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        lastCheckType: e.target.value,
+                      })
+                    }
+                    className="h-7 text-[11px] py-0"
+                  >
+                    {["A", "B", "C", "D"].map((ct) => (
+                      <option key={ct} value={ct}>
+                        {ct}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label={lbl("نوع الفحص القادم", "Next Type")} compact>
+                  <Select
+                    value={draftAircraft.nextCheckType || "A"}
+                    onChange={(e) =>
+                      setDraftAircraft({
+                        ...draftAircraft,
+                        nextCheckType: e.target.value,
+                      })
+                    }
+                    className="h-7 text-[11px] py-0"
+                  >
+                    {["A", "B", "C", "D"].map((ct) => (
+                      <option key={ct} value={ct}>
+                        {ct}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                {[
+                  { key: "nextCheckDate", altKey: "nextCheck", ar: "الفحص القادم", en: "Next Check", showDays: true },
+                  { key: "coaExpiry", ar: "انتهاء COA", en: "COA Expiry", showDays: true },
+                  { key: "insuranceExpiry", ar: "التأمين (INS)", en: "Insurance Expiry", showDays: true },
+                  { key: "noiseCertExpiry", ar: "شهادة الضوضاء", en: "Noise Cert Expiry", showDays: true },
+                  { key: "arcExpiry", ar: "مراجعة ARC", en: "ARC Expiry", showDays: true },
+                  { key: "radioLicenseExpiry", ar: "رخصة اللاسلكي", en: "Radio License", showDays: true },
+                ].map((cf) => {
+                  const left =
+                    cf.showDays && draftAircraft[cf.key]
+                      ? daysUntil(draftAircraft[cf.key])
+                      : null;
+                  return (
+                    <Field
+                      key={cf.key}
+                      label={lbl(cf.ar, cf.en)}
+                      compact
+                      rightHint={
+                        left !== null ? (
+                          <span
+                            className="font-mono text-[9px] font-bold tabular-nums"
+                            style={{
+                              color:
+                                left < 0 ? "#ef4444" : left <= 30 ? "#f59e0b" : "#10b981",
+                            }}
+                          >
+                            {left < 0 ? `${Math.abs(left)}d EXP` : `${left}d`}
+                          </span>
+                        ) : null
+                      }
+                    >
+                      <Input
+                        type="date"
+                        value={draftAircraft[cf.key] || ""}
+                        onChange={(e) =>
+                          setDraftAircraft({
+                            ...draftAircraft,
+                            [cf.key]: e.target.value,
+                            ...(cf.altKey ? { [cf.altKey]: e.target.value } : {}),
+                          })
+                        }
+                        className="h-7 text-[11px] px-1.5 font-mono"
+                      />
+                    </Field>
+                  );
+                })}
+              </div>
+            </section>
 
-          <div className="grid md:grid-cols-4 gap-3">
-            <Field label="Engine 1 (h)">
-              <Input
-                type="number"
-                value={draftAircraft.engine1Hours || 0}
-                onChange={(e) =>
-                  setDraftAircraft({
-                    ...draftAircraft,
-                    engine1Hours: +e.target.value,
-                  })
-                }
-              />
-            </Field>
-            <Field label="Engine 1 (c)">
-              <Input
-                type="number"
-                value={draftAircraft.engine1Cycles || 0}
-                onChange={(e) =>
-                  setDraftAircraft({
-                    ...draftAircraft,
-                    engine1Cycles: +e.target.value,
-                  })
-                }
-              />
-            </Field>
-            <Field label="Engine 2 (h)">
-              <Input
-                type="number"
-                value={draftAircraft.engine2Hours || 0}
-                onChange={(e) =>
-                  setDraftAircraft({
-                    ...draftAircraft,
-                    engine2Hours: +e.target.value,
-                  })
-                }
-              />
-            </Field>
-            <Field label="Engine 2 (c)">
-              <Input
-                type="number"
-                value={draftAircraft.engine2Cycles || 0}
-                onChange={(e) =>
-                  setDraftAircraft({
-                    ...draftAircraft,
-                    engine2Cycles: +e.target.value,
-                  })
-                }
-              />
-            </Field>
-            <Field label="APU (h)">
-              <Input
-                type="number"
-                value={draftAircraft.apuHours || 0}
-                onChange={(e) =>
-                  setDraftAircraft({
-                    ...draftAircraft,
-                    apuHours: +e.target.value,
-                  })
-                }
-              />
-            </Field>
-            <Field label="APU (c)">
-              <Input
-                type="number"
-                value={draftAircraft.apuCycles || 0}
-                onChange={(e) =>
-                  setDraftAircraft({
-                    ...draftAircraft,
-                    apuCycles: +e.target.value,
-                  })
-                }
-              />
-            </Field>
-            <Field label="LLP (h)">
-              <Input
-                type="number"
-                value={draftAircraft.llpHours || 0}
-                onChange={(e) =>
-                  setDraftAircraft({
-                    ...draftAircraft,
-                    llpHours: +e.target.value,
-                  })
-                }
-              />
-            </Field>
-            <Field label="LLP (c)">
-              <Input
-                type="number"
-                value={draftAircraft.llpCycles || 0}
-                onChange={(e) =>
-                  setDraftAircraft({
-                    ...draftAircraft,
-                    llpCycles: +e.target.value,
-                  })
-                }
-              />
-            </Field>
-          </div>
+            {/* Sync Audit Stamp & History Card */}
+            <section
+              className="p-2.5 rounded-lg border space-y-2"
+              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
+            >
+              <div className="flex items-center justify-between gap-2 pb-1 border-b" style={{ borderColor: "var(--border-default)" }}>
+                <span className="text-[11px] font-bold flex items-center gap-1.5" style={{ color: "var(--text-primary)" }}>
+                  <Clock className="w-3.5 h-3.5 text-sky-500" />
+                  <span>{lbl("سجل المزامنة والتحديث", "Sync Status & Audit Trail")}</span>
+                </span>
+                {canViewHistory && (
+                  <button
+                    type="button"
+                    onClick={() => setHistoryAcft(draftAircraft)}
+                    className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <History className="w-3 h-3" />
+                    <span>{lbl("عرض السجل الكامل", "Full History")}</span>
+                  </button>
+                )}
+              </div>
 
-          <Field label="Notes">
-            <textarea
-              value={draftAircraft.notes || ""}
-              onChange={(e) =>
-                setDraftAircraft({ ...draftAircraft, notes: e.target.value })
-              }
-              rows={2}
-              className="w-full px-3 py-2 rounded-lg text-sm border outline-none"
-              style={{
-                borderColor: "var(--border-default)",
-                color: "var(--text-primary)",
-                backgroundColor: "var(--bg-card)",
-              }}
-            />
-          </Field>
+              {(draftAircraft.lastUpdatedBy || draftAircraft.lastUpdatedAt) && (
+                <div
+                  className="p-2 rounded border text-[11px] flex flex-wrap items-center justify-between gap-2"
+                  style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-default)" }}
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <User className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                    <span style={{ color: "var(--text-muted)" }}>
+                      {lbl("آخر تحديث بواسطة:", "Last updated by:")}
+                    </span>
+                    <b style={{ color: "var(--text-primary)" }}>
+                      {draftAircraft.lastUpdatedBy || "—"}
+                    </b>
+                    {draftAircraft.lastUpdatedByUsername && (
+                      <span className="font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
+                        (@{draftAircraft.lastUpdatedByUsername})
+                      </span>
+                    )}
+                    {draftAircraft.lastUpdatedSource && (
+                      <span className="px-1.5 py-0.2 rounded bg-sky-500/12 text-sky-600 dark:text-sky-400 font-mono text-[9.5px] font-bold">
+                        {draftAircraft.lastUpdatedSource}
+                      </span>
+                    )}
+                  </div>
+                  <div className="font-mono text-[10.5px] tabular-nums" style={{ color: "var(--text-primary)" }}>
+                    {fmtDateTime(draftAircraft.lastUpdatedAt)}
+                  </div>
+                </div>
+              )}
+
+              <div className="text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400">
+                ⇄{" "}
+                {lbl(
+                  "أي تحديث هنا يُحفظ فوراً في الإعدادات (سجل الأسطول الرئيسي) واللودشيت مع توثيق التاريخ واسم المسؤول.",
+                  "Updates sync immediately to Settings Master Fleet & Loadsheet with timestamp & responsible user."
+                )}
+              </div>
+
+              <Field
+                label={lbl(
+                  "سبب / ملاحظة التحديث (اختياري — يُحفظ في السجل)",
+                  "Update Reason / Note (Optional — saved to history)"
+                )}
+                compact
+              >
+                <Input
+                  value={updateReason}
+                  onChange={(e) => setUpdateReason(e.target.value)}
+                  placeholder={lbl(
+                    "مثال: تحديث ساعات الطيران بعد الفحص الدوري A-Check",
+                    "e.g. Updated flight hours after scheduled A-Check"
+                  )}
+                  className="h-7 text-[11px] px-2"
+                />
+              </Field>
+            </section>
+          </div>
         </div>
       </Modal>
 
@@ -1635,38 +1961,42 @@ export function CAMOModule({
       {docsAcft && (
         <Modal
           open={!!docsAcft}
-          title={`📎 مستندات وشهادات الطائرة — ${docsAcft.reg} (CAMO ⇄ Fleet)`}
+          title={`📎 ${lbl("تحديث مستندات وشهادات الطائرة", "Update Aircraft Docs & Certs")} — ${docsAcft.reg}`}
           onClose={() => {
             setDocsAcft(null);
             setDocsDraft([]);
+            setDocsUpdateReason("");
           }}
           wide
           footer={
             <>
               <button
+                type="button"
                 onClick={() => {
                   setDocsAcft(null);
                   setDocsDraft([]);
+                  setDocsUpdateReason("");
                 }}
-                className="px-4 py-2 rounded-lg text-sm font-bold border"
+                className="px-4 py-2 rounded-lg text-sm font-bold border cursor-pointer"
                 style={{
                   borderColor: "var(--border-default)",
                   color: "var(--text-muted)",
                 }}
               >
-                إغلاق
+                {lbl("إغلاق", "Close")}
               </button>
               {canDocsEdit && (
                 <button
+                  type="button"
                   onClick={saveDocsModal}
                   disabled={docsSaving}
-                  className="px-5 py-2 rounded-lg text-sm font-bold text-white flex items-center gap-2 disabled:opacity-50"
+                  className="px-5 py-2 rounded-lg text-sm font-bold text-white flex items-center gap-2 disabled:opacity-50 cursor-pointer"
                   style={{ background: "var(--brand-gradient)" }}
                 >
                   <Save className="w-4 h-4" />
                   {docsSaving
-                    ? "جاري الحفظ والمزامنة…"
-                    : "حفظ ومزامنة مع الأسطول (Fleet)"}
+                    ? lbl("جاري التحديث…", "Updating…")
+                    : lbl("حفظ التحديثات", "Save Updates")}
                 </button>
               )}
             </>
@@ -1694,11 +2024,11 @@ export function CAMOModule({
                   {docsAcft.reg} · {docsAcft.type}
                 </div>
                 <div className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold">
-                  ⇄ مربوط ثنائياً مع قسم الأسطول (Fleet) — يمكنك الإضافة أو التعديل أو الحذف من الجهتين
+                  ⇄ {lbl("ربط ثنائي مع الأسطول مع حفظ سجل التحديثات", "Bidirectional sync with Fleet & Update History")}
                 </div>
               </div>
               <span className="px-3 py-1 rounded-lg bg-purple-500/20 text-purple-500 text-xs font-bold">
-                {docsDraft.length} مستندات
+                {docsDraft.length} {lbl("مستندات", "Docs")}
               </span>
             </div>
 
@@ -1757,8 +2087,18 @@ export function CAMOModule({
             {!canDocsEdit && (
               <div className="p-3 rounded-lg text-xs flex items-center gap-2 bg-amber-500/15 border border-amber-500/40 text-amber-500">
                 <Eye className="w-4 h-4" />
-                وضع العرض فقط — لا يمكنك تعديل المستندات
+                {lbl("وضع العرض فقط — لا يمكنك تعديل المستندات", "View-only mode — cannot edit documents")}
               </div>
+            )}
+
+            {canDocsEdit && (
+              <Field label={lbl("سبب / ملاحظة تحديث المستندات (اختياري)", "Document Update Reason (Optional)")}>
+                <Input
+                  value={docsUpdateReason}
+                  onChange={(e) => setDocsUpdateReason(e.target.value)}
+                  placeholder={lbl("مثال: تجديد شهادة الصلاحية أو إرفاق بوليصة التأمين", "e.g. COA renewal or insurance upload")}
+                />
+              </Field>
             )}
 
             {canDocsEdit ? (
@@ -1777,30 +2117,43 @@ export function CAMOModule({
         </Modal>
       )}
 
+      {/* ═══ MODAL: AIRCRAFT UPDATE HISTORY ═══ */}
+      <UpdateHistoryModal
+        open={!!historyAcft}
+        onClose={() => setHistoryAcft(null)}
+        title={`${lbl("سجل تحديثات الطائرة", "Aircraft Update History")} — ${historyAcft?.reg || ""}`}
+        subtitle={historyAcft?.type || ""}
+        record={historyAcft}
+      />
+
       {/* ═══ MODAL: MEL ═══ */}
       <Modal
         open={!!editingMel}
-        title={editingMel === "new" ? "Add MEL Item" : "Edit MEL Item"}
+        title={
+          editingMel === "new"
+            ? lbl("إضافة عنصر MEL", "Add MEL Item")
+            : lbl("تحديث عنصر MEL", "Update MEL Item")
+        }
         onClose={() => setEditingMel(null)}
         wide
         footer={
           <>
             <button
               onClick={() => setEditingMel(null)}
-              className="px-4 py-2 rounded-lg text-sm font-bold border"
+              className="px-4 py-2 rounded-lg text-sm font-bold border cursor-pointer"
               style={{
                 borderColor: "var(--border-default)",
                 color: "var(--text-muted)",
               }}
             >
-              Cancel
+              {lbl("إلغاء", "Cancel")}
             </button>
             <button
               onClick={saveMel}
-              className="px-4 py-2 rounded-lg text-sm font-bold text-white flex items-center gap-2"
+              className="px-4 py-2 rounded-lg text-sm font-bold text-white flex items-center gap-2 cursor-pointer"
               style={{ background: "var(--brand-gradient)" }}
             >
-              <Save className="w-4 h-4" /> Save
+              <Save className="w-4 h-4" /> {lbl("حفظ", "Save")}
             </button>
           </>
         }

@@ -30,8 +30,7 @@
         width: 210mm;
         height: 297mm;
         margin: 0 auto;
-        padding: 3mm;
-        padding-top: 10mm;
+        padding: 4mm 5mm;
         background: #fff;
         box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
         box-sizing: border-box;
@@ -45,23 +44,27 @@
         display: flex;
         justify-content: space-between;
         align-items: center;
-        padding: 2mm 4mm;
+        padding: 1.8mm 3.5mm;
         border: 1.5px solid #000;
         border-bottom: 0;
-        min-height: 24mm;
+        min-height: 21mm;
         background: #fff;
         gap: 3mm;
+        overflow: hidden;
       }
       .top-header .title-en {
-        font-size: 12pt;
+        font-size: 11.5pt;
         font-weight: bold;
         text-align: center;
         flex: 1;
-        line-height: 1.35;
+        min-width: 0;
+        line-height: 1.3;
+        overflow-wrap: break-word;
+        word-break: break-word;
       }
       .top-header .logo {
-        max-width: 42mm;
-        max-height: 22mm;
+        max-width: 38mm;
+        max-height: 19mm;
         object-fit: contain;
         display: block;
         margin: 0 auto;
@@ -70,11 +73,14 @@
       .top-header .title-ar {
         font-family: Arial, sans-serif;
         direction: rtl;
-        font-size: 12pt;
+        font-size: 11.5pt;
         font-weight: bold;
         text-align: center;
         flex: 1;
-        line-height: 1.35;
+        min-width: 0;
+        line-height: 1.3;
+        overflow-wrap: break-word;
+        word-break: break-word;
       }
 
       table.main {
@@ -90,13 +96,15 @@
         border: 1px solid #000;
         padding: 0.8mm 1.2mm;
         vertical-align: middle;
-        font-size: 10.5pt;
+        font-size: 10pt;
         line-height: 1.25;
         text-align: center;
+        overflow-wrap: break-word;
+        word-break: break-word;
       }
       .lbl {
         font-weight: bold;
-        font-size: 10pt;
+        font-size: 9.5pt;
         padding: 0.8mm;
         background: #fff;
       }
@@ -109,19 +117,21 @@
       .val {
         text-align: center;
         font-weight: bold;
-        font-size: 14pt;
+        font-size: 13.5pt;
         font-family: "Times New Roman", serif;
-        padding: 1mm 1.2mm;
+        padding: 0.9mm 1.2mm;
+        overflow-wrap: break-word;
+        word-break: break-word;
       }
       .title-row td {
         font-weight: bold;
         text-align: center;
-        font-size: 15pt;
-        padding: 2mm 1.2mm;
+        font-size: 14.5pt;
+        padding: 1.6mm 1.2mm;
         letter-spacing: 0.2mm;
       }
       .title-row td span {
-        font-size: 11pt !important;
+        font-size: 10.5pt !important;
       }
       .routing-title {
         text-align: center;
@@ -156,18 +166,19 @@
       table.crew th,
       table.crew td {
         border: 1px solid #000;
-        padding: 0.5mm 0.5mm;
+        padding: 0.8mm 0.7mm;
         vertical-align: middle;
-        font-size: 9pt;
+        font-size: 8.8pt;
         text-align: center;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        line-height: 1.1;
+        white-space: normal;
+        overflow: visible;
+        word-break: break-word;
+        overflow-wrap: anywhere;
+        line-height: 1.15;
       }
       table.crew th {
         font-weight: bold;
-        font-size: 8pt;
+        font-size: 7.8pt;
         background: #fff;
         line-height: 1.1;
         height: 7mm;
@@ -179,45 +190,51 @@
         font-family: Arial, sans-serif;
         direction: rtl;
         font-weight: normal;
-        font-size: 7.5pt;
+        font-size: 7.2pt;
         margin-top: 0.2mm;
       }
       table.crew td {
         height: auto;
-        font-size: 9.5pt;
-        padding: 1.5mm 0.5mm;
-        white-space: nowrap;
+        font-size: 9pt;
+        padding: 1.1mm 0.7mm;
+        white-space: normal;
+        overflow: visible;
+        word-break: break-word;
+        overflow-wrap: anywhere;
       }
       table.crew .c-no {
-        width: 5%;
+        width: 4%;
       }
       table.crew .c-place {
         width: 7%;
       }
       table.crew .c-name {
-        width: 22%;
+        width: 26%;
       }
       table.crew .c-pass {
-        width: 12%;
+        width: 14%;
       }
       table.crew .c-eac {
-        width: 12%;
+        width: 13%;
       }
       table.crew .c-dob {
-        width: 11%;
+        width: 13%;
       }
       table.crew .c-exp {
-        width: 11%;
+        width: 13%;
       }
       table.crew .c-nat {
-        width: 6%;
+        width: 10%;
       }
       table.crew td:nth-child(3) {
         text-align: left;
-        padding-left: 2mm;
+        padding-left: 1.5mm;
+        padding-right: 1mm;
       }
       table.crew tr.empty-row td {
         color: #666;
+        white-space: nowrap;
+        overflow: hidden;
       }
 
       .right-table {
@@ -231,29 +248,33 @@
         padding: 1mm 1.2mm;
         text-align: center;
         vertical-align: middle;
-        font-size: 10pt;
+        font-size: 9.5pt;
+        overflow-wrap: break-word;
+        word-break: break-word;
       }
       .right-table .section-title {
         font-weight: bold;
-        font-size: 10.5pt;
-        line-height: 1.35;
+        font-size: 10pt;
+        line-height: 1.3;
       }
       .right-table .section-title .ar {
         display: block;
         font-family: Arial, sans-serif;
         direction: rtl;
         font-weight: normal;
-        font-size: 10pt;
+        font-size: 9.5pt;
         margin-top: 0.3mm;
       }
       .right-table .section-val {
         font-weight: bold;
-        font-size: 15pt;
+        font-size: 13.5pt;
         font-family: "Courier New", monospace;
-        padding: 1mm 0;
+        padding: 0.8mm 0;
+        overflow-wrap: break-word;
+        word-break: break-word;
       }
       .right-table .empty-row {
-        height: 9mm;
+        height: 8.5mm;
       }
 
       .health-cell {
@@ -317,29 +338,29 @@
         text-align: center;
         padding: 0 !important;
         width: 25%;
-        font-size: 10pt;
+        font-size: 9.5pt;
         height: 100%;
         border: 1px solid #000 !important;
       }
       .official-cell .official-title {
         font-weight: bold;
-        font-size: 10.5pt;
+        font-size: 10pt;
         margin: 0;
-        padding: 1.5mm 1.2mm;
-        line-height: 1.35;
+        padding: 1.2mm 1mm;
+        line-height: 1.3;
         border-bottom: 1px solid #000;
         background: #fff;
       }
       .official-cell .official-title .en {
         display: block;
-        font-size: 10.5pt;
+        font-size: 10pt;
       }
       .official-cell .official-title .ar {
         display: block;
         font-family: Arial, sans-serif;
         direction: rtl;
         font-weight: normal;
-        font-size: 10pt;
+        font-size: 9.5pt;
         margin-top: 0.3mm;
       }
       .official-cell .stamp-area {
@@ -347,13 +368,13 @@
         align-items: center;
         justify-content: center;
         padding: 1.5mm;
-        min-height: 55mm;
-        height: calc(100% - 12mm);
+        min-height: 44mm;
+        height: auto;
         border: 0;
       }
       .official-cell .stamp-area img {
-        max-width: 45mm;
-        max-height: 45mm;
+        max-width: 40mm;
+        max-height: 40mm;
         object-fit: contain;
       }
 
@@ -375,15 +396,14 @@
         .page {
           width: 210mm !important;
           height: 297mm !important;
-          margin: 0 !important;
-          padding: 3mm !important;
-          padding-top: 8mm !important;
+          min-height: 297mm !important;
+          margin: 0 auto !important;
+          padding: 4mm 5mm !important;
           box-shadow: none !important;
           page-break-after: avoid !important;
           page-break-inside: avoid !important;
-          overflow: visible !important;
-          transform: scale(0.92);
-          transform-origin: top center;
+          overflow: hidden !important;
+          transform: none !important;
         }
         .top-header {
           border: 1.5px solid #000 !important;
@@ -445,20 +465,75 @@
               Operator<br />
               <span class="lbl-ar">المشغل / الناقل</span>
             </td>
-            <td
-              colspan="3"
-              class="val"
-              style="
-                font-size: 22pt;
-                font-weight: bold;
-                font-family: 'Courier New', monospace;
-                letter-spacing: 4px;
-                background: #fafafa;
-                padding: 2mm 0;
-              "
-              id="fld-operator-code"
-            >
-              EACS
+            <td colspan="3" style="padding: 0; background: #fafafa;">
+              <div
+                style="
+                  display: flex;
+                  align-items: stretch;
+                  justify-content: space-between;
+                  width: 100%;
+                  min-height: 11mm;
+                "
+              >
+                <div
+                  style="
+                    flex: 1.8;
+                    min-width: 0;
+                    padding: 1mm 2mm;
+                    display: flex;
+                    flex-direction: column;
+                    justify-content: center;
+                    text-align: left;
+                    border-right: 1px solid #000;
+                  "
+                >
+                  <span
+                    id="fld-company-en-op"
+                    style="font-size: 10.5pt; font-weight: bold; color: #000; line-height: 1.2; overflow-wrap: break-word; word-break: break-word;"
+                  >
+                    Executive Authority for Special Flights
+                  </span>
+                </div>
+                <div
+                  style="
+                    flex: 0.85;
+                    min-width: 0;
+                    padding: 1mm 1.5mm;
+                    display: flex;
+                    flex-direction: column;
+                    justify-content: center;
+                    align-items: center;
+                    text-align: center;
+                    border-right: 1px solid #000;
+                  "
+                >
+                  <span
+                    id="fld-operator-code"
+                    style="font-size: 13pt; font-weight: bold; font-family: 'Courier New', monospace; letter-spacing: 1px; color: #000; line-height: 1.15; overflow-wrap: break-word; word-break: break-word;"
+                  >
+                    EACS
+                  </span>
+                </div>
+                <div
+                  style="
+                    flex: 0.95;
+                    min-width: 0;
+                    padding: 1mm 2mm;
+                    display: flex;
+                    flex-direction: column;
+                    justify-content: center;
+                    align-items: center;
+                    text-align: center;
+                  "
+                >
+                  <span
+                    id="fld-country"
+                    style="font-size: 10.5pt; font-weight: bold; color: #000; text-transform: uppercase; line-height: 1.2; overflow-wrap: break-word; word-break: break-word;"
+                  >
+                    LIBYA
+                  </span>
+                </div>
+              </div>
             </td>
           </tr>
 
@@ -469,19 +544,19 @@
           </tr>
 
           <tr>
-            <td class="val" id="fld-marks" style="font-size: 16pt"></td>
-            <td class="val" id="fld-flightno" style="font-size: 16pt"></td>
+            <td class="val" id="fld-marks" style="font-size: 15pt"></td>
+            <td class="val" id="fld-flightno" style="font-size: 15pt"></td>
             <td colspan="2" style="padding: 0">
-              <table style="width: 100%; border-collapse: collapse">
+              <table style="width: 100%; border-collapse: collapse; table-layout: fixed">
                 <tr>
                   <td
                     style="
                       border: 0;
                       border-right: 1px solid #000;
-                      padding: 1.2mm;
+                      padding: 1mm;
                       text-align: center;
                       font-weight: bold;
-                      font-size: 15pt;
+                      font-size: 14pt;
                       width: 33%;
                     "
                     id="fld-date-d"
@@ -490,10 +565,10 @@
                     style="
                       border: 0;
                       border-right: 1px solid #000;
-                      padding: 1.2mm;
+                      padding: 1mm;
                       text-align: center;
                       font-weight: bold;
-                      font-size: 15pt;
+                      font-size: 14pt;
                       width: 33%;
                     "
                     id="fld-date-m"
@@ -501,10 +576,10 @@
                   <td
                     style="
                       border: 0;
-                      padding: 1.2mm;
+                      padding: 1mm;
                       text-align: center;
                       font-weight: bold;
-                      font-size: 15pt;
+                      font-size: 14pt;
                       width: 34%;
                     "
                     id="fld-date-y"
@@ -527,30 +602,32 @@
 
           <tr>
             <td colspan="2" class="val" style="padding: 0">
-              <div id="fld-dep" style="font-size: 15pt; padding: 0.8mm 0"></div>
+              <div id="fld-dep" style="font-size: 13.5pt; padding: 0.7mm 1.2mm; line-height: 1.2; overflow-wrap: break-word; word-break: break-word;"></div>
               <div
                 id="fld-dep-code"
                 style="
-                  font-size: 14pt;
-                  padding: 0.8mm 0;
+                  font-size: 13pt;
+                  padding: 0.7mm 1mm;
                   border-top: 1px dashed #999;
                   color: #333;
                   font-family: 'Courier New', monospace;
                   font-weight: bold;
+                  overflow-wrap: break-word;
                 "
               ></div>
             </td>
             <td colspan="2" class="val" style="padding: 0">
-              <div id="fld-arr" style="font-size: 15pt; padding: 0.8mm 0"></div>
+              <div id="fld-arr" style="font-size: 13.5pt; padding: 0.7mm 1.2mm; line-height: 1.2; overflow-wrap: break-word; word-break: break-word;"></div>
               <div
                 id="fld-arr-code"
                 style="
-                  font-size: 14pt;
-                  padding: 0.8mm 0;
+                  font-size: 13pt;
+                  padding: 0.7mm 1mm;
                   border-top: 1px dashed #999;
                   color: #333;
                   font-family: 'Courier New', monospace;
                   font-weight: bold;
+                  overflow-wrap: break-word;
                 "
               ></div>
             </td>
@@ -678,7 +755,7 @@
                 disinfecting ......
               </p>
               <div class="check">
-                ☒ None / ☐ Yes (Place.......... Date ...../...../2025 method
+                ☒ None / ☐ Yes (Place.......... Date ...../...../20.... method
                 ....................................................)
               </div>
 

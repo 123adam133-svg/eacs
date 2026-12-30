@@ -6,6 +6,7 @@
 import { sendThroughEmailAccount, getDefaultEmailAccount } from "./emailAccounts";
 import { sendNotification } from "./notificationService";
 import { toDisplayImageUrl } from "../api";
+import { biText, getSystemLangMode } from "./langMode";
 
 /**
  * Calculates days remaining until a given date string.
@@ -16,7 +17,6 @@ export function getDaysRemaining(expiryDateStr) {
   const exp = new Date(expiryDateStr);
   if (isNaN(exp.getTime())) return null;
   const now = new Date();
-  // Strip time part for pure calendar day calculation
   const expUTC = Date.UTC(exp.getFullYear(), exp.getMonth(), exp.getDate());
   const nowUTC = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
   const diffMs = expUTC - nowUTC;
@@ -24,7 +24,7 @@ export function getDaysRemaining(expiryDateStr) {
 }
 
 /**
- * Generates rich HTML email template for document expiry alerts
+ * Generates HTML email template for document expiry alerts strictly respecting system languageMode
  */
 export function buildDocumentExpiryEmailHtml({
   document,
@@ -36,6 +36,11 @@ export function buildDocumentExpiryEmailHtml({
   logoUrl,
   customNotes = "",
 }) {
+  const mode = getSystemLangMode();
+  const l = (ar, en) => biText(mode, ar, en);
+  const dir = mode === "en" ? "ltr" : "rtl";
+  const htmlLang = mode === "en" ? "en" : "ar";
+
   const isExpired = daysRemaining !== null && daysRemaining < 0;
   const isUrgent = daysRemaining !== null && daysRemaining <= 30;
 
@@ -51,24 +56,27 @@ export function buildDocumentExpiryEmailHtml({
     : daysRemaining === 0
     ? "Expires Today!"
     : `Expires in ${daysRemaining} day(s)`;
+  const statusText = l(statusTextAr, statusTextEn);
 
   const directViewUrl = document.viewUrl || document.fileUrl || "";
+  const orgHeading = l(
+    companyNameAr || "إدارة العمليات الجوية والامتثال",
+    companyName || "FLIGHT OPERATIONS & COMPLIANCE SYSTEM"
+  );
 
   return `
 <!DOCTYPE html>
-<html dir="rtl" lang="ar">
+<html dir="${dir}" lang="${htmlLang}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>تنبيه صلاحية وثيقة طيران — ${document.title || "وثيقة"}</title>
+  <title>${l("تنبيه صلاحية وثيقة طيران", "Aviation Document Expiry Alert")} — ${document.title || l("وثيقة", "Document")}</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; color: #1e293b;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #f1f5f9; padding: 30px 15px;">
     <tr>
       <td align="center">
         <table role="presentation" width="100%" style="max-width: 620px; background-color: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.08); border: 1px solid #e2e8f0;">
-          
-          <!-- Header Banner -->
           <tr>
             <td style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); padding: 28px 24px; text-align: center;">
               ${
@@ -77,61 +85,62 @@ export function buildDocumentExpiryEmailHtml({
                   : ""
               }
               <h1 style="margin: 0; font-size: 20px; color: #ffffff; font-weight: 800; letter-spacing: 0.5px;">
-                ${companyNameAr || "إدارة العمليات الجوية والامتثال"}
+                ${orgHeading}
               </h1>
-              <p style="margin: 4px 0 0 0; font-size: 13px; color: #94a3b8; font-family: monospace;">
-                ${companyName || "FLIGHT OPERATIONS & COMPLIANCE SYSTEM"}
-              </p>
+              ${
+                mode === "bi" && companyName && companyNameAr
+                  ? `<p style="margin: 4px 0 0 0; font-size: 13px; color: #94a3b8; font-family: monospace;">${companyName}</p>`
+                  : ""
+              }
             </td>
           </tr>
 
-          <!-- Urgency Status Strip -->
           <tr>
             <td style="background-color: ${statusBg}; padding: 14px 24px; border-bottom: 2px solid ${statusColor}; text-align: center;">
               <span style="display: inline-block; font-size: 14px; font-weight: bold; color: ${statusColor};">
-                ⚠️ تنبيه صلاحية وثيقة طيران: ${statusTextAr} (${statusTextEn})
+                ⚠️ ${l("تنبيه صلاحية وثيقة طيران", "Document Expiry Alert")}: ${statusText}
               </span>
             </td>
           </tr>
 
-          <!-- Body Content -->
           <tr>
             <td style="padding: 28px 24px;">
               <p style="font-size: 15px; line-height: 1.6; margin: 0 0 18px 0; color: #334155;">
-                السلام عليكم ورحمة الله،<br>
-                السيد/ة <strong>${recipientName || "عضو الطاقم"}</strong> (${recipientRole || "طيران"}),
-              </p>
-              
-              <p style="font-size: 14px; line-height: 1.6; margin: 0 0 20px 0; color: #475569;">
-                نود إحاطتكم علماً بقرب انتهاء / انتهاء صلاحية الوثيقة الرسمية المسجلة في منظومة الطيران والامتثال، ويرجى المبادرة بالتجديد وفقاً للبيانات التالية:
+                ${l("السيد/ة", "Dear")} <strong>${recipientName || l("عضو الطاقم", "Crew Member")}</strong> (${recipientRole || l("طيران", "Aviation")}),
               </p>
 
-              <!-- Document Details Table -->
+              <p style="font-size: 14px; line-height: 1.6; margin: 0 0 20px 0; color: #475569;">
+                ${l(
+                  "نود إحاطتكم علماً بقرب انتهاء / انتهاء صلاحية الوثيقة الرسمية المسجلة في منظومة الطيران والامتثال، ويرجى المبادرة بالتجديد وفقاً للبيانات التالية:",
+                  "Please be advised that the following official aviation compliance document is expiring or expired. Kindly renew it according to the details below:"
+                )}
+              </p>
+
               <table role="presentation" width="100%" style="border-collapse: collapse; margin-bottom: 24px; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;">
                 <tr style="background-color: #f8fafc;">
-                  <td style="padding: 10px 14px; font-size: 13px; color: #64748b; font-weight: 600; width: 35%; border-bottom: 1px solid #e2e8f0;">اسم الوثيقة / Document</td>
+                  <td style="padding: 10px 14px; font-size: 13px; color: #64748b; font-weight: 600; width: 35%; border-bottom: 1px solid #e2e8f0;">${l("اسم الوثيقة", "Document")}</td>
                   <td style="padding: 10px 14px; font-size: 14px; color: #0f172a; font-weight: bold; border-bottom: 1px solid #e2e8f0;">${document.title || "—"}</td>
                 </tr>
                 <tr>
-                  <td style="padding: 10px 14px; font-size: 13px; color: #64748b; font-weight: 600; border-bottom: 1px solid #e2e8f0;">رقم الوثيقة / Doc No</td>
+                  <td style="padding: 10px 14px; font-size: 13px; color: #64748b; font-weight: 600; border-bottom: 1px solid #e2e8f0;">${l("رقم الوثيقة", "Doc No")}</td>
                   <td style="padding: 10px 14px; font-size: 13px; color: #0f172a; font-family: monospace; font-weight: bold; border-bottom: 1px solid #e2e8f0;">${document.docNo || "—"}</td>
                 </tr>
                 <tr style="background-color: #f8fafc;">
-                  <td style="padding: 10px 14px; font-size: 13px; color: #64748b; font-weight: 600; border-bottom: 1px solid #e2e8f0;">التصنيف / Category</td>
+                  <td style="padding: 10px 14px; font-size: 13px; color: #64748b; font-weight: 600; border-bottom: 1px solid #e2e8f0;">${l("التصنيف", "Category")}</td>
                   <td style="padding: 10px 14px; font-size: 13px; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${document.categoryLabel || document.category || "—"}</td>
                 </tr>
                 <tr>
-                  <td style="padding: 10px 14px; font-size: 13px; color: #64748b; font-weight: 600; border-bottom: 1px solid #e2e8f0;">القسم / Department</td>
+                  <td style="padding: 10px 14px; font-size: 13px; color: #64748b; font-weight: 600; border-bottom: 1px solid #e2e8f0;">${l("القسم", "Department")}</td>
                   <td style="padding: 10px 14px; font-size: 13px; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${document.departmentName || "—"}</td>
                 </tr>
                 <tr style="background-color: #f8fafc;">
-                  <td style="padding: 10px 14px; font-size: 13px; color: #64748b; font-weight: 600; border-bottom: 1px solid #e2e8f0;">جهة الإصدار / Authority</td>
+                  <td style="padding: 10px 14px; font-size: 13px; color: #64748b; font-weight: 600; border-bottom: 1px solid #e2e8f0;">${l("جهة الإصدار", "Authority")}</td>
                   <td style="padding: 10px 14px; font-size: 13px; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${document.issuingAuthority || "—"}</td>
                 </tr>
                 <tr>
-                  <td style="padding: 10px 14px; font-size: 13px; color: #64748b; font-weight: 600; border-bottom: 1px solid #e2e8f0;">تاريخ الانتهاء / Expiry</td>
+                  <td style="padding: 10px 14px; font-size: 13px; color: #64748b; font-weight: 600; border-bottom: 1px solid #e2e8f0;">${l("تاريخ الانتهاء", "Expiry")}</td>
                   <td style="padding: 10px 14px; font-size: 14px; color: ${statusColor}; font-weight: bold; font-family: monospace; border-bottom: 1px solid #e2e8f0;">
-                    ${document.expiryDate || "—"} (${statusTextAr})
+                    ${document.expiryDate || "—"} (${statusText})
                   </td>
                 </tr>
               </table>
@@ -139,29 +148,30 @@ export function buildDocumentExpiryEmailHtml({
               ${
                 customNotes
                   ? `
-                <div style="background-color: #f8fafc; border-right: 4px solid #0284c7; padding: 12px 16px; margin-bottom: 24px; border-radius: 6px;">
-                  <strong style="font-size: 13px; color: #0f172a;">ملاحظات إضافية من إدارة العمليات:</strong>
+                <div style="background-color: #f8fafc; border-inline-start: 4px solid #0284c7; padding: 12px 16px; margin-bottom: 24px; border-radius: 6px;">
+                  <strong style="font-size: 13px; color: #0f172a;">${l("ملاحظات إضافية من إدارة العمليات:", "Operations Notes:")}</strong>
                   <p style="margin: 4px 0 0 0; font-size: 13px; color: #475569; line-height: 1.5;">${customNotes}</p>
                 </div>
               `
                   : ""
               }
 
-              <!-- Action Instructions -->
               <div style="background-color: #fff7ed; border: 1px solid #fed7aa; padding: 14px 18px; border-radius: 10px; margin-bottom: 24px;">
-                <h4 style="margin: 0 0 6px 0; font-size: 13px; color: #9a3412;">⚡ الإجراء المطلوب / Action Required:</h4>
+                <h4 style="margin: 0 0 6px 0; font-size: 13px; color: #9a3412;">⚡ ${l("الإجراء المطلوب:", "Action Required:")}</h4>
                 <p style="margin: 0; font-size: 12px; color: #c2410c; line-height: 1.5;">
-                  يرجى تجديد الوثيقة فوراً ورفع النسخة المحدثة (PDF أو صورة واضحة) إلى مركز المستندات الموحد أو تزويد إدارة العمليات بنسخة التجديد لتفادي تعليق الجداول والرحلات المعتمدة.
+                  ${l(
+                    "يرجى تجديد الوثيقة فوراً ورفع النسخة المحدثة إلى مركز المستندات الموحد لتفادي تعليق الجداول والرحلات المعتمدة.",
+                    "Please renew this document promptly and upload the updated copy to the Documents Hub to avoid schedule disruption."
+                  )}
                 </p>
               </div>
 
-              <!-- Drive Link Button -->
               ${
                 directViewUrl
                   ? `
                 <div style="text-align: center; margin-top: 20px;">
                   <a href="${directViewUrl}" target="_blank" style="display: inline-block; background-color: #0284c7; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: bold; padding: 12px 28px; border-radius: 8px; box-shadow: 0 4px 10px rgba(2, 132, 199, 0.3);">
-                    📄 فتح الملف في Google Drive
+                    📄 ${l("فتح الملف في Google Drive", "Open File in Google Drive")}
                   </a>
                 </div>
               `
@@ -170,11 +180,12 @@ export function buildDocumentExpiryEmailHtml({
             </td>
           </tr>
 
-          <!-- Footer -->
           <tr>
             <td style="background-color: #f8fafc; padding: 18px 24px; border-top: 1px solid #e2e8f0; text-align: center; font-size: 11px; color: #94a3b8;">
-              هذه الرسالة آلية صادرة من منظومة العمليات الجوية ومطابقة لمعايير الامتثال والجودة في الطيران.<br>
-              AeroOps Flight Operations & Crew Compliance System
+              ${l(
+                "هذه الرسالة آلية صادرة من منظومة العمليات الجوية ومطابقة لمعايير الامتثال والجودة.",
+                "Automated compliance message generated by AeroOps Flight Operations System."
+              )}
             </td>
           </tr>
         </table>
@@ -199,9 +210,12 @@ export async function sendDocumentExpiryAlert({
   settings = {},
   senderAccountId = "",
 }) {
+  const mode = getSystemLangMode();
+  const l = (ar, en) => biText(mode, ar, en);
+
   const targetEmail = String(recipientEmail || document.personEmail || "").trim();
   if (!targetEmail) {
-    throw new Error("لا يوجد بريد إلكتروني مسجل للموظف أو الوثيقة");
+    throw new Error(l("لا يوجد بريد إلكتروني مسجل للموظف أو الوثيقة", "No email registered for recipient or document"));
   }
 
   const daysRemaining = getDaysRemaining(document.expiryDate);
@@ -209,15 +223,16 @@ export async function sendDocumentExpiryAlert({
   const companyNameAr = settings?.companyNameAr || "الجهاز التنفيذي للطيران";
   const logoUrl = toDisplayImageUrl(settings?.logo);
 
-  const subject = `⚠️ [AeroOps] تنبيه صلاحية وثيقة: ${document.title || "وثيقة طيران"} — ${
+  const statusTag =
     daysRemaining !== null && daysRemaining <= 0
-      ? "منتهية الصلاحية"
-      : `متبقي ${daysRemaining} يوم`
-  }`;
+      ? l("منتهية الصلاحية", "Expired")
+      : l(`متبقي ${daysRemaining} يوم`, `${daysRemaining} days left`);
+
+  const subject = `⚠️ ${l("تنبيه صلاحية وثيقة", "Document Expiry Alert")}: ${document.title || l("وثيقة طيران", "Aviation Document")} — ${statusTag}`;
 
   const html = buildDocumentExpiryEmailHtml({
     document,
-    recipientName: recipientName || document.personName || "عضو الطاقم",
+    recipientName: recipientName || document.personName || l("عضو الطاقم", "Crew Member"),
     recipientRole: recipientRole || document.personRole || "",
     daysRemaining,
     companyName,
@@ -226,7 +241,6 @@ export async function sendDocumentExpiryAlert({
     customNotes: customMessage,
   });
 
-  // Prepare recipient list (include department head CC if available)
   const toList = [targetEmail];
   if (
     departmentHeadEmail &&
@@ -239,17 +253,22 @@ export async function sendDocumentExpiryAlert({
   const result = await sendThroughEmailAccount({
     to: toList.join(", "),
     subject,
-    body: `تنبيه صلاحية وثيقة: ${document.title} - تاريخ الانتهاء: ${document.expiryDate}`,
+    body: l(
+      `تنبيه صلاحية وثيقة: ${document.title} - تاريخ الانتهاء: ${document.expiryDate}`,
+      `Document expiry alert: ${document.title} - Expiry date: ${document.expiryDate}`
+    ),
     html,
     accountId: senderAccountId,
   });
 
-  // Also dispatch in-app notification to user/crew member if applicable
   if (document.personId) {
     try {
       await sendNotification(
         String(document.personId),
-        `⚠️ تنبيه وثيقة: تقترب أو انتهت صلاحية "${document.title}". تاريخ الانتهاء: ${document.expiryDate}`,
+        {
+          ar: `⚠️ تنبيه وثيقة: تقترب أو انتهت صلاحية "${document.title}". تاريخ الانتهاء: ${document.expiryDate}`,
+          en: `⚠️ Document Alert: "${document.title}" is expiring or expired (${document.expiryDate})`,
+        },
         {
           type: "GENERAL",
           recipientEmail: targetEmail,

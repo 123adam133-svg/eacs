@@ -30,8 +30,12 @@ import {
   ArrowRightLeft,
   Filter,
   Calendar as CalendarIcon,
+  LayoutGrid,
+  List,
+  FileCheck2,
 } from "lucide-react";
-import { useT, useAuth } from "../contexts";
+import { useT, useAuth, useLangMode } from "../contexts";
+import { biText } from "../utils/langMode";
 import { Modal } from "../components/ui/Modal";
 import { Input } from "../components/ui/Input";
 import { Select } from "../components/ui/Select";
@@ -49,32 +53,42 @@ import {
 } from "../api";
 import { generateManualPDF, downloadPDF, openPDF } from "../utils/pdf";
 import { showToast, confirmAction, printHTMLContent, openPreviewModal } from "../utils/dialog";
-import { generateSystemGuidePdf } from "../utils/systemGuidePdf";
+import { UpdateHistoryModal } from "../components/UpdateHistoryModal";
+import {
+  MANUAL_FIELD_LABELS,
+  computeRecordDiff,
+  appendUpdateHistory,
+  normalizeUpdateHistory,
+} from "../utils/updateHistory";
 
 /* ⭐ Time Ago */
-function timeAgo(dateString, lang = "en") {
-  if (!dateString) return lang === "ar" ? "لم يُحدَّث بعد" : "Never updated";
+function timeAgo(dateString, mode = "en") {
+  if (!dateString) return biText(mode, "لم يُحدَّث بعد", "Never updated");
   const date = new Date(dateString);
   if (isNaN(date.getTime())) return "—";
   const diffMs = Date.now() - date.getTime();
   const diffMins = Math.floor(diffMs / 60000);
   const diffHours = Math.floor(diffMs / 3600000);
   const diffDays = Math.floor(diffMs / 86400000);
-  if (diffMins < 1) return lang === "ar" ? "الآن" : "Just now";
+  if (diffMins < 1) return biText(mode, "الآن", "Just now");
   if (diffMins < 60)
-    return lang === "ar" ? `منذ ${diffMins} د` : `${diffMins}m ago`;
+    return biText(mode, `منذ ${diffMins} د`, `${diffMins}m ago`);
   if (diffHours < 24)
-    return lang === "ar" ? `منذ ${diffHours} س` : `${diffHours}h ago`;
-  if (diffDays === 1) return lang === "ar" ? "أمس" : "Yesterday";
+    return biText(mode, `منذ ${diffHours} س`, `${diffHours}h ago`);
+  if (diffDays === 1) return biText(mode, "أمس", "Yesterday");
   if (diffDays < 30)
-    return lang === "ar" ? `منذ ${diffDays} يوم` : `${diffDays}d ago`;
+    return biText(mode, `منذ ${diffDays} يوم`, `${diffDays}d ago`);
   if (diffDays < 365)
-    return lang === "ar"
-      ? `منذ ${Math.floor(diffDays / 30)} شهر`
-      : `${Math.floor(diffDays / 30)}mo ago`;
-  return lang === "ar"
-    ? `منذ ${Math.floor(diffDays / 365)} سنة`
-    : `${Math.floor(diffDays / 365)}y ago`;
+    return biText(
+      mode,
+      `منذ ${Math.floor(diffDays / 30)} شهر`,
+      `${Math.floor(diffDays / 30)}mo ago`
+    );
+  return biText(
+    mode,
+    `منذ ${Math.floor(diffDays / 365)} سنة`,
+    `${Math.floor(diffDays / 365)}y ago`
+  );
 }
 
 function safeParse(str) {
@@ -255,10 +269,12 @@ export const INITIAL_MANUALS = [
 
 export function ManualsModule({
   companyName = "Flight Operations",
-  lang = "en",
+  lang: _langProp = "en",
   settings = {},
 }) {
   const t = useT();
+  const langMode = useLangMode();
+  const lang = langMode === "en" ? "en" : "ar";
   const { user } = useAuth();
 
   /* ⭐ الصلاحيات */
@@ -266,6 +282,7 @@ export function ManualsModule({
     checkPerm(user, "settings.edit") ||
     user?.role === "superAdmin" ||
     user?.role === "dispatcher";
+  const canViewHistory = checkPerm(user, "manuals.audit");
   const isCrewMember = user?.role === "crewMember";
 
   /* ⭐ من يرى كل مانوال */
@@ -279,15 +296,22 @@ export function ManualsModule({
     "aeroops.manuals",
     INITIAL_MANUALS
   );
+  const [desktopView, setDesktopView] = useLocalStorage(
+    "aeroops.manuals.desktopView",
+    "list"
+  );
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [selectedManual, setSelectedManual] = useState(null);
   const [editingManual, setEditingManual] = useState(null);
   const [draft, setDraft] = useState({});
+  const [updateReason, setUpdateReason] = useState("");
+  const [historyManual, setHistoryManual] = useState(null);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [uploadingPdf, setUploadingPdf] = useState(false);
   const [refreshingId, setRefreshingId] = useState(null);
   const [refreshingAll, setRefreshingAll] = useState(false);
+  const ml = (ar, en) => biText(langMode, ar, en);
 
   useEffect(() => {
     let mounted = true;
@@ -299,6 +323,8 @@ export function ManualsModule({
           const prevMap = new Map((prev || []).map((p) => [String(p.id), p]));
           const normalized = remote.map((r) => {
             const loc = prevMap.get(String(r.id));
+            const rHist = normalizeUpdateHistory(r.updateHistory);
+            const lHist = normalizeUpdateHistory(loc?.updateHistory);
             return {
               ...loc,
               ...r,
@@ -317,6 +343,17 @@ export function ManualsModule({
                 r.pdfData && r.pdfData !== "[Data URL - Local Only]"
                   ? r.pdfData
                   : loc?.pdfData || null,
+              updateHistory: rHist.length >= lHist.length ? rHist : lHist,
+              lastUpdatedAt:
+                r.lastUpdatedAt ||
+                r.lastUpdated ||
+                loc?.lastUpdatedAt ||
+                loc?.lastUpdated ||
+                "",
+              lastUpdatedByUsername:
+                r.lastUpdatedByUsername || loc?.lastUpdatedByUsername || "",
+              lastUpdatedSource:
+                r.lastUpdatedSource || loc?.lastUpdatedSource || "",
             };
           });
           const remoteIds = new Set(normalized.map((x) => String(x.id)));
@@ -463,25 +500,70 @@ export function ManualsModule({
         showToast("✅ تم رفع ملف PDF إلى Google Drive بنجاح", "success");
       } else if (selectedManual) {
         const now = new Date().toISOString();
+        const nextFileName = uploaded.fileName || file.name;
+        const pdfChanges = computeRecordDiff(
+          selectedManual,
+          {
+            ...selectedManual,
+            pdfData: driveUrl,
+            pdfName: nextFileName,
+            fileSize: sizeStr,
+          },
+          {
+            pdfData: MANUAL_FIELD_LABELS.pdfData,
+            pdfName: MANUAL_FIELD_LABELS.pdfName,
+            fileSize: MANUAL_FIELD_LABELS.fileSize,
+          }
+        );
+        const pdfHist = appendUpdateHistory({
+          existingHistory: selectedManual.updateHistory || [],
+          user,
+          sourceModule: "Manuals (PDF)",
+          reason: "",
+          changes: pdfChanges,
+          actionType: "UPDATE",
+          noteAr: pdfChanges.length ? "" : `تحديث ملف PDF (${nextFileName})`,
+          noteEn: pdfChanges.length ? "" : `Updated PDF file (${nextFileName})`,
+        });
         const updated = {
           ...selectedManual,
           pdfData: driveUrl,
           pdfFileId: uploaded.fileId || "",
           pdfPath: uploaded.filePath || "",
-          pdfName: uploaded.fileName || file.name,
+          pdfName: nextFileName,
           pdfSize: sizeStr,
           fileSize: sizeStr,
           lastUpdated: now,
-          lastUpdatedBy: user?.fullName || "Unknown",
+          lastUpdatedBy: user?.fullName || user?.username || "Unknown",
           lastUpdatedById: user?.id || "",
+          ...pdfHist.metaFields,
+          lastUpdatedSource: "Manuals (PDF)",
         };
         setSelectedManual(updated);
         setManuals(
           manuals.map((m) => (m.id === selectedManual.id ? updated : m))
         );
+        if (historyManual && String(historyManual.id) === String(selectedManual.id)) {
+          setHistoryManual(updated);
+        }
         await manualsAPI
           .update(selectedManual.id, updated)
           .catch(() => manualsAPI.create(updated).catch(() => null));
+        manualAuditAPI
+          .create({
+            timestamp: now,
+            userId: user?.id,
+            userName: user?.fullName || user?.username || "Unknown",
+            userRole: user?.role,
+            action: "UPDATE",
+            manualId: selectedManual.id,
+            manualCode: selectedManual.code,
+            manualTitle: selectedManual.title_en,
+            previousUpdate: selectedManual.lastUpdated || "",
+            newUpdate: now,
+            details: { action: "manual_pdf_upload", pdfName: nextFileName },
+          })
+          .catch(() => null);
         showToast("✅ تم رفع PDF إلى Google Drive وحفظه في Google Sheets", "success");
       }
     } catch (err) {
@@ -514,6 +596,7 @@ export function ManualsModule({
       lastUpdatedById: user?.id || "",
       chapters: [{ num: "01", title: "Introduction", pages: "1-20" }],
     });
+    setUpdateReason("");
     setEditingManual("new");
   };
 
@@ -521,6 +604,7 @@ export function ManualsModule({
     if (!canManage) return;
     e.stopPropagation();
     setDraft({ ...m });
+    setUpdateReason("");
     setEditingManual(m.id);
   };
 
@@ -531,13 +615,29 @@ export function ManualsModule({
     const updatedByName = user?.fullName || user?.username || "Unknown";
     const finalDraft = {
       ...draft,
-      lastUpdated: draft.lastUpdated || now,
+      lastUpdated: now,
       lastUpdatedBy: updatedByName,
       lastUpdatedById: user?.id || "",
     };
 
     if (editingManual === "new") {
-      const newM = { ...finalDraft, id: `man-${Date.now()}` };
+      const createChanges = computeRecordDiff({}, finalDraft, MANUAL_FIELD_LABELS);
+      const createHist = appendUpdateHistory({
+        existingHistory: [],
+        user,
+        sourceModule: "Manuals",
+        reason: updateReason,
+        changes: createChanges,
+        actionType: "CREATE",
+        noteAr: "إضافة دليل / مرجع جديد",
+        noteEn: "Created new manual / reference",
+      });
+      const newM = {
+        ...finalDraft,
+        ...createHist.metaFields,
+        lastUpdatedSource: "Manuals",
+        id: `man-${Date.now()}`,
+      };
       try {
         const created = await manualsAPI.create(newM);
         if (created?.id) newM.id = created.id;
@@ -568,12 +668,32 @@ export function ManualsModule({
       }
     } else {
       const before = manuals.find((m) => m.id === editingManual);
-      setManuals(manuals.map((m) => (m.id === editingManual ? finalDraft : m)));
-      if (selectedManual?.id === editingManual) setSelectedManual(finalDraft);
+      const manualChanges = computeRecordDiff(before || {}, finalDraft, MANUAL_FIELD_LABELS);
+      const manualHist = appendUpdateHistory({
+        existingHistory: before?.updateHistory || [],
+        user,
+        sourceModule: "Manuals",
+        reason: updateReason,
+        changes: manualChanges,
+        actionType: "UPDATE",
+        noteAr: manualChanges.length ? "" : "حفظ بيانات الدليل",
+        noteEn: manualChanges.length ? "" : "Saved manual record",
+      });
+      const updatedManual = {
+        ...finalDraft,
+        ...manualHist.metaFields,
+        lastUpdatedSource: "Manuals",
+        id: editingManual,
+      };
+      setManuals(manuals.map((m) => (m.id === editingManual ? updatedManual : m)));
+      if (selectedManual?.id === editingManual) setSelectedManual(updatedManual);
+      if (historyManual && String(historyManual.id) === String(editingManual)) {
+        setHistoryManual(updatedManual);
+      }
       try {
         await manualsAPI
-          .update(editingManual, finalDraft)
-          .catch(() => manualsAPI.create(finalDraft));
+          .update(editingManual, updatedManual)
+          .catch(() => manualsAPI.create(updatedManual));
       } catch (e) {
         console.warn("Manuals update Sheet sync warning:", e.message);
       }
@@ -585,14 +705,14 @@ export function ManualsModule({
           userRole: user?.role,
           action: "UPDATE",
           manualId: editingManual,
-          manualCode: finalDraft.code,
-          manualTitle: finalDraft.title_en,
+          manualCode: updatedManual.code,
+          manualTitle: updatedManual.title_en,
           previousUpdate: before?.lastUpdated || "",
           newUpdate: now,
           details: {
             action: "manual_update",
             before: { code: before?.code, title: before?.title_en },
-            after: { code: finalDraft.code, title: finalDraft.title_en },
+            after: { code: updatedManual.code, title: updatedManual.title_en },
           },
         });
       } catch (e) {
@@ -600,6 +720,7 @@ export function ManualsModule({
       }
     }
     setEditingManual(null);
+    setUpdateReason("");
   };
 
   /* ⭐ حذف */
@@ -641,15 +762,30 @@ export function ManualsModule({
     if (!ok) return;
     const now = new Date().toISOString();
     const updatedByName = user?.fullName || user?.username || "Unknown";
+    const refHist = appendUpdateHistory({
+      existingHistory: m.updateHistory || [],
+      user,
+      sourceModule: "Manuals (Refresh)",
+      reason: "",
+      changes: [],
+      actionType: "UPDATE",
+      noteAr: "تأكيد ومراجعة تحديث الدليل",
+      noteEn: "Verified & refreshed manual timestamp",
+    });
     const updated = {
       ...m,
       lastUpdated: now,
       lastUpdatedBy: updatedByName,
       lastUpdatedById: user?.id || "",
+      ...refHist.metaFields,
+      lastUpdatedSource: "Manuals (Refresh)",
     };
     setRefreshingId(id);
     setManuals(manuals.map((x) => (x.id === id ? updated : x)));
     if (selectedManual?.id === id) setSelectedManual(updated);
+    if (historyManual && String(historyManual.id) === String(id)) {
+      setHistoryManual(updated);
+    }
     try {
       await manualsAPI
         .update(id, updated)
@@ -681,19 +817,36 @@ export function ManualsModule({
     setRefreshingAll(true);
     const now = new Date().toISOString();
     const updatedByName = user?.fullName || user?.username || "Unknown";
+    const refreshedList = [];
     setManuals(
-      manuals.map((m) =>
-        filtered.some((f) => f.id === m.id)
-          ? {
-              ...m,
-              lastUpdated: now,
-              lastUpdatedBy: updatedByName,
-              lastUpdatedById: user?.id || "",
-            }
-          : m
-      )
+      manuals.map((m) => {
+        if (!filtered.some((f) => f.id === m.id)) return m;
+        const bulkHist = appendUpdateHistory({
+          existingHistory: m.updateHistory || [],
+          user,
+          sourceModule: "Manuals (Bulk Refresh)",
+          reason: "",
+          changes: [],
+          actionType: "UPDATE",
+          noteAr: "تحديث جماعي لحالة الأدلة",
+          noteEn: "Bulk manual review refresh",
+        });
+        const nextM = {
+          ...m,
+          lastUpdated: now,
+          lastUpdatedBy: updatedByName,
+          lastUpdatedById: user?.id || "",
+          ...bulkHist.metaFields,
+          lastUpdatedSource: "Manuals (Bulk Refresh)",
+        };
+        refreshedList.push(nextM);
+        return nextM;
+      })
     );
     try {
+      await Promise.allSettled(
+        refreshedList.map((rm) => manualsAPI.update(rm.id, rm).catch(() => null))
+      );
       await manualAuditAPI.create({
         timestamp: now,
         userId: user?.id,
@@ -916,262 +1069,714 @@ export function ManualsModule({
     }
   };
 
+  const formatManualDate = (m) => {
+    const rawDate = m?.effectiveDate || m?.lastUpdated;
+    if (!rawDate) return "—";
+    try {
+      const parsed = new Date(rawDate);
+      if (isNaN(parsed.getTime())) return "—";
+      return parsed.toLocaleDateString("en-GB", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      });
+    } catch {
+      return "—";
+    }
+  };
+
+  const getAudienceLabel = (vis) => {
+    if (vis === "crew") return ml("الطاقم", "Crew");
+    if (vis === "admin") return ml("الإدارة", "Admin");
+    return ml("الجميع", "All");
+  };
+
   return (
-    <div className="space-y-4">
-      {/* Header */}
+    <div className="space-y-3 sm:space-y-4">
+      {/* Header Bar */}
       <div className="flex flex-wrap gap-3 items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 via-sky-600 to-blue-700 flex items-center justify-center shadow-sm text-white shrink-0">
-            <BookOpen className="w-4 h-4" />
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className="w-10 h-10 rounded-xl flex items-center justify-center shadow-sm text-white shrink-0"
+            style={{
+              background:
+                "var(--brand-gradient, linear-gradient(135deg, #16325c 0%, #0284c7 100%))",
+            }}
+          >
+            <BookOpen className="w-5 h-5" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold font-mono tracking-wider">
-                MANUALS
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-2 flex-wrap">
+              <h2
+                className="text-base sm:text-lg font-bold tracking-tight"
+                style={{ color: "var(--text-primary)" }}
+              >
+                {ml("الأدلة والكتيبات", "Manuals Library")}
               </h2>
-              <span className="text-xs px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 font-bold tabular-nums">
+              <span
+                className="text-xs font-mono font-bold tabular-nums"
+                style={{ color: "var(--text-muted)" }}
+              >
                 {filtered.length} / {manuals.length}
               </span>
             </div>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs truncate" style={{ color: "var(--text-muted)" }}>
               {isCrewMember
-                ? "الأدلة المتاحة لك كعضو طاقم"
-                : "مكتبة الأدلة والكتيبات التشغيلية"}
+                ? ml("الأدلة التشغيلية المتاحة لك كعضو طاقم", "Operational manuals assigned to crew")
+                : ml("مكتبة الأدلة والكتيبات التشغيلية المعتمدة", "Approved flight operations manuals & documents")}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            disabled={isGeneratingPdf}
-            onClick={async () => {
-              setIsGeneratingPdf(true);
-              try {
-                await generateSystemGuidePdf({
-                  settings: { companyName },
-                  lang: "ar",
-                  mode: "download",
-                });
-                showToast("تم تحميل ملف دليل عمل ومزايا النظام (PDF)", "success");
-              } catch (err) {
-                showToast("تعذر إنشاء الدليل: " + err.message, "error");
-              } finally {
-                setIsGeneratingPdf(false);
-              }
-            }}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold disabled:opacity-50"
-            title="تحميل دليل عمل ومزايا النظام بالكامل PDF"
-          >
-            <FileDown className="w-3.5 h-3.5" />
-            <span>{isGeneratingPdf ? "جاري التصدير..." : "دليل النظام (PDF)"}</span>
-          </button>
-
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+          {canViewHistory && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowAuditLog(true);
+                loadAuditLogs();
+              }}
+              className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer hover:opacity-90"
+              style={{
+                backgroundColor: "var(--bg-card)",
+                borderColor: "var(--border-default)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <History className="w-3.5 h-3.5" style={{ color: "var(--brand-primary)" }} />
+              <span>{ml("السجل", "Audit Log")}</span>
+            </button>
+          )}
           {canManage && (
             <>
               <button
-                onClick={() => {
-                  setShowAuditLog(true);
-                  loadAuditLogs();
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold"
-              >
-                <History className="w-3.5 h-3.5" /> السجل
-              </button>
-              <button
+                type="button"
                 onClick={handleRefreshAll}
                 disabled={refreshingAll || filtered.length === 0}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold disabled:opacity-50"
+                className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold disabled:opacity-50 cursor-pointer transition"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${refreshingAll ? "animate-spin" : ""}`}
                 />
-                تحديث الكل ({filtered.length})
+                <span className="hidden sm:inline">{ml(`تحديث الكل (${filtered.length})`, `Refresh All (${filtered.length})`)}</span>
               </button>
               <button
+                type="button"
                 onClick={handleOpenAdd}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-semibold"
+                className="min-h-[38px] flex items-center gap-1.5 px-3.5 py-1.5 text-white rounded-xl text-xs font-bold cursor-pointer shadow-sm transition hover:opacity-95"
+                style={{
+                  background:
+                    "var(--brand-gradient, linear-gradient(135deg, #16325c 0%, #0284c7 100%))",
+                }}
               >
-                <Plus className="w-3.5 h-3.5" /> إضافة
+                <Plus className="w-3.5 h-3.5" />
+                <span>{ml("إضافة دليل", "Add Manual")}</span>
               </button>
             </>
           )}
         </div>
       </div>
 
-      {/* Search + Filter */}
-      <div className="p-3 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
-        <div className="relative">
-          <Search className="w-4 h-4 absolute top-1/2 -translate-y-1/2 start-3 text-slate-400" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="بحث (MEL, QRH, SOP)..."
-            className="ps-9 text-xs"
-          />
-        </div>
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
-          {categories.map((cat) => (
+      {/* Unified Search + Filter + Desktop View Toggle Toolbar */}
+      <div
+        className="p-3 rounded-2xl border space-y-2.5"
+        style={{
+          backgroundColor: "var(--bg-card)",
+          borderColor: "var(--border-default)",
+        }}
+      >
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <Search
+              className="w-4 h-4 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none"
+              style={{ color: "var(--text-muted)" }}
+            />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={ml(
+                "بحث باسم الدليل، الرمز (OM-A, MEL, QRH, SOP)، أو التصنيف...",
+                "Search by title, filename, code (OM-A, MEL, QRH), or category..."
+              )}
+              className="w-full min-h-[40px] ps-9 pe-8 rounded-xl border text-xs sm:text-sm outline-none focus:ring-2 focus:ring-sky-500/25"
+              style={{
+                backgroundColor: "var(--bg-app)",
+                borderColor: "var(--border-default)",
+                color: "var(--text-primary)",
+              }}
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch("")}
+                className="p-1 rounded-md absolute top-1/2 -translate-y-1/2 end-2 cursor-pointer hover:opacity-70"
+                style={{ color: "var(--text-muted)" }}
+                aria-label={ml("مسح البحث", "Clear search")}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Desktop View Mode Toggle (List / Cards) */}
+          <div
+            className="hidden md:flex items-center p-1 rounded-xl border shrink-0"
+            style={{
+              backgroundColor: "var(--bg-app)",
+              borderColor: "var(--border-default)",
+            }}
+            role="group"
+            aria-label={ml("طريقة العرض", "View mode")}
+          >
             <button
-              key={cat}
-              onClick={() => setCategoryFilter(cat)}
-              className={`px-3 py-1.5 rounded-lg font-semibold transition flex-shrink-0 ${
-                categoryFilter === cat
-                  ? "bg-sky-600 text-white"
-                  : "bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300"
+              type="button"
+              onClick={() => setDesktopView("list")}
+              className={`h-8 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                desktopView === "list" ? "text-white shadow-sm" : ""
               }`}
+              style={
+                desktopView === "list"
+                  ? { backgroundColor: "var(--brand-primary)" }
+                  : { color: "var(--text-muted)" }
+              }
+              title={ml("عرض قائمة منظمة", "List View")}
             >
-              {cat === "all" ? "الكل" : cat}
+              <List className="w-3.5 h-3.5" />
+              <span>{ml("قائمة", "List")}</span>
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => setDesktopView("grid")}
+              className={`h-8 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                desktopView === "grid" ? "text-white shadow-sm" : ""
+              }`}
+              style={
+                desktopView === "grid"
+                  ? { backgroundColor: "var(--brand-primary)" }
+                  : { color: "var(--text-muted)" }
+              }
+              title={ml("عرض بطاقات", "Cards View")}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>{ml("بطاقات", "Cards")}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-xs">
+          {categories.map((cat) => {
+            const active = categoryFilter === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategoryFilter(cat)}
+                className={`min-h-[34px] px-3 py-1 rounded-lg font-bold transition flex-shrink-0 cursor-pointer border ${
+                  active ? "text-white border-transparent shadow-sm" : ""
+                }`}
+                style={
+                  active
+                    ? { backgroundColor: "var(--brand-primary)" }
+                    : {
+                        backgroundColor: "var(--bg-app)",
+                        borderColor: "var(--border-default)",
+                        color: "var(--text-muted)",
+                      }
+                }
+              >
+                {cat === "all" ? ml("الكل", "All") : cat}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Grid */}
-      <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-        {filtered.map((m) => {
-          const hasPdf = Boolean(m.pdfData);
-          return (
-            <div
-              key={m.id}
-              onClick={() => setSelectedManual(m)}
-              className={`bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 hover:shadow-lg hover:border-sky-400 transition cursor-pointer flex flex-col justify-between group relative overflow-hidden ${
-                refreshingId === m.id
-                  ? "ring-2 ring-emerald-400 animate-pulse"
-                  : ""
-              }`}
-            >
-              <div
-                className={`absolute top-0 inset-x-0 h-1.5 ${
-                  m.category === "Emergency"
-                    ? "bg-rose-500"
-                    : m.category === "Procedures"
-                    ? "bg-emerald-500"
-                    : m.category === "Technical"
-                    ? "bg-indigo-500"
-                    : "bg-sky-500"
-                }`}
-              />
-              <div>
-                <div className="flex items-start justify-between gap-2 pt-1">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`px-2.5 py-1 rounded-lg font-mono font-black text-xs ${
-                        m.category === "Emergency"
-                          ? "bg-rose-100 text-rose-700"
-                          : "bg-sky-100 text-sky-800"
-                      }`}
-                    >
-                      {m.code}
-                    </span>
-                    <span className="text-[10px] font-bold text-slate-500 uppercase">
-                      {m.category}
-                    </span>
-                  </div>
-                  <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700">
-                    {m.rev}
-                  </span>
-                </div>
-                <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm mt-2.5 leading-snug">
-                  {m.title_en}
-                </h3>
-                {m.title_ar && (
-                  <p
-                    className="text-[11px] text-slate-400 mt-0.5 line-clamp-1"
-                    dir="rtl"
-                  >
-                    {m.title_ar}
-                  </p>
-                )}
-                <p className="text-xs text-slate-500 mt-2 line-clamp-2 leading-relaxed">
-                  {m.summary}
-                </p>
-                <div className="mt-2 flex items-center gap-1 flex-wrap">
-                  <span
-                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold ${
-                      m.visibleTo === "all"
-                        ? "bg-emerald-50 text-emerald-700"
-                        : m.visibleTo === "crew"
-                        ? "bg-blue-50 text-blue-700"
-                        : "bg-rose-50 text-rose-700"
-                    }`}
-                  >
-                    <ShieldCheck className="w-2.5 h-2.5" />
-                    {m.visibleTo === "all"
-                      ? "الجميع"
-                      : m.visibleTo === "crew"
-                      ? "الطاقم"
-                      : "المدراء"}
-                  </span>
-                  {hasPdf && (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-50 text-sky-700">
-                      <FileText className="w-2.5 h-2.5" /> PDF
-                    </span>
-                  )}
-                </div>
-                <div className="mt-2 text-[10px] text-slate-500 font-mono flex items-center gap-1">
-                  <Calendar className="w-3 h-3" />
-                  {timeAgo(m.lastUpdated, lang)}
-                  {m.lastUpdatedBy && (
-                    <span className="ms-1 text-slate-400">
-                      · {m.lastUpdatedBy}
-                    </span>
-                  )}
-                </div>
-              </div>
-              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between gap-1">
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelectedManual(m);
+      {/* Empty State */}
+      {filtered.length === 0 ? (
+        <div
+          className="p-12 text-center rounded-2xl border space-y-2"
+          style={{
+            backgroundColor: "var(--bg-card)",
+            borderColor: "var(--border-default)",
+            color: "var(--text-muted)",
+          }}
+        >
+          <BookOpen className="w-10 h-10 mx-auto opacity-35" />
+          <div className="font-bold text-sm" style={{ color: "var(--text-primary)" }}>
+            {ml("لا توجد أدلة مطابقة", "No matching manuals found")}
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* ═══ MOBILE: Leon-Style Clean Vertical PDF List ═══ */}
+          <div
+            className="md:hidden rounded-2xl border overflow-hidden divide-y"
+            style={{
+              backgroundColor: "var(--bg-card)",
+              borderColor: "var(--border-default)",
+            }}
+          >
+            {filtered.map((m) => {
+              const fileName = m.pdfName || `${m.code || m.title_en || "Manual"}.pdf`;
+              const formattedDate = formatManualDate(m);
+              const isRefreshing = refreshingId === m.id;
+
+              return (
+                <div
+                  key={m.id}
+                  onClick={() => setSelectedManual(m)}
+                  className="min-h-[64px] px-3.5 py-3 flex items-center justify-between gap-3 cursor-pointer transition active:opacity-80"
+                  style={{
+                    borderColor: "var(--border-default)",
+                    backgroundColor: isRefreshing ? "rgba(16, 185, 129, 0.08)" : undefined,
                   }}
-                  className="flex-1 py-1.5 rounded-lg bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 text-sky-700 dark:text-sky-300 text-xs font-bold flex items-center justify-center gap-1"
                 >
-                  <Eye className="w-3.5 h-3.5" /> فتح
-                </button>
-                <button
-                  onClick={(e) => handleDownloadPDF(m, e)}
-                  disabled={isGeneratingPdf}
-                  className="py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-50"
-                >
-                  <Download className="w-3.5 h-3.5" /> PDF
-                </button>
-                {canManage && (
-                  <>
-                    <button
-                      onClick={(e) => handleRefresh(m.id, e)}
-                      className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-emerald-600"
-                      title="تحديث"
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div
+                      className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: "var(--bg-app)",
+                        color: "var(--brand-primary)",
+                      }}
                     >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                    </button>
+                      <FileText className="w-6 h-6" strokeWidth={1.6} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className="font-bold text-[13px] leading-snug truncate"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {fileName}
+                      </div>
+                      <div
+                        className="text-[11px] font-mono tabular-nums truncate mt-0.5"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {formattedDate}
+                        {m.rev ? ` · ${m.rev}` : ""}
+                        {m.category ? ` · ${m.category}` : ""}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    className="flex items-center gap-1 shrink-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <button
-                      onClick={(e) => handleOpenEdit(m, e)}
-                      className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-amber-600"
-                      title="تعديل"
+                      type="button"
+                      onClick={(e) => handleDownloadPDF(m, e)}
+                      disabled={isGeneratingPdf}
+                      className="w-10 h-10 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-40 transition"
+                      style={{
+                        backgroundColor: "var(--bg-app)",
+                        color: "var(--brand-primary)",
+                      }}
+                      title={ml("تحميل PDF", "Download PDF")}
+                      aria-label={ml("تحميل PDF", "Download PDF")}
                     >
-                      <Edit className="w-3.5 h-3.5" />
+                      <Download className="w-4 h-4" />
                     </button>
-                    <button
-                      onClick={(e) => handleDelete(m.id, e)}
-                      className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-rose-600"
-                      title="حذف"
+                    {canViewHistory && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setHistoryManual(m);
+                        }}
+                        className="w-10 h-10 rounded-lg flex items-center justify-center cursor-pointer transition text-sky-600 dark:text-sky-400"
+                        style={{
+                          backgroundColor: "var(--bg-app)",
+                        }}
+                        title={ml("سجل التحديثات", "Update History")}
+                        aria-label={ml("سجل التحديثات", "Update History")}
+                      >
+                        <History className="w-4 h-4" />
+                      </button>
+                    )}
+                    {canManage && (
+                      <button
+                        type="button"
+                        onClick={(e) => handleOpenEdit(m, e)}
+                        className="w-10 h-10 rounded-lg flex items-center justify-center cursor-pointer transition"
+                        style={{
+                          backgroundColor: "var(--bg-app)",
+                          color: "var(--text-muted)",
+                        }}
+                        title={ml("تعديل", "Edit")}
+                        aria-label={ml("تعديل", "Edit")}
+                      >
+                        <Edit className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* ═══ DESKTOP: Structured Table List OR Cards View ═══ */}
+          {desktopView === "list" ? (
+            <div
+              className="hidden md:block rounded-2xl border overflow-hidden"
+              style={{
+                backgroundColor: "var(--bg-card)",
+                borderColor: "var(--border-default)",
+              }}
+            >
+              <div className="overflow-x-auto">
+                <table className="w-full text-start border-collapse">
+                  <thead>
+                    <tr
+                      className="border-b text-[11px] font-bold uppercase tracking-wider"
+                      style={{
+                        backgroundColor: "var(--bg-app)",
+                        borderColor: "var(--border-default)",
+                        color: "var(--text-muted)",
+                      }}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </>
-                )}
+                      <th className="py-2.5 px-4 text-start">{ml("الدليل / الملف", "Manual / Document")}</th>
+                      <th className="py-2.5 px-3 text-start whitespace-nowrap">{ml("الرمز والإصدار", "Code · Rev")}</th>
+                      <th className="py-2.5 px-3 text-start whitespace-nowrap">{ml("التصنيف", "Category")}</th>
+                      <th className="py-2.5 px-3 text-start whitespace-nowrap">{ml("التاريخ", "Date")}</th>
+                      <th className="py-2.5 px-3 text-start whitespace-nowrap">{ml("الحالة", "File")}</th>
+                      <th className="py-2.5 px-4 text-end whitespace-nowrap">{ml("إجراءات", "Actions")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y" style={{ borderColor: "var(--border-default)" }}>
+                    {filtered.map((m) => {
+                      const hasPdf = Boolean(m.pdfData);
+                      const fileName = m.pdfName || `${m.code || m.title_en || "Manual"}.pdf`;
+                      const displayTitle =
+                        langMode === "ar"
+                          ? m.title_ar || m.title_en || fileName
+                          : m.title_en || m.title_ar || fileName;
+                      const formattedDate = formatManualDate(m);
+                      const isRefreshing = refreshingId === m.id;
+
+                      return (
+                        <tr
+                          key={m.id}
+                          onClick={() => setSelectedManual(m)}
+                          className="cursor-pointer transition hover:opacity-95 group"
+                          style={{
+                            borderColor: "var(--border-default)",
+                            backgroundColor: isRefreshing ? "rgba(16, 185, 129, 0.08)" : undefined,
+                          }}
+                        >
+                          <td className="py-3 px-4">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div
+                                className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+                                style={{
+                                  backgroundColor: "var(--bg-app)",
+                                  color: "var(--brand-primary)",
+                                }}
+                              >
+                                <FileText className="w-5 h-5" strokeWidth={1.7} />
+                              </div>
+                              <div className="min-w-0">
+                                <div
+                                  className="text-sm font-bold truncate group-hover:underline"
+                                  style={{ color: "var(--text-primary)" }}
+                                >
+                                  {displayTitle}
+                                </div>
+                                <div
+                                  className="text-[11px] font-mono truncate"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  {fileName}
+                                  {canManage ? ` · ${getAudienceLabel(m.visibleTo)}` : ""}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <div
+                              className="text-xs font-mono font-bold tabular-nums"
+                              style={{ color: "var(--text-primary)" }}
+                            >
+                              {m.code || "—"}
+                            </div>
+                            {m.rev && (
+                              <div
+                                className="text-[10.5px] font-mono font-semibold"
+                                style={{ color: "var(--brand-primary)" }}
+                              >
+                                {m.rev}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <span
+                              className="text-xs font-semibold"
+                              style={{ color: "var(--text-primary)" }}
+                            >
+                              {m.category || "Operations"}
+                            </span>
+                          </td>
+                          <td
+                            className="py-3 px-3 whitespace-nowrap text-xs font-mono tabular-nums"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {formattedDate}
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <span
+                              className={`text-[11px] font-bold inline-flex items-center gap-1 ${
+                                hasPdf ? "text-emerald-600 dark:text-emerald-400" : ""
+                              }`}
+                              style={!hasPdf ? { color: "var(--text-muted)" } : undefined}
+                            >
+                              <FileCheck2 className="w-3.5 h-3.5" />
+                              {hasPdf ? ml("PDF مرفق", "PDF") : ml("توليد تلقائي", "Auto PDF")}
+                            </span>
+                          </td>
+                          <td
+                            className="py-3 px-4 whitespace-nowrap text-end"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedManual(m)}
+                                className="h-8 px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition hover:opacity-85"
+                                style={{
+                                  backgroundColor: "var(--bg-app)",
+                                  borderColor: "var(--border-default)",
+                                  color: "var(--text-primary)",
+                                }}
+                                title={ml("فتح", "Open")}
+                              >
+                                <Eye className="w-3.5 h-3.5" style={{ color: "var(--brand-primary)" }} />
+                                <span>{ml("فتح", "Open")}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => handleDownloadPDF(m, e)}
+                                disabled={isGeneratingPdf}
+                                className="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 transition"
+                                title={ml("تحميل PDF", "Download PDF")}
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>PDF</span>
+                              </button>
+                              {canViewHistory && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setHistoryManual(m);
+                                  }}
+                                  className="h-8 px-2 rounded-lg border text-xs font-bold inline-flex items-center gap-1 cursor-pointer text-sky-600 dark:text-sky-400 hover:bg-sky-500/10"
+                                  style={{
+                                    backgroundColor: "var(--bg-app)",
+                                    borderColor: "var(--border-default)",
+                                  }}
+                                  title={ml("سجل التحديثات", "Update History")}
+                                >
+                                  <History className="w-3.5 h-3.5" />
+                                  {normalizeUpdateHistory(m.updateHistory).length > 0 && (
+                                    <span className="font-mono text-[10px]">
+                                      {normalizeUpdateHistory(m.updateHistory).length}
+                                    </span>
+                                  )}
+                                </button>
+                              )}
+                              {canManage && (
+                                <div
+                                  className="inline-flex items-center gap-0.5 ps-1.5 ms-0.5 border-s"
+                                  style={{ borderColor: "var(--border-default)" }}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handleRefresh(m.id, e)}
+                                    className="w-8 h-8 rounded-lg flex items-center justify-center text-emerald-600 hover:bg-emerald-500/10 cursor-pointer"
+                                    title={ml("تحديث", "Refresh")}
+                                  >
+                                    <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handleOpenEdit(m, e)}
+                                    className="w-8 h-8 rounded-lg flex items-center justify-center text-amber-600 hover:bg-amber-500/10 cursor-pointer"
+                                    title={ml("تعديل", "Edit")}
+                                  >
+                                    <Edit className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handleDelete(m.id, e)}
+                                    className="w-8 h-8 rounded-lg flex items-center justify-center text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                                    title={ml("حذف", "Delete")}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             </div>
-          );
-        })}
-      </div>
+          ) : (
+            <div className="hidden md:grid grid-cols-2 lg:grid-cols-3 gap-3">
+              {filtered.map((m) => {
+                const hasPdf = Boolean(m.pdfData);
+                const fileName = m.pdfName || `${m.code || m.title_en || "Manual"}.pdf`;
+                const displayTitle =
+                  langMode === "ar"
+                    ? m.title_ar || m.title_en || fileName
+                    : m.title_en || m.title_ar || fileName;
+                const formattedDate = formatManualDate(m);
+                const isRefreshing = refreshingId === m.id;
 
-      {filtered.length === 0 && (
-        <div className="p-12 text-center bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 text-slate-400">
-          <BookOpen className="w-10 h-10 mx-auto mb-2 opacity-30" />
-          <div className="font-bold text-sm">لا توجد كتيبات</div>
-        </div>
+                return (
+                  <div
+                    key={m.id}
+                    onClick={() => setSelectedManual(m)}
+                    className="rounded-2xl border p-4 flex flex-col justify-between gap-3 cursor-pointer transition hover:shadow-md group"
+                    style={{
+                      backgroundColor: "var(--bg-card)",
+                      borderColor: isRefreshing ? "#10b981" : "var(--border-default)",
+                    }}
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div
+                        className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                        style={{
+                          backgroundColor: "var(--bg-app)",
+                          color: "var(--brand-primary)",
+                        }}
+                      >
+                        <FileText className="w-5 h-5" strokeWidth={1.7} />
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="text-[11px] font-mono font-bold truncate"
+                            style={{ color: "var(--brand-primary)" }}
+                          >
+                            {m.code || "—"}
+                            {m.rev ? ` · ${m.rev}` : ""}
+                          </span>
+                          <span
+                            className={`text-[10.5px] font-bold shrink-0 ${
+                              hasPdf ? "text-emerald-600 dark:text-emerald-400" : ""
+                            }`}
+                            style={!hasPdf ? { color: "var(--text-muted)" } : undefined}
+                          >
+                            {hasPdf ? "PDF" : ml("تلقائي", "Auto")}
+                          </span>
+                        </div>
+                        <h3
+                          className="text-sm font-bold leading-snug line-clamp-2 group-hover:underline"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {displayTitle}
+                        </h3>
+                        <div
+                          className="text-[11px] font-mono truncate"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {formattedDate} · {m.category || "Operations"}
+                          {canManage ? ` · ${getAudienceLabel(m.visibleTo)}` : ""}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      className="flex items-center justify-between gap-2 pt-2 border-t"
+                      style={{ borderColor: "var(--border-default)" }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedManual(m)}
+                          className="h-8 px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--bg-app)",
+                            borderColor: "var(--border-default)",
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          <Eye className="w-3.5 h-3.5" style={{ color: "var(--brand-primary)" }} />
+                          <span>{ml("فتح", "Open")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => handleDownloadPDF(m, e)}
+                          disabled={isGeneratingPdf}
+                          className="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>PDF</span>
+                        </button>
+                        {canViewHistory && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setHistoryManual(m);
+                            }}
+                            className="h-8 px-2 rounded-lg border text-xs font-bold inline-flex items-center gap-1 cursor-pointer text-sky-600 dark:text-sky-400 hover:bg-sky-500/10"
+                            style={{
+                              backgroundColor: "var(--bg-app)",
+                              borderColor: "var(--border-default)",
+                            }}
+                            title={ml("سجل التحديثات", "Update History")}
+                          >
+                            <History className="w-3.5 h-3.5" />
+                            {normalizeUpdateHistory(m.updateHistory).length > 0 && (
+                              <span className="font-mono text-[10px]">
+                                {normalizeUpdateHistory(m.updateHistory).length}
+                              </span>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                      {canManage && (
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={(e) => handleRefresh(m.id, e)}
+                            className="w-8 h-8 rounded-lg flex items-center justify-center text-emerald-600 hover:bg-emerald-500/10 cursor-pointer"
+                            title={ml("تحديث", "Refresh")}
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => handleOpenEdit(m, e)}
+                            className="w-8 h-8 rounded-lg flex items-center justify-center text-amber-600 hover:bg-amber-500/10 cursor-pointer"
+                            title={ml("تعديل", "Edit")}
+                          >
+                            <Edit className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => handleDelete(m.id, e)}
+                            className="w-8 h-8 rounded-lg flex items-center justify-center text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                            title={ml("حذف", "Delete")}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
 
       {/* Modal View */}
@@ -1183,29 +1788,64 @@ export function ManualsModule({
           wide
           footer={
             <div className="flex flex-wrap items-center justify-between gap-2 w-full">
-              <span className="text-xs text-slate-500 font-mono">
-                Approval: {selectedManual.approval}
+              <span
+                className="text-xs font-mono"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Approval: {selectedManual.approval || "—"}
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <button
+                  type="button"
                   onClick={() => handleDownloadPDF(selectedManual)}
                   disabled={isGeneratingPdf}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                  className="min-h-[38px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                 >
                   <Download className="w-4 h-4" />{" "}
-                  {isGeneratingPdf ? "..." : "تحميل PDF"}
+                  {isGeneratingPdf ? "..." : ml("تحميل PDF", "Download PDF")}
                 </button>
                 <button
+                  type="button"
                   onClick={() => handlePreviewPDF(selectedManual)}
-                  className="px-3.5 py-2 rounded-xl bg-sky-50 dark:bg-sky-950 text-sky-700 text-xs font-bold flex items-center gap-1.5"
+                  className="min-h-[38px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-app)",
+                    borderColor: "var(--border-default)",
+                    color: "var(--brand-primary)",
+                  }}
                 >
-                  <ExternalLink className="w-3.5 h-3.5" /> نافذة كاملة
+                  <ExternalLink className="w-3.5 h-3.5" /> {ml("نافذة كاملة", "Full Preview")}
                 </button>
+                {canViewHistory && (
+                  <button
+                    type="button"
+                    onClick={() => setHistoryManual(selectedManual)}
+                    className="min-h-[38px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer text-sky-600 dark:text-sky-400 hover:bg-sky-500/10"
+                    style={{
+                      backgroundColor: "var(--bg-app)",
+                      borderColor: "var(--border-default)",
+                    }}
+                  >
+                    <History className="w-3.5 h-3.5" />
+                    <span>{ml("الهستوري", "History")}</span>
+                    {normalizeUpdateHistory(selectedManual.updateHistory).length > 0 && (
+                      <span className="font-mono text-[10px]">
+                        ({normalizeUpdateHistory(selectedManual.updateHistory).length})
+                      </span>
+                    )}
+                  </button>
+                )}
                 <button
+                  type="button"
                   onClick={() => setSelectedManual(null)}
-                  className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                  className="min-h-[38px] px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-card)",
+                    borderColor: "var(--border-default)",
+                    color: "var(--text-primary)",
+                  }}
                 >
-                  إغلاق
+                  {ml("إغلاق", "Close")}
                 </button>
               </div>
             </div>
@@ -1235,7 +1875,7 @@ export function ManualsModule({
                 <div className="text-end border-s border-slate-600 ps-3">
                   <div className="text-slate-400 text-[10px]">آخر تحديث</div>
                   <div className="font-bold">
-                    {timeAgo(selectedManual.lastUpdated, lang)}
+                    {timeAgo(selectedManual.lastUpdated, langMode)}
                   </div>
                   {selectedManual.lastUpdatedBy && (
                     <div className="text-[9px] text-sky-300">
@@ -1537,7 +2177,7 @@ export function ManualsModule({
                     value={
                       draft.lastUpdated
                         ? new Date(draft.lastUpdated).toLocaleString(
-                            lang === "ar" ? "ar-LY" : "en-GB"
+                            langMode === "ar" ? "ar-LY" : "en-GB"
                           )
                         : "—"
                     }
@@ -1566,6 +2206,23 @@ export function ManualsModule({
                 />
               </Field>
             </div>
+            {editingManual !== "new" && (
+              <Field
+                label={ml(
+                  "سبب التحديث / ملاحظة للسجل (اختياري)",
+                  "Update Reason / Audit Note (Optional)"
+                )}
+              >
+                <Input
+                  value={updateReason}
+                  onChange={(e) => setUpdateReason(e.target.value)}
+                  placeholder={ml(
+                    "مثال: اعتماد مراجعة جديدة أو رفع نسخة PDF محدثة...",
+                    "e.g. New revision approved or updated PDF uploaded..."
+                  )}
+                />
+              </Field>
+            )}
           </div>
         </Modal>
       )}
@@ -1683,7 +2340,7 @@ export function ManualsModule({
                   <LogEntry
                     key={log.id}
                     log={log}
-                    lang={lang}
+                    langMode={langMode}
                     canDelete={canManage}
                     onDelete={() => handleDeleteSingleLog(log.id)}
                   />
@@ -1733,12 +2390,27 @@ export function ManualsModule({
           </div>
         </Modal>
       )}
+
+      {/* Manual Update History Timeline Modal */}
+      <UpdateHistoryModal
+        open={!!historyManual}
+        onClose={() => setHistoryManual(null)}
+        title={ml("سجل تحديثات الدليل / المرجع", "Manual Update History")}
+        subtitle={
+          historyManual
+            ? `${historyManual.code || ""}${
+                historyManual.title_en ? ` — ${historyManual.title_en}` : ""
+              }`
+            : ""
+        }
+        record={historyManual}
+      />
     </div>
   );
 }
 
 /* ⭐ LogEntry */
-function LogEntry({ log, lang, canDelete, onDelete }) {
+function LogEntry({ log, langMode, canDelete, onDelete }) {
   const d = log.details || {};
   const type = (d.action || "").toLowerCase();
   const isBulk = type.includes("bulk");
@@ -1759,7 +2431,13 @@ function LogEntry({ log, lang, canDelete, onDelete }) {
       : "update";
   const { I: Icon, c: color } = iconMap[key] || iconMap.update;
   return (
-    <div className="p-3 bg-white dark:bg-slate-800 border border-slate-200 rounded-lg hover:border-sky-400 transition">
+    <div
+      className="p-3 border rounded-xl transition"
+      style={{
+        backgroundColor: "var(--bg-card)",
+        borderColor: "var(--border-default)",
+      }}
+    >
       <div className="flex items-start gap-2.5">
         <div
           className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${color}`}
@@ -1768,27 +2446,27 @@ function LogEntry({ log, lang, canDelete, onDelete }) {
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-bold">
+            <span className="text-xs font-bold" style={{ color: "var(--text-primary)" }}>
               {log.manualCode || d.code || "—"}
             </span>
             {isBulk && (
-              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-100 text-purple-700">
+              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-500/15 text-purple-600 dark:text-purple-300">
                 BULK ({d.count})
               </span>
             )}
             {isRefresh && (
-              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-100 text-sky-700">
+              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-500/15 text-sky-600 dark:text-sky-300">
                 REFRESH
               </span>
             )}
           </div>
-          <div className="text-[11px] text-slate-500 truncate">
+          <div className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
             {log.manualTitle || d.title || log.entityName || "—"}
           </div>
-          <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+          <div className="text-[10px] font-mono mt-0.5" style={{ color: "var(--text-muted)" }}>
             {log.userName} ·{" "}
             {new Date(log.timestamp).toLocaleString(
-              lang === "ar" ? "ar-LY" : "en-GB"
+              langMode === "ar" ? "ar-LY" : "en-GB"
             )}
           </div>
         </div>
@@ -1808,7 +2486,7 @@ function LogEntry({ log, lang, canDelete, onDelete }) {
               <div className="text-rose-600 font-bold text-[9px]">← قبل</div>
               <div className="text-rose-700 truncate">
                 {new Date(log.previousUpdate).toLocaleString(
-                  lang === "ar" ? "ar-LY" : "en-GB"
+                  langMode === "ar" ? "ar-LY" : "en-GB"
                 )}
               </div>
             </div>
@@ -1818,7 +2496,7 @@ function LogEntry({ log, lang, canDelete, onDelete }) {
               <div className="text-emerald-600 font-bold text-[9px]">→ بعد</div>
               <div className="text-emerald-700 truncate">
                 {new Date(log.newUpdate).toLocaleString(
-                  lang === "ar" ? "ar-LY" : "en-GB"
+                  langMode === "ar" ? "ar-LY" : "en-GB"
                 )}
               </div>
             </div>

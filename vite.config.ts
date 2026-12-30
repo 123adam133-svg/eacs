@@ -10,31 +10,28 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
+        strategies: 'injectManifest',
+        srcDir: 'public',
+        filename: 'sw.js',
         registerType: 'autoUpdate',
-        includeAssets: [
-          'apple-touch-icon.png',
-          'icon.svg',
-          'pwa-192x192.png',
-          'pwa-512x512.png',
-          'pwa-maskable-512x512.png',
-        ],
-        manifest: false,
-        workbox: {
-          maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
-          cleanupOutdatedCaches: true,
-          clientsClaim: true,
-          skipWaiting: true,
-          navigateFallbackDenylist: [/^\/api\//],
+        injectManifest: {
+          globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,json}'],
+          maximumFileSizeToCacheInBytes: 25 * 1024 * 1024,
         },
+        manifest: false,
         devOptions: {
           enabled: false,
         },
       }),
     ],
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
       },
+    },
+    optimizeDeps: {
+      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
     },
     server: {
       allowedHosts: true as const,

@@ -33,6 +33,7 @@ import {
 } from "../config/permissions";
 import { getPositionOptions } from "../config/constants";
 import { confirmAction, showToast } from "../utils/dialog";
+import { useBiText, useLangMode } from "../contexts";
 
 const SEEDED_ROSTER_GROUPS_KEY = "aeroops.rosterGroups.seeded.v1";
 
@@ -543,9 +544,9 @@ export function RosterGroupsModal({
   onUpdateGroup,
   onDeleteGroup,
   onClose,
-  lang = "en",
 }) {
-  const isAr = lang === "ar";
+  const lbl = useBiText();
+  const langMode = useLangMode();
   const [viewMode, setViewMode] = useState(mode);
   const [editingTarget, setEditingTarget] = useState(initialGroup);
   const [saving, setSaving] = useState(false);
@@ -827,7 +828,7 @@ export function RosterGroupsModal({
     const cleanEn = String(form.name || form.nameAr || "").trim();
     if (!cleanAr && !cleanEn) {
       showToast(
-        isAr ? "يرجى إدخال اسم المجموعة" : "Please enter group name",
+        lbl("يرجى إدخال اسم المجموعة", "Please enter group name"),
         "warning"
       );
       return;
@@ -843,9 +844,10 @@ export function RosterGroupsModal({
         });
         if (created?.id) onSelectGroup?.(created.id);
         showToast(
-          isAr
-            ? "✅ تمت إضافة مجموعة الروستر وحفظ صلاحياتها ومزامنتها"
-            : "✅ Roster group created and permissions synced",
+          lbl(
+            "✅ تمت إضافة مجموعة الروستر وحفظ صلاحياتها ومزامنتها",
+            "✅ Roster group created and permissions synced"
+          ),
           "success"
         );
       } else if (viewMode === "edit" && editingTarget) {
@@ -855,17 +857,14 @@ export function RosterGroupsModal({
           nameAr: cleanAr,
         });
         showToast(
-          isAr
-            ? "✅ تم تحديث مجموعة الروستر وصلاحياتها"
-            : "✅ Roster group updated",
+          lbl("✅ تم تحديث مجموعة الروستر وصلاحياتها", "✅ Roster group updated"),
           "success"
         );
       }
       onClose?.();
     } catch (err) {
       showToast(
-        (isAr ? "❌ تعذر الحفظ: " : "❌ Save failed: ") +
-          (err?.message || "Error"),
+        lbl("❌ تعذر الحفظ: ", "❌ Save failed: ") + (err?.message || "Error"),
         "error"
       );
     } finally {
@@ -874,15 +873,16 @@ export function RosterGroupsModal({
   };
 
   const handleDelete = async (grp) => {
-    const title = isAr ? grp.nameAr || grp.name : grp.name || grp.nameAr;
+    const title = lbl(grp.nameAr || grp.name, grp.name || grp.nameAr);
     const ok = await confirmAction(
-      isAr
-        ? `هل أنت متأكد من حذف المجموعة "${title}"؟`
-        : `Delete roster group "${title}"?`
+      lbl(
+        `هل أنت متأكد من حذف المجموعة "${title}"؟`,
+        `Delete roster group "${title}"?`
+      )
     );
     if (!ok) return;
     await onDeleteGroup?.(grp.id);
-    showToast(isAr ? "تم حذف المجموعة" : "Group deleted", "success");
+    showToast(lbl("تم حذف المجموعة", "Group deleted"), "success");
   };
 
   return (
@@ -936,21 +936,25 @@ export function RosterGroupsModal({
             <div className="min-w-0">
               <h3 className="text-base font-bold truncate">
                 {viewMode === "directory"
-                  ? isAr
-                    ? "إدارة مجموعات الروستر وصلاحياتها"
-                    : "Manage Crew Roster Groups & Access"
+                  ? lbl(
+                      "إدارة مجموعات الروستر وصلاحياتها",
+                      "Manage Crew Roster Groups & Access"
+                    )
                   : viewMode === "create"
-                  ? isAr
-                    ? "إضافة مجموعة روستر جديدة وتخصيص صلاحياتها"
-                    : "Create New Roster Group & Permissions"
-                  : isAr
-                  ? "تعديل مجموعة الروستر وصلاحيات الوصول"
-                  : "Edit Roster Group & Permissions"}
+                  ? lbl(
+                      "إضافة مجموعة روستر جديدة وتخصيص صلاحياتها",
+                      "Create New Roster Group & Permissions"
+                    )
+                  : lbl(
+                      "تعديل مجموعة الروستر وصلاحيات الوصول",
+                      "Edit Roster Group & Permissions"
+                    )}
               </h3>
               <p className="text-xs truncate" style={{ color: "var(--text-muted)" }}>
-                {isAr
-                  ? "أنشئ مجموعات (الطاقم الجوي، الضيافة، الترحيل، الصيانة، أو أي مجموعة مخصصة) وحدد الوظائف والصلاحيات"
-                  : "Define crew groups by position or individual members and assign View/Edit permissions"}
+                {lbl(
+                  "أنشئ مجموعات (الطاقم الجوي، الضيافة، الترحيل، الصيانة، أو أي مجموعة مخصصة) وحدد الوظائف والصلاحيات",
+                  "Define crew groups by position or individual members and assign View/Edit permissions"
+                )}
               </p>
             </div>
           </div>
@@ -977,9 +981,10 @@ export function RosterGroupsModal({
                 className="text-xs font-semibold font-mono tabular-nums"
                 style={{ color: "var(--text-muted)" }}
               >
-                {isAr
-                  ? `إجمالي المجموعات: ${groups.length}`
-                  : `Total Roster Groups: ${groups.length}`}
+                {lbl(
+                  `إجمالي المجموعات: ${groups.length}`,
+                  `Total Roster Groups: ${groups.length}`
+                )}
               </span>
               <button
                 type="button"
@@ -988,7 +993,7 @@ export function RosterGroupsModal({
                 style={{ backgroundColor: "var(--brand-primary)" }}
               >
                 <Plus className="w-4 h-4" />
-                {isAr ? "+ إضافة مجموعة جديدة" : "+ Add Roster Group"}
+                {lbl("+ إضافة مجموعة جديدة", "+ Add Roster Group")}
               </button>
             </div>
 
@@ -1016,46 +1021,36 @@ export function RosterGroupsModal({
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-bold text-sm">
-                          {isAr
-                            ? grp.nameAr || grp.name
-                            : grp.name || grp.nameAr}
+                          {lbl(grp.nameAr || grp.name, grp.name || grp.nameAr)}
                         </span>
-                        {grp.nameAr &&
-                          grp.name &&
-                          grp.nameAr !== grp.name && (
-                            <span
-                              className="text-xs"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              ({isAr ? grp.name : grp.nameAr})
-                            </span>
-                          )}
                       </div>
                       <div
                         className="text-[11px] font-mono tabular-nums flex items-center gap-2 flex-wrap"
                         style={{ color: "var(--text-muted)" }}
                       >
                         <span>
-                          {isAr ? `${count} عضو طاقم` : `${count} crew members`}
+                          {lbl(`${count} عضو طاقم`, `${count} crew members`)}
                         </span>
                         <span>·</span>
                         <span>
-                          {isAr
-                            ? `${(grp.positions || []).length} وظائف مرتبطة`
-                            : `${(grp.positions || []).length} positions`}
+                          {lbl(
+                            `${(grp.positions || []).length} وظائف مرتبطة`,
+                            `${(grp.positions || []).length} positions`
+                          )}
                         </span>
                         <span>·</span>
                         {grp.visibility === "all" ? (
                           <span className="text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
                             <Globe className="w-3 h-3" />
-                            {isAr ? "متاحة للجميع" : "All users"}
+                            {lbl("متاحة للجميع", "All users")}
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1">
                             <Lock className="w-3 h-3" />
-                            {isAr
-                              ? `${(grp.viewRoles || []).length} أدوار`
-                              : `${(grp.viewRoles || []).length} roles`}
+                            {lbl(
+                              `${(grp.viewRoles || []).length} أدوار`,
+                              `${(grp.viewRoles || []).length} roles`
+                            )}
                           </span>
                         )}
                       </div>
@@ -1071,7 +1066,7 @@ export function RosterGroupsModal({
                         className="px-2.5 py-1.5 rounded-lg text-xs font-bold text-white whitespace-nowrap shrink-0"
                         style={{ backgroundColor: "var(--brand-primary)" }}
                       >
-                        {isAr ? "فتح الروستر" : "Open"}
+                        {lbl("فتح الروستر", "Open")}
                       </button>
                       <button
                         type="button"
@@ -1084,13 +1079,13 @@ export function RosterGroupsModal({
                         }}
                       >
                         <Edit3 className="w-3.5 h-3.5" />
-                        {isAr ? "تعديل وصلاحيات" : "Edit & Access"}
+                        {lbl("تعديل وصلاحيات", "Edit & Access")}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDelete(grp)}
                         className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/25 transition"
-                        title={isAr ? "حذف المجموعة" : "Delete"}
+                        title={lbl("حذف المجموعة", "Delete")}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1109,7 +1104,7 @@ export function RosterGroupsModal({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1">
                 <label className="block text-xs font-bold">
-                  {isAr ? "اسم المجموعة (بالعربية) *" : "Group Name (Arabic) *"}
+                  {lbl("اسم المجموعة (بالعربية) *", "Group Name (Arabic) *")}
                 </label>
                 <input
                   type="text"
@@ -1117,11 +1112,10 @@ export function RosterGroupsModal({
                   onChange={(e) =>
                     setForm((prev) => ({ ...prev, nameAr: e.target.value }))
                   }
-                  placeholder={
-                    isAr
-                      ? "مثال: مجموعة الطاقم الجوي VIP"
-                      : "e.g. مجموعة الطاقم الجوي"
-                  }
+                  placeholder={lbl(
+                    "مثال: مجموعة الطاقم الجوي VIP",
+                    "e.g. مجموعة الطاقم الجوي"
+                  )}
                   className="w-full px-3 py-2 rounded-lg text-xs outline-none"
                   style={{
                     backgroundColor: "var(--bg-app)",
@@ -1133,7 +1127,7 @@ export function RosterGroupsModal({
 
               <div className="space-y-1">
                 <label className="block text-xs font-bold">
-                  {isAr ? "الاسم بالإنجليزية" : "Group Name (English) *"}
+                  {lbl("الاسم بالإنجليزية", "Group Name (English) *")}
                 </label>
                 <input
                   type="text"
@@ -1153,7 +1147,7 @@ export function RosterGroupsModal({
 
               <div className="space-y-1">
                 <label className="block text-xs font-bold">
-                  {isAr ? "اللون المميز" : "Accent Color"}
+                  {lbl("اللون المميز", "Accent Color")}
                 </label>
                 <select
                   value={form.color}
@@ -1169,7 +1163,7 @@ export function RosterGroupsModal({
                 >
                   {Object.entries(GROUP_COLOR_THEMES).map(([k, v]) => (
                     <option key={k} value={k}>
-                      {isAr ? v.labelAr : v.labelEn}
+                      {lbl(v.labelAr, v.labelEn)}
                     </option>
                   ))}
                 </select>
@@ -1186,17 +1180,19 @@ export function RosterGroupsModal({
             >
               <div>
                 <div className="text-xs font-bold">
-                  {isAr
-                    ? "1️⃣ ربط تلقائي حسب الوظيفة (Positions)"
-                    : "1. Automatic Membership by Crew Position"}
+                  {lbl(
+                    "1️⃣ ربط تلقائي حسب الوظيفة (Positions)",
+                    "1. Automatic Membership by Crew Position"
+                  )}
                 </div>
                 <p
                   className="text-[11px]"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  {isAr
-                    ? "كل عضو طاقم يحمل إحدى الوظائف المحددة يندرج تلقائياً في روستر وإجازات واحتياطي هذه المجموعة"
-                    : "Any crew member holding a checked position automatically appears in this group"}
+                  {lbl(
+                    "كل عضو طاقم يحمل إحدى الوظائف المحددة يندرج تلقائياً في روستر وإجازات واحتياطي هذه المجموعة",
+                    "Any crew member holding a checked position automatically appears in this group"
+                  )}
                 </p>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -1222,7 +1218,7 @@ export function RosterGroupsModal({
                         className="w-4 h-4 accent-sky-600"
                       />
                       <span className="truncate font-semibold">
-                        {isAr ? pos.ar || pos.en : pos.en || pos.ar}
+                        {lbl(pos.ar || pos.en, pos.en || pos.ar)}
                       </span>
                     </label>
                   );
@@ -1241,17 +1237,19 @@ export function RosterGroupsModal({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <div className="text-xs font-bold">
-                    {isAr
-                      ? "2️⃣ أعضاء طاقم مضافون بالاسم (اختياري)"
-                      : "2. Specific Crew Members (Optional)"}
+                    {lbl(
+                      "2️⃣ أعضاء طاقم مضافون بالاسم (اختياري)",
+                      "2. Specific Crew Members (Optional)"
+                    )}
                   </div>
                   <p
                     className="text-[11px]"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    {isAr
-                      ? `محدد يدوياً: ${form.crewIds.length} عضو`
-                      : `Explicitly selected: ${form.crewIds.length} crew`}
+                    {lbl(
+                      `محدد يدوياً: ${form.crewIds.length} عضو`,
+                      `Explicitly selected: ${form.crewIds.length} crew`
+                    )}
                   </p>
                 </div>
                 <div className="relative w-full sm:w-56">
@@ -1263,7 +1261,7 @@ export function RosterGroupsModal({
                     type="text"
                     value={crewSearch}
                     onChange={(e) => setCrewSearch(e.target.value)}
-                    placeholder={isAr ? "بحث باسم الطاقم..." : "Search crew..."}
+                    placeholder={lbl("بحث باسم الطاقم...", "Search crew...")}
                     className="w-full ps-8 pe-2.5 py-1.5 rounded-lg text-xs outline-none"
                     style={{
                       backgroundColor: "var(--bg-card)",
@@ -1323,9 +1321,10 @@ export function RosterGroupsModal({
                     className="w-4 h-4"
                     style={{ color: "var(--brand-primary)" }}
                   />
-                  {isAr
-                    ? "3️⃣ صلاحيات العرض والتعديل لهذه المجموعة"
-                    : "3. Group View & Edit Permissions"}
+                  {lbl(
+                    "3️⃣ صلاحيات العرض والتعديل لهذه المجموعة",
+                    "3. Group View & Edit Permissions"
+                  )}
                 </div>
 
                 <div
@@ -1350,7 +1349,7 @@ export function RosterGroupsModal({
                         : { color: "var(--text-muted)" }
                     }
                   >
-                    {isAr ? "مقيدة بصلاحيات" : "Restricted"}
+                    {lbl("مقيدة بصلاحيات", "Restricted")}
                   </button>
                   <button
                     type="button"
@@ -1367,7 +1366,7 @@ export function RosterGroupsModal({
                         : { color: "var(--text-muted)" }
                     }
                   >
-                    {isAr ? "عرض للجميع" : "All Users"}
+                    {lbl("عرض للجميع", "All Users")}
                   </button>
                 </div>
               </div>
@@ -1389,7 +1388,7 @@ export function RosterGroupsModal({
                       }}
                     >
                       <span className="font-semibold truncate">
-                        {isAr ? r.labelAr : r.labelEn}
+                        {lbl(r.labelAr, r.labelEn)}
                       </span>
                       <div className="flex items-center gap-3 shrink-0">
                         <label className="inline-flex items-center gap-1 cursor-pointer">
@@ -1401,7 +1400,7 @@ export function RosterGroupsModal({
                             className="w-3.5 h-3.5 accent-sky-600"
                           />
                           <span className="text-[11px]">
-                            {isAr ? "عرض" : "View"}
+                            {lbl("عرض", "View")}
                           </span>
                         </label>
                         <label className="inline-flex items-center gap-1 cursor-pointer">
@@ -1413,7 +1412,7 @@ export function RosterGroupsModal({
                             className="w-3.5 h-3.5 accent-emerald-600"
                           />
                           <span className="text-[11px]">
-                            {isAr ? "تعديل" : "Edit"}
+                            {lbl("تعديل", "Edit")}
                           </span>
                         </label>
                       </div>
@@ -1429,15 +1428,16 @@ export function RosterGroupsModal({
                       className="text-[11px] font-bold"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      {isAr
-                        ? "استثناءات مستخدمين محددين:"
-                        : "Specific User Grants:"}
+                      {lbl(
+                        "استثناءات مستخدمين محددين:",
+                        "Specific User Grants:"
+                      )}
                     </span>
                     <input
                       type="text"
                       value={userSearch}
                       onChange={(e) => setUserSearch(e.target.value)}
-                      placeholder={isAr ? "بحث عن مستخدم..." : "Filter users..."}
+                      placeholder={lbl("بحث عن مستخدم...", "Filter users...")}
                       className="px-2.5 py-1 rounded text-xs outline-none w-44"
                       style={{
                         backgroundColor: "var(--bg-card)",
@@ -1464,7 +1464,7 @@ export function RosterGroupsModal({
                           <span className="truncate">
                             <strong>{u.fullName || u.username}</strong>{" "}
                             <span style={{ color: "var(--text-muted)" }}>
-                              ({getRoleLabel(u.role, lang)})
+                              ({lbl(getRoleLabel(u.role, "ar"), getRoleLabel(u.role, "en"))})
                             </span>
                           </span>
                           <div className="flex items-center gap-2.5 shrink-0">
@@ -1477,7 +1477,7 @@ export function RosterGroupsModal({
                                 className="w-3.5 h-3.5 accent-sky-600"
                               />
                               <span className="text-[10px]">
-                                {isAr ? "عرض" : "V"}
+                                {lbl("عرض", "V")}
                               </span>
                             </label>
                             <label className="inline-flex items-center gap-1 cursor-pointer">
@@ -1488,7 +1488,7 @@ export function RosterGroupsModal({
                                 className="w-3.5 h-3.5 accent-emerald-600"
                               />
                               <span className="text-[10px]">
-                                {isAr ? "تعديل" : "E"}
+                                {lbl("تعديل", "E")}
                               </span>
                             </label>
                           </div>
@@ -1514,7 +1514,7 @@ export function RosterGroupsModal({
                   color: "var(--text-primary)",
                 }}
               >
-                {isAr ? "إلغاء" : "Cancel"}
+                {lbl("إلغاء", "Cancel")}
               </button>
               <button
                 type="submit"
@@ -1524,12 +1524,8 @@ export function RosterGroupsModal({
               >
                 <Save className="w-3.5 h-3.5" />
                 {saving
-                  ? isAr
-                    ? "جاري الحفظ..."
-                    : "Saving..."
-                  : isAr
-                  ? "حفظ المجموعة والصلاحيات"
-                  : "Save Group & Permissions"}
+                  ? lbl("جاري الحفظ...", "Saving...")
+                  : lbl("حفظ المجموعة والصلاحيات", "Save Group & Permissions")}
               </button>
             </div>
           </form>

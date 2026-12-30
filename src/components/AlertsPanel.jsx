@@ -9,28 +9,31 @@ import {
   AlertTriangle,
   CheckCircle2,
   X,
-  Eye,
-  EyeOff,
-  RotateCcw,
   Plane,
   Trash2,
 } from "lucide-react";
-import { useT, useAuth } from "../contexts";
+import { useT, useAuth, useBiText, useLangMode } from "../contexts";
+import { biText } from "../utils/langMode";
 import {
   computeAlerts,
   readLocallyDismissedAlerts,
   writeLocallyDismissedAlerts,
   dismissAlertsLocally,
-  undismissAlertLocally,
   ALERTS_DISMISSED_EVENT,
 } from "../utils/alerts";
 import { fmtDate } from "../utils/helpers";
-import { can as checkPerm } from "../config/permissions";
+import {
+  can as checkPerm,
+  resolveNotificationDepartment,
+  canReceiveDepartmentNotification,
+  NOTIFICATION_DEPARTMENTS,
+} from "../config/permissions";
 import { alertsAPI, notificationsAPI, readSheetCache } from "../api";
 import {
   getNotificationHistory,
   clearNotificationHistory,
 } from "../utils/notifications";
+import { formatNotificationText } from "../utils/notificationService";
 
 /**
  * @param {Object} [props]
@@ -58,6 +61,8 @@ export function AlertsPanel({
   hiddenTrigger = false,
 }) {
   const t = useT();
+  const lbl = useBiText();
+  const langMode = useLangMode();
   const { user } = useAuth();
   const [internalOpen, setInternalOpen] = useState(false);
   const open = externalOpen !== undefined ? externalOpen : internalOpen;
@@ -69,13 +74,13 @@ export function AlertsPanel({
       setInternalOpen(next);
     }
   };
-  const isAr = (lang || t?.locale || document.documentElement?.lang || "ar") === "ar";
+  const dirRtl = langMode !== "en";
   const [dismissedKeys, setDismissedKeys] = useState(() => readLocallyDismissedAlerts());
-  const [showDismissed, setShowDismissed] = useState(false);
   const [recentNotifs, setRecentNotifs] = useState(() => getNotificationHistory());
   const [sheetNotifs, setSheetNotifs] = useState(() =>
     readSheetCache("Notifications", [])
   );
+  const [deptFilter, setDeptFilter] = useState("all");
 
   /* ⭐ الصلاحيات */
   const canSeeCrewDocs = checkPerm(user, "crew.docs");
@@ -145,27 +150,56 @@ export function AlertsPanel({
     }
   });
 
-  /* ⭐ دمج إشعارات الرحلات والطاقم الأخيرة (مع الاستثناء) */
+  /* ⭐ دمج إشعارات الأقسام الأخيرة (مع التصفية حسب صلاحية القسم وفرض اللغة) */
   const combinedOpsNotifs = useMemo(() => {
     const map = new Map();
+    const getDeptMeta = (item) => {
+      const deptId = resolveNotificationDepartment(item);
+      const deptObj = NOTIFICATION_DEPARTMENTS.find((d) => d.id === deptId);
+      return {
+        department: deptId,
+        deptLabel: deptObj
+          ? biText(langMode, deptObj.label_ar, deptObj.label_en)
+          : lbl("العمليات", "Operations"),
+      };
+    };
+
     (recentNotifs || []).forEach((n) => {
       const id = n.id || `${n.title || ""}|${n.body || ""}|${String(n.timestamp || "").slice(0, 16)}`;
+      const title =
+        n.titleAr || n.titleEn
+          ? biText(langMode, n.titleAr || "", n.titleEn || "")
+          : formatNotificationText({ message: n.title, ...n }, langMode) ||
+            lbl("إشعار عمليات", "Operations Notification");
+      const body =
+        n.bodyAr || n.bodyEn
+          ? biText(langMode, n.bodyAr || "", n.bodyEn || "")
+          : formatNotificationText({ message: n.body, ...n }, langMode) || "";
+      const { department, deptLabel } = getDeptMeta(n);
+      if (!canReceiveDepartmentNotification(user, department)) return;
       map.set(id, {
         id,
-        title: n.title || "إشعار عمليات",
-        body: n.body || "",
-        timestamp: n.timestamp || "",
+        title,
+        body,
+        department,
+        deptLabel,
+        timestamp: n.timestamp || n.time || "",
       });
     });
-    (sheetNotifs || []).slice(0, 25).forEach((n) => {
+    (sheetNotifs || []).slice(0, 35).forEach((n) => {
       const id = n.id || `${n.flightNo || ""}|${n.message || ""}|${String(n.createdAtIso || "").slice(0, 16)}`;
       if (!map.has(id)) {
+        const { department, deptLabel } = getDeptMeta(n);
+        if (!canReceiveDepartmentNotification(user, department)) return;
+        const body = formatNotificationText(n, langMode);
         map.set(id, {
           id,
           title: n.flightNo
-            ? `✈️ ${n.flightNo}${n.crewName ? ` — ${n.crewName}` : ""}`
-            : `🔔 ${n.crewName || "Crew Notification"}`,
-          body: n.message || "",
+            ? `✈️ ${n.flightNo}${n.crewName ? ` · ${n.crewName}` : ""}`
+            : `🔔 ${n.crewName || deptLabel}`,
+          body,
+          department,
+          deptLabel,
           timestamp: n.createdAtIso || "",
         });
       }
@@ -177,8 +211,8 @@ export function AlertsPanel({
           (new Date(b.timestamp || 0).getTime() || 0) -
           (new Date(a.timestamp || 0).getTime() || 0)
       )
-      .slice(0, 15);
-  }, [recentNotifs, sheetNotifs, dismissedOpsIds]);
+      .slice(0, 20);
+  }, [recentNotifs, sheetNotifs, dismissedOpsIds, langMode, user, lbl]);
 
   const dismissOpsNotif = (id) => {
     setDismissedOpsIds((prev) => {
@@ -209,28 +243,60 @@ export function AlertsPanel({
     [crew, users, fleet]
   );
 
-  /* ⭐ فلترة حسب الصلاحيات */
+  /* ⭐ فلترة حسب الصلاحيات وصلاحية إشعارات القسم */
   const permittedAlerts = useMemo(() => {
-    return allAlerts.filter((a) => {
-      if ((a.source === "crew" || a.source === "user") && !canSeeCrewDocs)
-        return false;
-      if (a.source === "aircraft" && !canSeeFleetDocs) return false;
-      return true;
-    });
-  }, [allAlerts, canSeeCrewDocs, canSeeFleetDocs]);
+    return allAlerts
+      .map((a) => ({
+        ...a,
+        department: a.source === "aircraft" ? "camo_fleet" : "documents",
+      }))
+      .filter((a) => {
+        if ((a.source === "crew" || a.source === "user") && !canSeeCrewDocs)
+          return false;
+        if (a.source === "aircraft" && !canSeeFleetDocs) return false;
+        if (!canReceiveDepartmentNotification(user, a.department)) return false;
+        return true;
+      });
+  }, [allAlerts, canSeeCrewDocs, canSeeFleetDocs, user]);
 
-  /* ⭐ النشطة والمتجاهلة */
+  /* ⭐ النشطة فقط (تُخفى المتجاهَلة نهائياً من القائمة) */
   const activeAlerts = permittedAlerts.filter(
     (a) => !dismissedKeys.includes(a.key)
   );
-  const dismissedAlerts = permittedAlerts.filter((a) =>
-    dismissedKeys.includes(a.key)
+
+  const availableDepts = useMemo(() => {
+    const ids = new Set();
+    combinedOpsNotifs.forEach((n) => n.department && ids.add(n.department));
+    activeAlerts.forEach((a) => a.department && ids.add(a.department));
+    return NOTIFICATION_DEPARTMENTS.filter((d) => ids.has(d.id));
+  }, [combinedOpsNotifs, activeAlerts]);
+
+  const filteredOpsNotifs = useMemo(
+    () =>
+      deptFilter === "all"
+        ? combinedOpsNotifs
+        : combinedOpsNotifs.filter((n) => n.department === deptFilter),
+    [combinedOpsNotifs, deptFilter]
   );
 
-  /* ⭐ تجاهل / مسح / إعادة (محلي + سحابي متزامن) */
+  const filteredActiveAlerts = useMemo(
+    () =>
+      deptFilter === "all"
+        ? activeAlerts
+        : activeAlerts.filter((a) => a.department === deptFilter),
+    [activeAlerts, deptFilter]
+  );
+
+  /* ⭐ تجاهل / مسح (محلي + سحابي متزامن) */
   const handleDismiss = async (alertItem) => {
     if (!alertItem?.key) {
-      showToast("⚠️ لا يمكن تجاهل هذا التنبيه (مفتاح مفقود)");
+      showToast(
+        lbl(
+          "⚠️ لا يمكن تجاهل هذا التنبيه (مفتاح مفقود)",
+          "⚠️ Cannot dismiss this alert (missing key)"
+        ),
+        "warning"
+      );
       return;
     }
     const next = dismissAlertsLocally(alertItem.key);
@@ -249,15 +315,6 @@ export function AlertsPanel({
       activeKeys.forEach((key) => {
         alertsAPI.dismiss(key, user?.id, user?.fullName, "").catch(() => {});
       });
-    }
-  };
-
-  const handleUndismiss = async (alertItem) => {
-    if (!alertItem?.key) return;
-    const next = undismissAlertLocally(alertItem.key);
-    setDismissedKeys(next);
-    if (canDismiss) {
-      alertsAPI.undismiss(alertItem.key).catch(() => {});
     }
   };
 
@@ -292,8 +349,8 @@ export function AlertsPanel({
                 }`
               : "relative p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer"
           }
-          title={t.alerts || (isAr ? "التنبيهات والإشعارات" : "Alerts & Notifications")}
-          aria-label={isAr ? "التنبيهات والإشعارات" : "Alerts & Notifications"}
+          title={t.alerts || lbl("التنبيهات والإشعارات", "Alerts & Notifications")}
+          aria-label={lbl("التنبيهات والإشعارات", "Alerts & Notifications")}
         >
           <Bell
             className={
@@ -327,31 +384,16 @@ export function AlertsPanel({
 
           <div
             className="absolute end-0 mt-2 w-80 sm:w-96 max-h-[75vh] overflow-auto bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xl z-[120] text-slate-800 dark:text-slate-100 font-sans"
-            dir={isAr ? "rtl" : "ltr"}
+            dir={dirRtl ? "rtl" : "ltr"}
           >
             {/* Header */}
             <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 font-bold text-sm sticky top-0 bg-white dark:bg-slate-800 z-10">
               <div className="flex items-center gap-2 min-w-0">
                 <Bell className="w-4 h-4 text-amber-500 shrink-0" />
                 <span className="text-slate-800 dark:text-slate-100 truncate">
-                  {t.alerts || (isAr ? "الإشعارات والتنبيهات" : "Notifications")} (
+                  {t.alerts || lbl("الإشعارات والتنبيهات", "Notifications")} (
                   <span className="font-mono tabular-nums">{totalBadge}</span>)
                 </span>
-                {dismissedAlerts.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowDismissed((v) => !v)}
-                    className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold flex items-center gap-1 shrink-0"
-                    title={isAr ? "إظهار/إخفاء المتجاهَل" : "Show/Hide dismissed"}
-                  >
-                    {showDismissed ? (
-                      <Eye className="w-3 h-3" />
-                    ) : (
-                      <EyeOff className="w-3 h-3" />
-                    )}
-                    {dismissedAlerts.length}
-                  </button>
-                )}
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 {onTogglePush && (
@@ -365,21 +407,13 @@ export function AlertsPanel({
                     }`}
                     title={
                       notifPerm === "granted"
-                        ? isAr
-                          ? "إرسال إشعار تجريبي"
-                          : "Send test push"
-                        : isAr
-                        ? "تفعيل إشعارات المتصفح"
-                        : "Enable push alerts"
+                        ? lbl("إرسال إشعار تجريبي", "Send test push")
+                        : lbl("تفعيل إشعارات المتصفح", "Enable push alerts")
                     }
                   >
                     {notifPerm === "granted"
-                      ? isAr
-                        ? "اختبار الدفع"
-                        : "Test Push"
-                      : isAr
-                      ? "تفعيل الدفع"
-                      : "Enable Push"}
+                      ? lbl("اختبار الدفع", "Test Push")
+                      : lbl("تفعيل الدفع", "Enable Push")}
                   </button>
                 )}
                 {(activeAlerts.length > 0 || combinedOpsNotifs.length > 0) && (
@@ -390,10 +424,10 @@ export function AlertsPanel({
                       handleClearAllAlerts();
                     }}
                     className="text-[11px] px-2 py-0.5 rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 font-bold flex items-center gap-1 transition cursor-pointer"
-                    title={isAr ? "مسح جميع التنبيهات والإشعارات" : "Clear all"}
+                    title={lbl("مسح جميع التنبيهات والإشعارات", "Clear all")}
                   >
                     <Trash2 className="w-3 h-3" />
-                    {isAr ? "مسح الكل" : "Clear"}
+                    {lbl("مسح الكل", "Clear")}
                   </button>
                 )}
                 <button
@@ -406,48 +440,86 @@ export function AlertsPanel({
               </div>
             </div>
 
-            {/* Recent Flight & Crew Notifications */}
-            {combinedOpsNotifs.length > 0 && (
+            {/* Department Filter Bar */}
+            {availableDepts.length > 1 && (
+              <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 flex items-center gap-1.5 overflow-x-auto">
+                <button
+                  type="button"
+                  onClick={() => setDeptFilter("all")}
+                  className={`px-2.5 py-1 rounded-md text-[10.5px] font-bold whitespace-nowrap transition cursor-pointer ${
+                    deptFilter === "all"
+                      ? "bg-sky-600 text-white"
+                      : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
+                  }`}
+                >
+                  {lbl("الكل", "All")}
+                </button>
+                {availableDepts.map((dept) => (
+                  <button
+                    key={dept.id}
+                    type="button"
+                    onClick={() => setDeptFilter(dept.id)}
+                    className={`px-2.5 py-1 rounded-md text-[10.5px] font-bold whitespace-nowrap transition cursor-pointer ${
+                      deptFilter === dept.id
+                        ? "bg-sky-600 text-white"
+                        : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
+                    }`}
+                  >
+                    {biText(langMode, dept.label_ar, dept.label_en)}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Recent Department Notifications */}
+            {filteredOpsNotifs.length > 0 && (
               <div className="p-2 border-b border-slate-200 dark:border-slate-700 bg-sky-50/40 dark:bg-slate-900/50">
                 <div className="px-2 py-1 flex items-center justify-between text-[11px] font-bold text-sky-700 dark:text-sky-400">
                   <span className="flex items-center gap-1.5">
                     <Plane className="w-3.5 h-3.5" />
-                    إشعارات الرحلات والطاقم ({combinedOpsNotifs.length})
+                    {lbl(`إشعارات الأقسام والعمليات (${filteredOpsNotifs.length})`, `Department & Ops Notifications (${filteredOpsNotifs.length})`)}
                   </span>
                   <button
                     type="button"
                     onClick={handleClearAllOps}
-                    className="text-[10px] flex items-center gap-1 text-slate-500 hover:text-rose-500 transition"
-                    title="مسح قائمة إشعارات العمليات"
+                    className="text-[10px] flex items-center gap-1 text-slate-500 hover:text-rose-500 transition cursor-pointer"
+                    title={lbl("مسح قائمة إشعارات العمليات", "Clear operations notifications")}
                   >
                     <Trash2 className="w-3 h-3" />
-                    مسح القائمة
+                    {lbl("مسح القائمة", "Clear")}
                   </button>
                 </div>
-                <div className="space-y-1.5 max-h-48 overflow-y-auto mt-1">
-                  {combinedOpsNotifs.map((n) => (
+                <div className="space-y-1 max-h-48 overflow-y-auto mt-1">
+                  {filteredOpsNotifs.map((n) => (
                     <div
                       key={n.id}
-                      className="p-2.5 rounded-lg border border-sky-200/80 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs flex items-start justify-between gap-2 transition hover:border-sky-300"
+                      className="p-2 rounded-lg border border-sky-200/80 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs flex items-start justify-between gap-2 transition hover:border-sky-300"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="font-bold text-slate-800 dark:text-slate-100">
-                          {n.title}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                            {n.title}
+                          </span>
+                          {n.deptLabel && (
+                            <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 shrink-0">
+                              {n.deptLabel}
+                            </span>
+                          )}
                         </div>
                         <div className="text-slate-600 dark:text-slate-300 mt-0.5 leading-snug">
                           {n.body}
                         </div>
                         {n.timestamp && (
                           <div className="text-[10px] font-mono text-slate-400 mt-1">
-                            {new Date(n.timestamp).toLocaleString()}
+                            {new Date(n.timestamp).toLocaleString(langMode === "ar" ? "ar-EG" : "en-GB")}
                           </div>
                         )}
                       </div>
                       <button
                         type="button"
                         onClick={() => dismissOpsNotif(n.id)}
-                        className="p-1 rounded text-slate-400 hover:text-rose-500 hover:bg-slate-100 dark:hover:bg-slate-700 shrink-0 transition"
-                        title="حذف هذا الإشعار"
+                        className="p-1 rounded text-slate-400 hover:text-rose-500 hover:bg-slate-100 dark:hover:bg-slate-700 shrink-0 transition cursor-pointer"
+                        title={lbl("حذف هذا الإشعار", "Dismiss notification")}
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -458,104 +530,91 @@ export function AlertsPanel({
             )}
 
             {/* Content */}
-            {activeAlerts.length === 0 &&
-            dismissedAlerts.length === 0 &&
-            combinedOpsNotifs.length === 0 ? (
-              <div className="p-6 text-center text-slate-400 text-sm flex flex-col items-center gap-2">
-                <CheckCircle2 className="w-8 h-8 text-emerald-500" />
-                {t.noAlerts || "لا توجد تنبيهات. كل شيء سليم!"}
+            {filteredActiveAlerts.length === 0 && filteredOpsNotifs.length === 0 ? (
+              <div className="p-5 text-center text-slate-400 text-xs flex flex-col items-center gap-1.5">
+                <CheckCircle2 className="w-7 h-7 text-emerald-500" />
+                {t.noAlerts || lbl("لا توجد تنبيهات. كل شيء سليم!", "No alerts. Everything is clear!")}
               </div>
-            ) : activeAlerts.length === 0 && dismissedAlerts.length === 0 ? null : (
+            ) : filteredActiveAlerts.length === 0 ? null : (
               <div className="p-2">
-                {/* Document Alerts Header with Clear Doc Alerts */}
-                {activeAlerts.length > 0 && (
+                {filteredActiveAlerts.length > 0 && (
                   <div className="px-2 py-1 flex items-center justify-between text-[11px] font-bold text-amber-700 dark:text-amber-400">
                     <span className="flex items-center gap-1.5">
                       <AlertTriangle className="w-3.5 h-3.5" />
-                      {isAr ? `تنبيهات الوثائق (${activeAlerts.length})` : `Document Alerts (${activeAlerts.length})`}
+                      {lbl(`تنبيهات الوثائق (${filteredActiveAlerts.length})`, `Document Alerts (${filteredActiveAlerts.length})`)}
                     </span>
                     <button
                       type="button"
                       onClick={handleClearAllAlerts}
                       className="text-[10px] flex items-center gap-1 text-slate-500 hover:text-rose-500 transition cursor-pointer"
-                      title={isAr ? "مسح إشعارات الوثائق" : "Clear document alerts"}
+                      title={lbl("مسح إشعارات الوثائق", "Clear document alerts")}
                     >
                       <Trash2 className="w-3 h-3" />
-                      {isAr ? "مسح الوثائق" : "Clear Docs"}
+                      {lbl("مسح الوثائق", "Clear Docs")}
                     </button>
                   </div>
                 )}
 
-                {/* Active */}
-                {activeAlerts.map((a, i) => (
-                  <div
-                    key={a.key || i}
-                    className={`m-1 p-3 rounded-lg border text-xs ${colorFor(
-                      a.sev
-                    )}`}
-                  >
-                    <div className="flex justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="font-bold truncate">{a.subject}</div>
-                        <div className="opacity-80">
-                          {a.label} · {a.source}
-                        </div>
-                      </div>
-                      <div className="flex gap-1 flex-shrink-0">
-                        {a.key && (
-                          <button
-                            type="button"
-                            onClick={() => handleDismiss(a)}
-                            className="p-1 rounded hover:bg-white/50 dark:hover:bg-slate-700 transition text-rose-600 dark:text-rose-400 cursor-pointer"
-                            title="تجاهل / مسح"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                        <AlertTriangle className="w-4 h-4" />
-                      </div>
-                    </div>
-                    <div className="mt-1 font-mono text-[10px]">
-                      {fmtDate(a.expiry)} ·{" "}
-                      {a.days < 0
-                        ? `${Math.abs(a.days)} ${t.daysAgo || "منذ أيام"}`
-                        : `${a.days} ${t.daysLeft || "يوم متبقٍ"}`}
-                    </div>
-                  </div>
-                ))}
-
-                {/* Dismissed */}
-                {showDismissed &&
-                  dismissedAlerts.map((a, i) => (
+                {filteredActiveAlerts.map((a, i) => {
+                  const labelTxt =
+                    a.label === "Medical"
+                      ? lbl("الشهادة الطبية", "Medical")
+                      : a.label === "License"
+                      ? lbl("الرخصة", "License")
+                      : a.label === "Passport"
+                      ? lbl("جواز السفر", "Passport")
+                      : a.label === "Next Check"
+                      ? lbl("الفحص القادم", "Next Check")
+                      : a.label === "C of A"
+                      ? lbl("شهادة الصلاحية (C of A)", "C of A")
+                      : a.label === "Insurance"
+                      ? lbl("التأمين", "Insurance")
+                      : a.label === "Noise Cert"
+                      ? lbl("شهادة الضوضاء", "Noise Cert")
+                      : a.label;
+                  const sourceTxt =
+                    a.source === "crew"
+                      ? lbl("طاقم", "Crew")
+                      : a.source === "user"
+                      ? lbl("مستخدم", "User")
+                      : a.source === "aircraft"
+                      ? lbl("طائرة", "Aircraft")
+                      : a.source;
+                  return (
                     <div
-                      key={`dismissed_${a.key || i}`}
-                      className="m-1 p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-500 dark:text-slate-400 text-xs opacity-70"
+                      key={a.key || i}
+                      className={`m-1 p-2 rounded-lg border text-xs ${colorFor(a.sev)}`}
                     >
                       <div className="flex justify-between gap-2">
                         <div className="min-w-0 flex-1">
-                          <div className="font-bold truncate line-through">
-                            {a.subject}
-                          </div>
+                          <div className="font-bold truncate">{a.subject}</div>
                           <div className="opacity-80">
-                            {a.label} · {a.source}
+                            {labelTxt} · {sourceTxt}
                           </div>
                         </div>
                         <div className="flex gap-1 flex-shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleUndismiss(a)}
-                            className="p-1 rounded hover:bg-white/50 dark:hover:bg-slate-700 transition cursor-pointer"
-                            title="إعادة"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                          </button>
+                          {a.key && (
+                            <button
+                              type="button"
+                              onClick={() => handleDismiss(a)}
+                              className="p-1 rounded hover:bg-white/50 dark:hover:bg-slate-700 transition text-rose-600 dark:text-rose-400 cursor-pointer"
+                              title={lbl("تجاهل / مسح", "Dismiss")}
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <AlertTriangle className="w-4 h-4" />
                         </div>
                       </div>
                       <div className="mt-1 font-mono text-[10px]">
-                        {fmtDate(a.expiry)}
+                        {fmtDate(a.expiry)} ·{" "}
+                        {a.days < 0
+                          ? `${Math.abs(a.days)} ${t.daysAgo || lbl("يوم مضى", "days ago")}`
+                          : `${a.days} ${t.daysLeft || lbl("يوم متبقٍ", "days left")}`}
                       </div>
                     </div>
-                  ))}
+                  );
+                })}
               </div>
             )}
           </div>

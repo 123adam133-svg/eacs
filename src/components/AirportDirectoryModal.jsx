@@ -31,10 +31,11 @@ import {
 } from "../utils/airportDatabase";
 import { AirportHoverCard } from "./AirportHoverCard";
 import { showToast } from "../utils/dialog";
+import { useBiText, useLangMode } from "../contexts";
 
-export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSettings }) {
-  const isAr = lang === "ar";
-  const isRTL = isAr;
+export function AirportDirectoryModal({ isOpen, onClose, onOpenSettings, simpleMode = false }) {
+  const lbl = useBiText();
+  const langMode = useLangMode();
   const [searchTerm, setSearchTerm] = useState("");
   const [category, setCategory] = useState("all"); // 'all' | 'libya' | 'mena' | 'intl' | 'custom' | 'notam'
   const [sortBy, setSortBy] = useState("icao"); // 'icao' | 'city' | 'country'
@@ -65,7 +66,7 @@ export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSett
     if (!code) return;
     navigator.clipboard?.writeText(code);
     setCopiedCode(code);
-    showToast(isAr ? `تم نسخ الرمز ${code}` : `Copied code ${code}`, "success");
+    showToast(lbl(`تم نسخ الرمز ${code}`, `Copied code ${code}`), "success");
     setTimeout(() => setCopiedCode(null), 2000);
   };
 
@@ -139,18 +140,18 @@ export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSett
           return String(a.icao || "").localeCompare(String(b.icao || ""));
         }
         if (sortBy === "city") {
-          const cA = isAr ? a.cityAr || a.city : a.city || a.cityAr;
-          const cB = isAr ? b.cityAr || b.city : b.city || b.cityAr;
+          const cA = lbl(a.cityAr || a.city, a.city || a.cityAr);
+          const cB = lbl(b.cityAr || b.city, b.city || b.cityAr);
           return (cA || "").localeCompare(cB || "");
         }
         if (sortBy === "country") {
-          const cA = isAr ? a.countryAr || a.country : a.country || a.countryAr;
-          const cB = isAr ? b.countryAr || b.country : b.country || b.countryAr;
+          const cA = lbl(a.countryAr || a.country, a.country || a.countryAr);
+          const cB = lbl(b.countryAr || b.country, b.country || b.countryAr);
           return (cA || "").localeCompare(cB || "");
         }
         return 0;
       });
-  }, [allAirports, searchTerm, category, sortBy, isAr]);
+  }, [allAirports, searchTerm, category, sortBy, lbl]);
 
   if (!isOpen) return null;
 
@@ -166,32 +167,40 @@ export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSett
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-sm sm:text-base font-bold truncate text-white">
-                  {isAr ? "دليل المطارات والملاحة الجوية (Airport Directory)" : "Aeronautical Airport Directory"}
+                  {simpleMode
+                    ? lbl("دليل المطارات", "Airport Directory")
+                    : lbl("دليل المطارات والملاحة الجوية", "Aeronautical Airport Directory")}
                 </h2>
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-sky-900/80 border border-sky-600/50 text-sky-200">
-                  {allAirports.length} {isAr ? "مطار" : "airports"}
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-sky-900/80 border border-sky-600/50 text-sky-200 tabular-nums">
+                  {allAirports.length} {lbl("مطار", "airports")}
                 </span>
               </div>
-              <p className="text-[11px] text-sky-200/70 truncate">
-                {isAr
-                  ? "قاعدة بيانات متكاملة لرموز ICAO/IATA، المدارج، الارتفاعات والإحداثيات مع دعم بطاقات العرض التفاعلية"
-                  : "Comprehensive aerodrome database with runway specs, elevation, coordinates & live hover cards"}
+              <p className="text-[11px] text-sky-200/75 truncate">
+                {simpleMode
+                  ? lbl(
+                      "بحث سريع عن رموز ICAO/IATA، المدارج، والطقس (METAR)",
+                      "Quick lookup for ICAO/IATA codes, runways & METAR"
+                    )
+                  : lbl(
+                      "قاعدة بيانات متكاملة لرموز ICAO/IATA، المدارج، الارتفاعات والإحداثيات مع دعم بطاقات العرض التفاعلية",
+                      "Comprehensive aerodrome database with runway specs, elevation, coordinates & live hover cards"
+                    )}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {onOpenSettings && (
+            {!simpleMode && onOpenSettings && (
               <button
                 onClick={() => {
                   onClose();
                   onOpenSettings();
                 }}
                 className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600/30 hover:bg-sky-600/50 border border-sky-500/40 text-xs font-semibold text-sky-200 transition"
-                title={isAr ? "إدارة المطارات في الإعدادات" : "Manage in Settings"}
+                title={lbl("إدارة المطارات في الإعدادات", "Manage in Settings")}
               >
                 <Settings className="w-3.5 h-3.5" />
-                <span>{isAr ? "إدارة المطارات" : "Manage Airports"}</span>
+                <span>{lbl("إدارة المطارات", "Manage Airports")}</span>
               </button>
             )}
 
@@ -215,7 +224,7 @@ export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSett
               autoFocus
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder={isAr ? "ابحث برمز ICAO، IATA، اسم المطار أو المدينة..." : "Search by ICAO, IATA, airport or city..."}
+              placeholder={lbl("ابحث برمز ICAO، IATA، اسم المطار أو المدينة...", "Search by ICAO, IATA, airport or city...")}
               className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700/80 rounded-lg ps-9 pe-8 py-1.5 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-sky-500 text-xs font-sans"
             />
             {searchTerm && (
@@ -235,7 +244,7 @@ export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSett
               { id: "libya", labelAr: "ليبيا (HL)", labelEn: "Libya (HL)" },
               { id: "mena", labelAr: "الشرق الأوسط وأفريقيا", labelEn: "MENA" },
               { id: "intl", labelAr: "دولي / عالمي", labelEn: "International" },
-              { id: "custom", labelAr: "المضافة مخصصة", labelEn: "Custom Added" },
+              ...(!simpleMode ? [{ id: "custom", labelAr: "المضافة مخصصة", labelEn: "Custom Added" }] : []),
               { id: "notam", labelAr: "مغلق بنوتام", labelEn: "NOTAM Closed" },
             ].map((cat) => {
               const active = category === cat.id;
@@ -253,26 +262,28 @@ export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSett
                       : "bg-slate-200 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white"
                   }`}
                 >
-                  {isAr ? cat.labelAr : cat.labelEn}
+                  {lbl(cat.labelAr, cat.labelEn)}
                 </button>
               );
             })}
           </div>
 
           {/* Sort By */}
-          <div className="flex items-center gap-1.5 ms-auto shrink-0 text-xs text-slate-500 dark:text-slate-400">
-            <ArrowUpDown className="w-3 h-3 text-slate-400" />
-            <span className="text-[10px] hidden md:inline">{isAr ? "ترتيب:" : "Sort:"}</span>
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
-              className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700/80 rounded-lg px-2 py-1 text-[11px] text-slate-800 dark:text-slate-200 outline-none focus:border-sky-500"
-            >
-              <option value="icao">ICAO (الرمز)</option>
-              <option value="city">{isAr ? "المدينة" : "City"}</option>
-              <option value="country">{isAr ? "الدولة" : "Country"}</option>
-            </select>
-          </div>
+          {!simpleMode && (
+            <div className="flex items-center gap-1.5 ms-auto shrink-0 text-xs text-slate-500 dark:text-slate-400">
+              <ArrowUpDown className="w-3 h-3 text-slate-400" />
+              <span className="text-[10px] hidden md:inline">{lbl("ترتيب:", "Sort:")}</span>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700/80 rounded-lg px-2 py-1 text-[11px] text-slate-800 dark:text-slate-200 outline-none focus:border-sky-500"
+              >
+                <option value="icao">{lbl("رمز ICAO", "ICAO Code")}</option>
+                <option value="city">{lbl("المدينة", "City")}</option>
+                <option value="country">{lbl("الدولة", "Country")}</option>
+              </select>
+            </div>
+          )}
         </div>
 
         {/* ═══ AIRPORTS DIRECTORY GRID / TABLE ═══ */}
@@ -280,12 +291,12 @@ export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSett
           {filteredAirports.length === 0 ? (
             <div className="h-64 flex flex-col items-center justify-center text-slate-400 dark:text-slate-500">
               <Compass className="w-12 h-12 mb-2 opacity-30 animate-pulse" />
-              <p className="text-sm font-semibold">{isAr ? "لم يتم العثور على مطارات مطابقة للبحث" : "No matching aerodromes found"}</p>
-              <p className="text-xs text-slate-500 mt-1">{isAr ? "جرب البحث برمز أو اسم آخر" : "Try searching for another airport or city"}</p>
+              <p className="text-sm font-semibold">{lbl("لم يتم العثور على مطارات مطابقة للبحث", "No matching aerodromes found")}</p>
+              <p className="text-xs text-slate-500 mt-1">{lbl("جرب البحث برمز أو اسم آخر", "Try searching for another airport or city")}</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {filteredAirports.map((airport) => {
+              {filteredAirports.map((airport, idx) => {
                 const details = findAirportDetails(airport.icao);
                 const isLibyan = details.icao?.startsWith("HL");
                 const runways = details.runways || [];
@@ -294,7 +305,7 @@ export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSett
 
                 return (
                   <div
-                    key={airport.icao}
+                    key={`${airport.icao}-${idx}`}
                     className={`p-3 rounded-xl border transition-all flex flex-col justify-between group shadow-2xs ${
                       details.notamClosed
                         ? "border-rose-500 bg-rose-50/70 dark:bg-rose-950/25 hover:border-rose-600"
@@ -306,7 +317,7 @@ export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSett
                         <div className="mb-2 px-2 py-1 rounded-lg bg-rose-600 text-white flex items-center justify-between gap-2 text-[10px] font-bold">
                           <span className="flex items-center gap-1">
                             <AlertOctagon className="w-3.5 h-3.5 shrink-0" />
-                            <span>{isAr ? "مغلق بنوتام (NOTAM CLOSED)" : "NOTAM CLOSED"}</span>
+                            <span>{lbl("مغلق بنوتام (NOTAM CLOSED)", "NOTAM CLOSED")}</span>
                           </span>
                           {details.notamUntil && (
                             <span className="font-mono text-rose-100">{details.notamUntil}</span>
@@ -338,7 +349,7 @@ export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSett
                           <button
                             onClick={() => handleCopy(details.icao)}
                             className="text-slate-400 hover:text-sky-600 dark:hover:text-sky-300 transition p-0.5"
-                            title={isAr ? "نسخ رمز ICAO" : "Copy ICAO"}
+                            title={lbl("نسخ رمز ICAO", "Copy ICAO")}
                           >
                             {copiedCode === details.icao ? (
                               <Check className="w-3 h-3 text-emerald-500" />
@@ -357,12 +368,12 @@ export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSett
                           )}
                           {isLibyan && (
                             <span className="text-[9px] px-1.5 py-0.5 rounded font-bold bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/30">
-                              {isAr ? "محلي" : "DOM"}
+                              {lbl("محلي", "DOM")}
                             </span>
                           )}
                           {details.isCustom && (
                             <span className="text-[9px] px-1.5 py-0.5 rounded font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30">
-                              {isAr ? "مخصص" : "CUSTOM"}
+                              {lbl("مخصص", "CUSTOM")}
                             </span>
                           )}
                         </div>
@@ -376,18 +387,20 @@ export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSett
                             : "text-slate-800 dark:text-slate-100 group-hover:text-sky-600 dark:group-hover:text-sky-300"
                         }`}
                       >
-                        {isAr ? details.nameAr || details.name : details.name || details.nameAr}
+                        {lbl(details.nameAr || details.name, details.name || details.nameAr)}
                       </h3>
-                      <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono line-clamp-1">
-                        {details.name !== details.nameAr ? details.name : ""}
-                      </div>
+                      {langMode === "bi" && details.name !== details.nameAr && (
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono line-clamp-1">
+                          {details.name}
+                        </div>
+                      )}
 
                       {/* City & Country */}
                       <div className="flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300 mt-1.5 font-medium">
                         <MapPin className="w-3 h-3 text-rose-500 shrink-0" />
                         <span className="truncate">
-                          {isAr ? details.cityAr || details.city : details.city || details.cityAr}
-                          {details.countryAr || details.country ? `, ${isAr ? details.countryAr || details.country : details.country || details.countryAr}` : ""}
+                          {lbl(details.cityAr || details.city, details.city || details.cityAr)}
+                          {details.countryAr || details.country ? `, ${lbl(details.countryAr || details.country, details.country || details.countryAr)}` : ""}
                         </span>
                       </div>
 
@@ -420,11 +433,11 @@ export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSett
                       {/* Runways & Specs */}
                       <div className="grid grid-cols-2 gap-1.5 mt-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-[10px] font-mono">
                         <div className="p-1 rounded bg-slate-50 dark:bg-slate-900/80 border border-slate-200/60 dark:border-slate-800/80 text-slate-600 dark:text-slate-300">
-                          <span className="text-slate-400 block text-[9px]">{isAr ? "المدارج:" : "Runway:"}</span>
+                          <span className="text-slate-400 block text-[9px]">{lbl("المدارج:", "Runway:")}</span>
                           <span className="font-bold text-slate-800 dark:text-slate-200 truncate block">{primaryRunway}</span>
                         </div>
                         <div className="p-1 rounded bg-slate-50 dark:bg-slate-900/80 border border-slate-200/60 dark:border-slate-800/80 text-slate-600 dark:text-slate-300">
-                          <span className="text-slate-400 block text-[9px]">{isAr ? "الارتفاع:" : "Elevation:"}</span>
+                          <span className="text-slate-400 block text-[9px]">{lbl("الارتفاع:", "Elevation:")}</span>
                           <span className="font-bold text-slate-800 dark:text-slate-200 tabular-nums">
                             {details.elevationFt != null ? `${details.elevationFt.toLocaleString()} ft` : "—"}
                           </span>
@@ -445,7 +458,7 @@ export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSett
                           target="_blank"
                           rel="noopener noreferrer"
                           className="px-2 py-1 rounded bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/60 border border-sky-200 dark:border-sky-800/60 text-[10px] font-bold transition flex items-center gap-1"
-                          title={isAr ? "عرض طقس المطار METAR / TAF" : "View Live METAR Weather"}
+                          title={lbl("عرض طقس المطار METAR / TAF", "View Live METAR Weather")}
                         >
                           <CloudSun className="w-3 h-3 text-sky-500" />
                           <span>METAR</span>
@@ -458,7 +471,7 @@ export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSett
                             target="_blank"
                             rel="noopener noreferrer"
                             className="p-1 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-white transition"
-                            title={isAr ? "عرض موقع المطار على خرائط Google" : "View Location on Google Maps"}
+                            title={lbl("عرض موقع المطار على خرائط Google", "View Location on Google Maps")}
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
                           </a>
@@ -477,9 +490,15 @@ export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSett
           <div className="flex items-center gap-1.5 text-[11px]">
             <Info className="w-3.5 h-3.5 text-sky-500 shrink-0" />
             <span>
-              {isRTL
-                ? "انقر على رمز أي مطار لعرض بطاقة تفاصيل المدرج، التوقيت، وخرائط الموقع فوراً"
-                : "Hover over any ICAO code for runway details, time zone & instant coordinates"}
+              {simpleMode
+                ? lbl(
+                    "عرض تفاصيل المدارج، أوقات الشروق والغروب، وحالة METAR مباشرة",
+                    "View runways, sunrise/sunset times & live METAR weather"
+                  )
+                : lbl(
+                    "انقر على رمز أي مطار لعرض بطاقة تفاصيل المدرج، التوقيت، وخرائط الموقع فوراً",
+                    "Hover over any ICAO code for runway details, time zone & instant coordinates"
+                  )}
             </span>
           </div>
 
@@ -487,7 +506,7 @@ export function AirportDirectoryModal({ isOpen, onClose, lang = "ar", onOpenSett
             onClick={onClose}
             className="px-4 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-semibold transition text-xs"
           >
-            {isRTL ? "إغلاق" : "Close"}
+            {lbl("إغلاق", "Close")}
           </button>
         </div>
       </div>

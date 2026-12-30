@@ -2,7 +2,7 @@
  * PHONE DIRECTORY MODAL
  * Operational contact directory for crew & departments
  * ═══════════════════════════════════════════════════════════ */
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import {
   PhoneCall,
   Search,
@@ -11,16 +11,18 @@ import {
   Phone,
   MessageCircle,
   Mail,
-  Plane,
-  Wrench,
-  Shield,
-  Building,
-  Headphones,
-  UserCheck,
-  BadgeCheck,
+  Layers,
 } from "lucide-react";
 import { Modal } from "./ui/Modal";
 import { toDisplayImageUrl } from "../api";
+import { useBiText, useLangMode } from "../contexts";
+import {
+  UNITS_CHANGED_EVENT,
+  getUnits,
+  getUnitLabel,
+  findUnitMatch,
+  inferLegacyUnitId,
+} from "../utils/units";
 
 /** Helper function for Arabic & English normalized search */
 function normalizeSearchText(str) {
@@ -35,41 +37,52 @@ function normalizeSearchText(str) {
 }
 
 /**
- * @param {{ isOpen: boolean; onClose: () => void; crew?: any[]; users?: any[]; lang?: string }} props
+ * @param {{ isOpen: boolean; onClose: () => void; crew?: any[]; users?: any[]; settings?: any; lang?: string; langMode?: string }} props
  */
 export function PhoneDirectoryModal({
   isOpen,
   onClose,
   crew = [],
   users = [],
-  lang = "ar",
+  settings = null,
+  lang = "en",
+  langMode = null,
 }) {
-  const isAr = lang === "ar";
+  const lbl = useBiText();
+  const ctxLangMode = useLangMode();
+  const activeLangMode = langMode || ctxLangMode || lang || "en";
   const [search, setSearch] = useState("");
-  const [selectedDept, setSelectedDept] = useState("all");
+  const [selectedUnit, setSelectedUnit] = useState("all");
+  const [unitVersion, setUnitVersion] = useState(0);
+
+  useEffect(() => {
+    const onUnitChange = () => setUnitVersion((v) => v + 1);
+    window.addEventListener(UNITS_CHANGED_EVENT, onUnitChange);
+    return () => window.removeEventListener(UNITS_CHANGED_EVENT, onUnitChange);
+  }, []);
+
+  const configuredUnits = useMemo(
+    () => getUnits(settings).filter((u) => u.active !== false),
+    [settings, unitVersion]
+  );
 
   /* Merge and group crew and users into clean directory entries */
   const directoryEntries = useMemo(() => {
     const list = [];
     const seenEmails = new Set();
+    const seenCrewIds = new Set();
 
     // Add crew members
     crew.forEach((c) => {
       if (!c) return;
+      if (c.id !== undefined && c.id !== null) seenCrewIds.add(String(c.id));
       const email = String(c.email || "").toLowerCase().trim();
       if (email) seenEmails.add(email);
 
-      const rawRole = String(c.role || c.rank || c.position || "").toLowerCase();
-      let category = "cockpit";
-      if (rawRole.includes("fa") || rawRole.includes("cabin") || rawRole.includes("purser") || rawRole.includes("attendant")) {
-        category = "cabin";
-      } else if (rawRole.includes("dispatch") || rawRole.includes("ops") || rawRole.includes("occ")) {
-        category = "ops";
-      } else if (rawRole.includes("maint") || rawRole.includes("camo") || rawRole.includes("eng")) {
-        category = "maint";
-      } else if (rawRole.includes("ground") || rawRole.includes("catering")) {
-        category = "ground";
-      }
+      const matchedUnit = findUnitMatch(c.unit, configuredUnits);
+      const unitId = matchedUnit ? matchedUnit.id : inferLegacyUnitId(c, configuredUnits);
+      const unitObj = configuredUnits.find((u) => u.id === unitId) || matchedUnit;
+      const unitLabel = unitObj ? getUnitLabel(unitObj, activeLangMode) : String(c.unit || "");
 
       const fullName = c.fullName || c.name || c.arabicName || c.englishName || "Crew Member";
       list.push({
@@ -83,28 +96,24 @@ export function PhoneDirectoryModal({
         email: c.email || "",
         base: c.base || c.station || "",
         department: c.department || c.dept || "",
+        unitId,
+        unitLabel,
+        unitCode: unitObj?.code || "",
         avatar: c.avatar || null,
-        category,
       });
     });
 
     // Add users not already in crew
     users.forEach((u) => {
       if (!u) return;
+      if (u.crewId && seenCrewIds.has(String(u.crewId))) return;
       const email = String(u.email || "").toLowerCase().trim();
       if (email && seenEmails.has(email)) return;
 
-      const rawRole = String(u.role || "").toLowerCase();
-      let category = "admin";
-      if (rawRole.includes("captain") || rawRole.includes("fo") || rawRole.includes("pilot")) {
-        category = "cockpit";
-      } else if (rawRole.includes("fa") || rawRole.includes("cabin")) {
-        category = "cabin";
-      } else if (rawRole.includes("dispatch") || rawRole.includes("ops")) {
-        category = "ops";
-      } else if (rawRole.includes("camo") || rawRole.includes("maint")) {
-        category = "maint";
-      }
+      const matchedUnit = findUnitMatch(u.unit, configuredUnits);
+      const unitId = matchedUnit ? matchedUnit.id : inferLegacyUnitId(u, configuredUnits);
+      const unitObj = configuredUnits.find((uItem) => uItem.id === unitId) || matchedUnit;
+      const unitLabel = unitObj ? getUnitLabel(unitObj, activeLangMode) : String(u.unit || "");
 
       const fullName = u.fullName || u.username || u.name || "User";
       list.push({
@@ -112,29 +121,44 @@ export function PhoneDirectoryModal({
         fullName,
         arabicName: u.nameAr || u.arabicName || "",
         englishName: u.nameEn || u.englishName || "",
-        role: u.role || "Admin/User",
+        role: u.jobTitle || u.role || "User",
         empNo: u.empNo || u.code || "",
         phone: u.phone || u.mobile || "",
         email: u.email || "",
         base: u.base || "",
         department: u.department || "",
+        unitId,
+        unitLabel,
+        unitCode: unitObj?.code || "",
         avatar: u.avatar || null,
-        category,
       });
     });
 
     return list;
-  }, [crew, users]);
+  }, [crew, users, configuredUnits, activeLangMode]);
 
-  const DEPARTMENTS = [
-    { id: "all", label_ar: "الكل", label_en: "All", icon: Users },
-    { id: "cockpit", label_ar: "طاقم القيادة", label_en: "Cockpit Crew", icon: Plane },
-    { id: "cabin", label_ar: "الضيافة الجوية", label_en: "Cabin Crew", icon: UserCheck },
-    { id: "ops", label_ar: "العمليات والمرحلون", label_en: "Flight Ops & Dispatch", icon: Headphones },
-    { id: "maint", label_ar: "الصيانة و CAMO", label_en: "Maintenance & CAMO", icon: Wrench },
-    { id: "ground", label_ar: "الخدمات الأرضية والتموين", label_en: "Ground & Catering", icon: Building },
-    { id: "admin", label_ar: "الإدارة والقيادة", label_en: "Management & Admin", icon: Shield },
-  ];
+  const unitTabs = useMemo(() => {
+    const counts = {};
+    directoryEntries.forEach((e) => {
+      counts[e.unitId] = (counts[e.unitId] || 0) + 1;
+    });
+    return [
+      { id: "all", label: lbl("الكل", "All"), count: directoryEntries.length, phone: "" },
+      ...configuredUnits
+        .filter((u) => (counts[u.id] || 0) > 0 || Boolean(u.phone))
+        .map((u) => ({
+          id: u.id,
+          label: getUnitLabel(u, activeLangMode),
+          count: counts[u.id] || 0,
+          phone: u.phone || "",
+        })),
+    ];
+  }, [configuredUnits, directoryEntries, activeLangMode, lbl]);
+
+  const activeUnitObj = useMemo(
+    () => (selectedUnit === "all" ? null : configuredUnits.find((u) => u.id === selectedUnit) || null),
+    [selectedUnit, configuredUnits]
+  );
 
   /* Advanced Arabic/English Name & Multi-field Search Filter */
   const filteredEntries = useMemo(() => {
@@ -142,8 +166,8 @@ export function PhoneDirectoryModal({
     const qNorm = normalizeSearchText(rawQ);
 
     return directoryEntries.filter((item) => {
-      const matchDept = selectedDept === "all" || item.category === selectedDept;
-      if (!matchDept) return false;
+      const matchUnit = selectedUnit === "all" || item.unitId === selectedUnit;
+      if (!matchUnit) return false;
       if (!rawQ) return true;
 
       const nameNorm = normalizeSearchText(item.fullName);
@@ -151,12 +175,12 @@ export function PhoneDirectoryModal({
       const enNorm = normalizeSearchText(item.englishName);
       const roleNorm = normalizeSearchText(item.role);
       const deptNorm = normalizeSearchText(item.department);
+      const unitNorm = normalizeSearchText(`${item.unitLabel} ${item.unitCode}`);
       const rawPhone = String(item.phone || "").toLowerCase();
       const cleanPhone = rawPhone.replace(/[^\d+]/g, "");
       const rawEmail = String(item.email || "").toLowerCase();
       const rawEmpNo = String(item.empNo || "").toLowerCase();
 
-      // Split words to support multi-term queries (e.g., "محمد علي" or "Capt Ahmed")
       const words = qNorm.split(/\s+/).filter(Boolean);
       const matchesAllWords = words.every(
         (w) =>
@@ -165,6 +189,7 @@ export function PhoneDirectoryModal({
           enNorm.includes(w) ||
           roleNorm.includes(w) ||
           deptNorm.includes(w) ||
+          unitNorm.includes(w) ||
           rawEmpNo.includes(w) ||
           rawEmail.includes(w)
       );
@@ -175,7 +200,7 @@ export function PhoneDirectoryModal({
         rawPhone.includes(rawQ.toLowerCase())
       );
     });
-  }, [directoryEntries, search, selectedDept]);
+  }, [directoryEntries, search, selectedUnit]);
 
   if (!isOpen) return null;
 
@@ -192,16 +217,17 @@ export function PhoneDirectoryModal({
           <div>
             <div className="flex items-center gap-2">
               <h3 className="font-bold text-base">
-                {isAr ? "دليل اتصالات الكادر والأقسام" : "Operational Directory"}
+                {lbl("دليل اتصالات الكادر والأقسام", "Operational Directory")}
               </h3>
               <span className="px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400 text-[10px] font-mono font-bold">
-                {filteredEntries.length} {isAr ? "جهة اتصال" : "contacts"}
+                {filteredEntries.length} {lbl("جهة اتصال", "contacts")}
               </span>
             </div>
             <p className="text-xs text-muted-foreground font-normal mt-0.5">
-              {isAr
-                ? "دليل الاتصال المباشر بطواقم العمليات، طاقم القيادة، والضيافة وصيانة الطائرات"
-                : "Operational phone & contact directory for crew, ops, maintenance & admin"}
+              {lbl(
+                "دليل الاتصال المباشر بطواقم العمليات، طاقم القيادة، والضيافة وصيانة الطائرات",
+                "Operational phone & contact directory for crew, ops, maintenance & admin"
+              )}
             </p>
           </div>
         </div>
@@ -216,11 +242,10 @@ export function PhoneDirectoryModal({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={
-                isAr
-                  ? "ابحث بالاسم العربي/الإنجليزي، رقم الهاتف، الكود، أو الصفة الوظيفية..."
-                  : "Search by name, phone, employee code, rank, or department..."
-              }
+              placeholder={lbl(
+                "ابحث بالاسم العربي/الإنجليزي، رقم الهاتف، الكود، أو الصفة الوظيفية...",
+                "Search by name, phone, employee code, rank, or department..."
+              )}
               className="w-full ps-9 pe-9 py-2 text-xs rounded-xl border bg-transparent focus:ring-2 focus:ring-blue-500 outline-none transition"
               style={{ borderColor: "var(--border-default)" }}
               autoFocus
@@ -230,7 +255,7 @@ export function PhoneDirectoryModal({
                 type="button"
                 onClick={() => setSearch("")}
                 className="absolute end-2.5 top-2.5 p-0.5 rounded-md hover:bg-slate-200 dark:hover:bg-slate-700 text-muted-foreground transition"
-                title={isAr ? "مسح البحث" : "Clear search"}
+                title={lbl("مسح البحث", "Clear search")}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -238,26 +263,64 @@ export function PhoneDirectoryModal({
           </div>
 
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0 scrollbar-none">
-            {DEPARTMENTS.map((dept) => {
-              const IconComp = dept.icon;
-              const isActive = selectedDept === dept.id;
+            {unitTabs.map((unit) => {
+              const isActive = selectedUnit === unit.id;
               return (
                 <button
-                  key={dept.id}
-                  onClick={() => setSelectedDept(dept.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition ${
+                  key={unit.id}
+                  type="button"
+                  onClick={() => setSelectedUnit(unit.id)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition cursor-pointer ${
                     isActive
                       ? "bg-blue-600 text-white shadow-xs"
                       : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
                   }`}
                 >
-                  <IconComp className="w-3.5 h-3.5" />
-                  <span>{isAr ? dept.label_ar : dept.label_en}</span>
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>{unit.label}</span>
+                  <span className="text-[10px] font-mono opacity-80 tabular-nums">{unit.count}</span>
                 </button>
               );
             })}
           </div>
         </div>
+
+        {/* Direct Unit Phone / Hotline Strip (when selected unit has a phone) */}
+        {activeUnitObj && activeUnitObj.phone && (
+          <div
+            className="rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+            style={{
+              backgroundColor: "var(--bg-app)",
+              borderColor: "var(--border-default)",
+            }}
+          >
+            <div className="flex items-center gap-2 text-xs font-bold" style={{ color: "var(--text-primary)" }}>
+              <PhoneCall className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+              <span>{getUnitLabel(activeUnitObj, activeLangMode)}</span>
+              <span className="font-mono text-sky-600 dark:text-sky-400" dir="ltr">
+                {activeUnitObj.phone}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <a
+                href={`tel:${String(activeUnitObj.phone).replace(/[^\d+]/g, "")}`}
+                className="px-2.5 py-1 rounded-lg bg-blue-500/15 text-blue-600 dark:text-blue-400 text-[11px] font-bold hover:bg-blue-500/25 inline-flex items-center gap-1"
+              >
+                <Phone className="w-3 h-3" />
+                {lbl("اتصال بالوحدة", "Call Unit")}
+              </a>
+              <a
+                href={`https://wa.me/${String(activeUnitObj.phone).replace(/[^\d+]/g, "")}`}
+                target="_blank"
+                rel="noreferrer"
+                className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[11px] font-bold hover:bg-emerald-500/25 inline-flex items-center gap-1"
+              >
+                <MessageCircle className="w-3 h-3" />
+                {lbl("واتساب", "WhatsApp")}
+              </a>
+            </div>
+          </div>
+        )}
 
         {/* Directory Cards Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[60vh] overflow-y-auto p-1">
@@ -265,9 +328,10 @@ export function PhoneDirectoryModal({
             <div className="col-span-full py-12 text-center text-muted-foreground text-xs space-y-2">
               <Users className="w-8 h-8 mx-auto opacity-30" />
               <div>
-                {isAr
-                  ? "لم يتم العثور على أي كادر أو جهة اتصال تظابق بحثك"
-                  : "No matching contacts found"}
+                {lbl(
+                  "لم يتم العثور على أي كادر أو جهة اتصال تظابق بحثك",
+                  "No matching contacts found"
+                )}
               </div>
               {search && (
                 <button
@@ -275,7 +339,7 @@ export function PhoneDirectoryModal({
                   onClick={() => setSearch("")}
                   className="px-3 py-1 text-[11px] rounded-lg bg-blue-500/10 text-blue-600 font-bold hover:bg-blue-500/20 transition"
                 >
-                  {isAr ? "إلغاء تصفية البحث" : "Reset search filter"}
+                  {lbl("إلغاء تصفية البحث", "Reset search filter")}
                 </button>
               )}
             </div>
@@ -321,13 +385,18 @@ export function PhoneDirectoryModal({
                         )}
                       </div>
 
-                      <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                        <span className="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/20 truncate">
+                      <div className="flex items-center gap-1.5 mt-1 flex-wrap text-[10px]">
+                        <span className="font-semibold text-sky-600 dark:text-sky-400 truncate">
                           {item.role}
                         </span>
+                        {item.unitLabel && (
+                          <span className="truncate" style={{ color: "var(--text-muted)" }}>
+                            · {item.unitLabel}
+                          </span>
+                        )}
                         {item.base && (
-                          <span className="text-[10px] text-muted-foreground truncate">
-                            📍 {item.base}
+                          <span className="font-mono text-muted-foreground truncate">
+                            · {item.base}
                           </span>
                         )}
                       </div>
@@ -345,7 +414,7 @@ export function PhoneDirectoryModal({
                         </span>
                       ) : (
                         <span className="text-[10px] text-muted-foreground italic">
-                          {isAr ? "بدون رقم مسجل" : "No phone"}
+                          {lbl("بدون رقم مسجل", "No phone")}
                         </span>
                       )}
                     </div>
@@ -356,7 +425,7 @@ export function PhoneDirectoryModal({
                           <a
                             href={`tel:${cleanPhone}`}
                             className="p-1.5 rounded-lg bg-blue-500/15 text-blue-600 dark:text-blue-400 hover:bg-blue-500/25 transition"
-                            title={isAr ? "اتصال تلفوني" : "Call"}
+                            title={lbl("اتصال تلفوني", "Call")}
                           >
                             <Phone className="w-3.5 h-3.5" />
                           </a>
@@ -365,7 +434,7 @@ export function PhoneDirectoryModal({
                             target="_blank"
                             rel="noreferrer"
                             className="p-1.5 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25 transition"
-                            title={isAr ? "واتساب" : "WhatsApp"}
+                            title={lbl("واتساب", "WhatsApp")}
                           >
                             <MessageCircle className="w-3.5 h-3.5" />
                           </a>
@@ -375,7 +444,7 @@ export function PhoneDirectoryModal({
                         <a
                           href={`mailto:${item.email}`}
                           className="p-1.5 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 hover:bg-amber-500/25 transition"
-                          title={isAr ? "إرسال بريد" : "Email"}
+                          title={lbl("إرسال بريد", "Email")}
                         >
                           <Mail className="w-3.5 h-3.5" />
                         </a>

@@ -542,7 +542,7 @@ export function CateringDryStore({ flights = [], settings = {}, user }) {
   };
 
   const logoSrc = toDisplayImageUrl(settings.logo || settings.logoUrl);
-  const stampSrc = toDisplayImageUrl(settings.stampUrl || settings.stamp);
+  const stampSrc = settings?.stampEnabled !== false ? toDisplayImageUrl(settings.stampUrl || settings.stamp) : "";
   const companyAr = settings.companyNameAr || settings.companyNameArabic || settings.companyName || "شركة الطيران";
   const companyEn = settings.companyNameEnglish || settings.companyName || "Aviation Company";
 

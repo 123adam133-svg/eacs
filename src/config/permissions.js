@@ -64,6 +64,26 @@ export const ALL_PERMISSIONS = {
         en: "Create, Edit & Close Quality Audits / CAPA",
         ar: "إضافة وتعديل وإغلاق ملاحظات التدقيق والجودة",
       },
+      {
+        key: "quality.role_manager",
+        en: "QMS Role: Quality Manager (Full Access & Close Findings)",
+        ar: "دور الجودة: مدير الجودة (صلاحية كاملة وإغلاق الملاحظات)",
+      },
+      {
+        key: "quality.role_auditor",
+        en: "QMS Role: Auditor (Execute Audits & Raise Findings)",
+        ar: "دور الجودة: مدقق (تنفيذ التدقيق ورفع الملاحظات)",
+      },
+      {
+        key: "quality.role_dept_manager",
+        en: "QMS Role: Dept Manager (Submit RCA & CAPA)",
+        ar: "دور الجودة: مدير قسم (تقديم RCA و CAPA)",
+      },
+      {
+        key: "quality.role_accountable",
+        en: "QMS Role: Accountable Manager (Read-Only KPIs & Export)",
+        ar: "دور الجودة: المدير المسؤول (قراءة فقط وتصدير التقارير)",
+      },
     ],
   },
 
@@ -104,6 +124,16 @@ export const ALL_PERMISSIONS = {
         en: "Complete / Edit Journey Log & Night Time",
         ar: "إكمال وتعديل سجل الرحلة والوقت الليلي (JL)",
       },
+      {
+        key: "schedule.whatsapp_schedule",
+        en: "Send / Share Flight Schedule via WhatsApp",
+        ar: "إرسال ومشاركة نموذج جدول الرحلة عبر واتساب",
+      },
+      {
+        key: "schedule.simulate_2d",
+        en: "2D Flight Operations & Services Simulation",
+        ar: "محاكاة الرحلة وإجراءات العمليات والخدمات (2D)",
+      },
     ],
   },
 
@@ -120,21 +150,26 @@ export const ALL_PERMISSIONS = {
 
   /* ═══ Fleet ═══ */
   fleet: {
-    label_en: "Fleet",
-    label_ar: "الأسطول",
+    label_en: "Fleet (Main Bar & Settings)",
+    label_ar: "الأسطول (الشريط الرئيسي والإعدادات)",
     icon: "✈️",
     perms: [
-      { key: "fleet.view", en: "View", ar: "عرض" },
-      { key: "fleet.create", en: "Add", ar: "إضافة" },
-      { key: "fleet.edit", en: "Edit", ar: "تعديل" },
-      { key: "fleet.delete", en: "Delete", ar: "حذف" },
+      { key: "fleet.view", en: "View Fleet (Main Bar)", ar: "عرض الأسطول (الشريط الرئيسي)" },
+      { key: "fleet.edit", en: "Edit & Update Aircraft Details / Status", ar: "تعديل وتحديث بيانات وحالة الطائرة" },
       { key: "fleet.docs", en: "View Documents", ar: "عرض المستندات" },
-      { key: "fleet.docs_edit", en: "Edit Documents", ar: "تعديل المستندات" },
+      { key: "fleet.docs_edit", en: "Edit & Sync Documents / Certificates", ar: "تعديل ومزامنة المستندات والشهادات" },
       {
         key: "fleet.docs_download",
         en: "Download Documents",
         ar: "تحميل المستندات",
       },
+      {
+        key: "fleet.history",
+        en: "View Update History (Aircraft & Documents)",
+        ar: "عرض هيستوري التحديثات (الطائرات والملفات)",
+      },
+      { key: "fleet.create", en: "Add New Aircraft (via Settings)", ar: "إضافة طائرة جديدة (من الإعدادات)" },
+      { key: "fleet.delete", en: "Delete Aircraft (via Settings)", ar: "حذف طائرة (من الإعدادات)" },
     ],
   },
 
@@ -294,16 +329,53 @@ export const ALL_PERMISSIONS = {
     ],
   },
 
+  /* ═══ Top Management & General Manager ═══ */
+  top_management: {
+    label_en: "Top Management & General Manager",
+    label_ar: "الإدارة العليا والمدير العام (Top Management)",
+    icon: "👑",
+    perms: [
+      {
+        key: "top_management.view",
+        en: "Access Top Management Executive Suite",
+        ar: "الوصول لقسم الإدارة العليا (Top Management)",
+      },
+      {
+        key: "top_management.dashboard_view",
+        en: "View Top Management Executive Dashboard",
+        ar: "عرض لوحة الإدارة العليا (Dashboard)",
+      },
+      {
+        key: "top_management.manage_dashboards",
+        en: "Create, Name & Assign Top Management Dashboards",
+        ar: "إنشاء وتسمية لوحات الإدارة العليا وتخصيص صلاحياتها",
+      },
+      {
+        key: "top_management.approvals_manage",
+        en: "Approve / Reject Executive Decisions & Requests",
+        ar: "اعتماد ورفض قرارات المدير العام وطلبات الموافقة",
+      },
+      {
+        key: "top_management.directives_manage",
+        en: "Issue & Manage General Manager Directives",
+        ar: "إصدار وإدارة توجيهات وتعليمات المدير العام",
+      },
+      {
+        key: "top_management.targets_manage",
+        en: "Manage Strategic Targets & Board Memos",
+        ar: "إدارة الأهداف الاستراتيجية ومذكرات مجلس الإدارة",
+      },
+    ],
+  },
+
   /* ═══ Crew ═══ */
   crew: {
-    label_en: "Crew",
-    label_ar: "الأطقم",
+    label_en: "Crew (Main Bar & Settings)",
+    label_ar: "الأطقم (الشريط الرئيسي والإعدادات)",
     icon: "👥",
     perms: [
-      { key: "crew.view", en: "View", ar: "عرض" },
-      { key: "crew.create", en: "Add", ar: "إضافة" },
-      { key: "crew.edit", en: "Edit", ar: "تعديل" },
-      { key: "crew.delete", en: "Delete", ar: "حذف" },
+      { key: "crew.view", en: "View Crew (Main Bar)", ar: "عرض الطاقم (الشريط الرئيسي)" },
+      { key: "crew.edit", en: "Edit & Update Crew Profile / Aircraft", ar: "تعديل وتحديث بيانات عضو الطاقم والطائرات" },
       { key: "crew.docs", en: "View Documents", ar: "عرض المستندات" },
       { key: "crew.docs_edit", en: "Edit Documents", ar: "تعديل المستندات" },
       {
@@ -311,7 +383,7 @@ export const ALL_PERMISSIONS = {
         en: "Download Documents",
         ar: "تحميل المستندات",
       },
-      { key: "crew.card", en: "ID Card", ar: "بطاقة" },
+      { key: "crew.card", en: "ID Card", ar: "طباعة بطاقة الهوية" },
       {
         key: "crew.portal",
         en: "Access Crew Portal",
@@ -322,6 +394,13 @@ export const ALL_PERMISSIONS = {
         en: "View Operational Phone Directory",
         ar: "عرض دليل اتصالات الكادر والأقسام",
       },
+      {
+        key: "crew.history",
+        en: "View Update History (Crew & Documents)",
+        ar: "عرض هيستوري التحديثات (الطاقم والملفات)",
+      },
+      { key: "crew.create", en: "Add New Crew Member (via Settings)", ar: "إضافة عضو طاقم (من الإعدادات)" },
+      { key: "crew.delete", en: "Delete Crew Member (via Settings)", ar: "حذف عضو طاقم (من الإعدادات)" },
     ],
   },
 
@@ -332,6 +411,21 @@ export const ALL_PERMISSIONS = {
     icon: "🚪",
     perms: [
       { key: "portal.schedule", en: "My Schedule Icon", ar: "أيقونة جدولي" },
+      {
+        key: "portal.schedule_view_all",
+        en: "My Schedule: View All Flights Only (Instead of Assigned Only)",
+        ar: "ماي سكجول: عرض كامل الرحلات فقط (بدل المعيّنة له فقط)",
+      },
+      {
+        key: "portal.my_roster",
+        en: "My Roster Icon & Personal Schedule",
+        ar: "أيقونة ماي روستر (الروستر الشخصي)",
+      },
+      {
+        key: "portal.my_roster_view_all",
+        en: "My Roster (Managers): View All Departments Roster (Default: Own Only)",
+        ar: "ماي روستر (للمدراء): عرض روستر جميع الأقسام (الافتراضي: روستر العضو فقط)",
+      },
       {
         key: "portal.completed_flights",
         en: "Completed Flights Icon",
@@ -351,6 +445,16 @@ export const ALL_PERMISSIONS = {
         key: "portal.aircraft_status",
         en: "My Aircraft Status Icon",
         ar: "أيقونة حالة طائرتي",
+      },
+      {
+        key: "portal.loadsheet",
+        en: "Loadsheet & E-Signature Icon",
+        ar: "أيقونة اللودشيت والتوقيع الإلكتروني",
+      },
+      {
+        key: "portal.performance",
+        en: "Aircraft Performance / RTOW Icon",
+        ar: "أيقونة أداء الطائرة والمدرج (RTOW)",
       },
       {
         key: "portal.certificates",
@@ -386,6 +490,56 @@ export const ALL_PERMISSIONS = {
         ar: "أيقونة سجل الرحلة السريع (Journey Log)",
       },
       {
+        key: "portal.ground_services",
+        en: "Flight Services Icon (View Handling Card)",
+        ar: "أيقونة خدمات الطيران (عرض بطاقة المناولة)",
+      },
+      {
+        key: "portal.ground_services_manage",
+        en: "Claim Flight, Activate 8 Services, ATA, Notes & Handover",
+        ar: "استلام الرحلة، تفعيل الخدمات الثماني، ATA، الملاحظات وتسليم الوردية",
+      },
+      {
+        key: "portal.ground_services_manager",
+        en: "Ground Services Manager Dashboard & User Reports",
+        ar: "لوحة مدير خدمات الطيران وتقارير المستخدمين والمشرفين",
+      },
+      {
+        key: "portal.ground_services_notify",
+        en: "Receive Flight Services & Passenger Handling Alerts",
+        ar: "استلام إشعارات خدمات الطيران وخدمات الركاب",
+      },
+      {
+        key: "portal.ground_services_history",
+        en: "View Ground Handling Update History",
+        ar: "عرض هيستوري وتعديلات خدمات الطيران",
+      },
+      {
+        key: "portal.top_management",
+        en: "Top Management & General Manager Icon",
+        ar: "أيقونة الإدارة العليا والمدير العام",
+      },
+      {
+        key: "portal.crew",
+        en: "Crew Icon (All Crew Info & Docs)",
+        ar: "أيقونة الطاقم (معلومات ومستندات الطاقم)",
+      },
+      {
+        key: "portal.crew_download",
+        en: "Download Crew Documents in Portal",
+        ar: "تحميل مستندات الطاقم في البورتال",
+      },
+      {
+        key: "portal.fleet",
+        en: "Fleet Icon (Aircraft Info & Docs)",
+        ar: "أيقونة الأسطول (معلومات ومستندات الطائرات)",
+      },
+      {
+        key: "portal.fleet_download",
+        en: "Download Fleet Documents in Portal",
+        ar: "تحميل مستندات الأسطول في البورتال",
+      },
+      {
         key: "portal.print_with_stamp",
         en: "Print/Export Portal Reports with Official Stamp",
         ar: "طباعة وتصدير تقارير البورتال بالختم الرسمي",
@@ -394,6 +548,111 @@ export const ALL_PERMISSIONS = {
         key: "portal.print_without_stamp",
         en: "Print/Export Portal Reports without Stamp",
         ar: "طباعة وتصدير تقارير البورتال بدون ختم",
+      },
+      {
+        key: "portal.notifications",
+        en: "Top Bar: Notifications & Alerts",
+        ar: "الشريط العلوي: الإشعارات والتنبيهات",
+      },
+      {
+        key: "portal.quality",
+        en: "Icon: Quality Dashboard & Info",
+        ar: "أيقونة الجودة (داشبورد ومعلومات الجودة)",
+      },
+      {
+        key: "portal.training",
+        en: "Icon: Training Dashboard & Tasks",
+        ar: "أيقونة التدريب (داشبورد التدريب والمهام)",
+      },
+      {
+        key: "portal.messages",
+        en: "Messages: Receive Officer Messages & Reply",
+        ar: "الرسائل: استقبال رسائل المسؤول والرد عليها",
+      },
+      {
+        key: "portal.messages_admin",
+        en: "Messages Officer: Send, Broadcast & Receive All User Messages",
+        ar: "مسؤول الرسائل: إرسال وتعميم واستقبال جميع رسائل المستخدمين",
+      },
+      {
+        key: "portal.reports",
+        en: "Reports: Submit New Report (with Image/Document)",
+        ar: "التبليغات: تقديم بلاغ جديد (مع صورة أو مستند)",
+      },
+      {
+        key: "portal.reports_admin",
+        en: "Reports Officer: View, Review & Manage All Submitted Reports",
+        ar: "مسؤول التبليغات: عرض ومراجعة وإدارة جميع البلاغات الواردة",
+      },
+      {
+        key: "portal.dark_mode",
+        en: "Top Bar: Night / Light Mode Toggle",
+        ar: "الشريط العلوي: التغيير الليلي / النهاري",
+      },
+      {
+        key: "portal.contacts",
+        en: "Side Menu: Operational Contacts Directory",
+        ar: "القائمة الجانبية: دليل جهات الاتصال",
+      },
+      {
+        key: "portal.airport_directory",
+        en: "Side Menu: Airport Directory",
+        ar: "القائمة الجانبية: دليل المطارات",
+      },
+      {
+        key: "portal.qr_login",
+        en: "Side Menu: Scan QR Code for Desktop Login",
+        ar: "القائمة الجانبية: الاتصال عبر الباركود",
+      },
+      {
+        key: "portal.whatsapp_schedule",
+        en: "Operations Hub: Dispatch Flight Schedule via WhatsApp",
+        ar: "العمليات السريعة: إرسال نموذج الرحلة عبر واتساب",
+      },
+      {
+        key: "portal.settings",
+        en: "Side Menu: Portal Settings (Language, Theme & Password)",
+        ar: "القائمة الجانبية: الإعدادات (اللغة، الثيم، الرقم السري)",
+      },
+      {
+        key: "portal.biometric_login",
+        en: "Settings: Biometric / Fingerprint Login (Mobile)",
+        ar: "الإعدادات: تعريف والدخول بالبصمة (الهاتف)",
+      },
+      {
+        key: "portal.voice_ai",
+        en: "Voice AI Assistant: Show Icon in Crew Portal",
+        ar: "المساعد الصوتي الذكي: عرض الأيقونة في بوابة الطاقم",
+      },
+      {
+        key: "portal.voice_ai_crew",
+        en: "Voice AI — Crew Dept: Query Flights, Routes & Airports",
+        ar: "المساعد الصوتي — قسم الطاقم: الاستعلام عن الرحلات والمطارات",
+      },
+      {
+        key: "portal.voice_ai_weather",
+        en: "Voice AI — Weather / Ops Info: Query Live METAR & Conditions",
+        ar: "المساعد الصوتي — الطقس والمعلومات: استعلام METAR وحالة المطار الحية",
+      },
+      {
+        key: "portal.voice_ai_dispatch",
+        en: "Voice AI — Dispatch / Admin: Create New Flights by Voice",
+        ar: "المساعد الصوتي — الترحيل الجوي والمسؤول: إضافة رحلة جديدة بالأوامر الصوتية",
+      },
+      {
+        key: "portal.voice_ai_handling",
+        en: "Voice AI — Ground Handling Dept: Query Handling & Turnaround Info",
+        ar: "المساعد الصوتي — الخدمات الأرضية: الاستعلام عن حالة الخدمات الأرضية",
+      },
+      {
+        key: "portal.voice_ai_ftl",
+        en: "Voice AI — FTL Dept: Query Duty Limits & Remaining Hours",
+        ar: "المساعد الصوتي — قسم FTL: الاستعلام عن حدود الطيران والساعات المتبقية",
+      },
+      {
+        key: "portal.voice_ai_forms",
+        en: "Voice AI — Flight Forms: View, Download & Send via WhatsApp",
+        ar: "المساعد الصوتي — نماذج الرحلة: إخراج، عرض، تحميل وإرسال واتساب حسب الصلاحية",
       },
     ],
   },
@@ -407,7 +666,7 @@ export const ALL_PERMISSIONS = {
       { key: "manuals.view", en: "View Manuals", ar: "عرض الأدلة" },
       { key: "manuals.upload", en: "Upload PDF", ar: "رفع PDF" },
       { key: "manuals.manage", en: "Manage Manuals", ar: "إدارة الأدلة" },
-      { key: "manuals.audit", en: "View Audit Log", ar: "عرض سجل التحديثات" },
+      { key: "manuals.audit", en: "View Update History & Audit Log (Manuals)", ar: "عرض هيستوري وسجل تحديثات المراجع والمانولز" },
     ],
   },
 
@@ -420,8 +679,8 @@ export const ALL_PERMISSIONS = {
       { key: "roster.view", en: "View Roster Hub", ar: "عرض قسم الروستر الموحد" },
       {
         key: "roster.view_all_groups",
-        en: "View All Crew Roster Groups",
-        ar: "عرض كافة مجموعات الروستر (جوي / ضيافة / ترحيل...)",
+        en: "Unified Roster Tab: View All Groups",
+        ar: "قسم الروستر الرئيسي: عرض كافة المجموعات والأقسام",
       },
       {
         key: "roster.manage_groups",
@@ -482,6 +741,36 @@ export const ALL_PERMISSIONS = {
       { key: "training.create", en: "Create Training Record", ar: "إضافة سجل تدريب" },
       { key: "training.edit", en: "Edit Training Record", ar: "تعديل سجل تدريب" },
       { key: "training.delete", en: "Delete Training Record", ar: "حذف سجل تدريب" },
+      {
+        key: "training.view_all",
+        en: "View All Training Tracks (Bypass Group Filter)",
+        ar: "عرض كافة أقسام التدريب (الكل بدون تقييد)",
+      },
+      {
+        key: "training.scope_flight_crew",
+        en: "Access Flight Crew Training Track",
+        ar: "تخصص التدريب: طاقم الطائرة (الطيارون)",
+      },
+      {
+        key: "training.scope_cabin_crew",
+        en: "Access Cabin Crew Training Track",
+        ar: "تخصص التدريب: الضيافة الجوية",
+      },
+      {
+        key: "training.scope_engineers",
+        en: "Access Engineers Training Track",
+        ar: "تخصص التدريب: المهندسين والصيانة",
+      },
+      {
+        key: "training.scope_custom",
+        en: "Access Custom Permission-Scoped Training",
+        ar: "الوصول للتدريبات المخصصة حسب الصلاحيات",
+      },
+      {
+        key: "training.manage_positions",
+        en: "Update Member Training by Position",
+        ar: "تحديث وإدارة بيانات تدريب الأعضاء حسب البوزشن",
+      },
     ],
   },
 
@@ -557,6 +846,9 @@ export const ALL_PERMISSIONS = {
       { key: "users.delete", en: "Delete", ar: "حذف" },
       { key: "users.password", en: "Password", ar: "كلمة السر" },
       { key: "users.perms", en: "Permissions", ar: "صلاحيات" },
+      { key: "users.manage_crew", en: "Add / Edit Crew from Users", ar: "إضافة وتعديل الطاقم من المستخدمين" },
+      { key: "users.assign_unit", en: "Assign Department & Unit", ar: "تعيين القسم والوحدة" },
+      { key: "users.history", en: "View Update History (Users & Files)", ar: "عرض هيستوري التحديثات (المستخدمون والملفات)" },
     ],
   },
 
@@ -568,6 +860,16 @@ export const ALL_PERMISSIONS = {
     perms: [
       { key: "security.login_history", en: "Login History", ar: "سجل الدخول" },
       { key: "security.audit_log", en: "Audit Log", ar: "سجل النشاطات" },
+      {
+        key: "security.biometric_manage",
+        en: "Enroll & Manage Mobile Biometric Login",
+        ar: "تعريف وإدارة الدخول بالبصمة من الهاتف",
+      },
+      {
+        key: "security.data_export",
+        en: "Export System Data & Backups",
+        ar: "تصدير بيانات النظام والنسخ الاحتياطي",
+      },
     ],
   },
 
@@ -626,6 +928,11 @@ export const ALL_PERMISSIONS = {
       { key: "settings.sounds_view", en: "View Sounds", ar: "عرض الأصوات" },
       { key: "settings.sounds_edit", en: "Edit Sounds", ar: "تعديل الأصوات" },
       {
+        key: "settings.sounds_global",
+        en: "Enable / Test System-Wide Audio Alerts",
+        ar: "تفعيل واختبار التنبيهات الصوتية على كامل النظام والأقسام",
+      },
+      {
         key: "settings.positions_view",
         en: "View Positions",
         ar: "عرض الوظائف",
@@ -651,9 +958,63 @@ export const ALL_PERMISSIONS = {
         ar: "تخصيص أيقونات وترتيب أدوات الشريط الرئيسي والقائمة المنسدلة",
       },
       {
+        key: "settings.fleet_manage",
+        en: "Manage Fleet Master Setup in Settings (Add / Delete / Extended Specs)",
+        ar: "إدارة الأسطول من الإعدادات (إضافة / حذف / البيانات التفصيلية)",
+      },
+      {
+        key: "settings.crew_manage",
+        en: "Manage Crew Master Setup in Settings (Add / Delete / Extended Profiles)",
+        ar: "إدارة الأطقم من الإعدادات (إضافة / حذف / الملفات التفصيلية)",
+      },
+      {
+        key: "settings.departments_manage",
+        en: "Manage Departments",
+        ar: "إدارة الأقسام والإدارات",
+      },
+      {
+        key: "settings.units_manage",
+        en: "Manage Operational Units",
+        ar: "إدارة الوحدات التشغيلية",
+      },
+      {
         key: "settings.edit",
         en: "Full Edit Settings",
         ar: "تعديل كامل للإعدادات",
+      },
+    ],
+  },
+
+  /* ═══ AI Assistant & System Architect ═══ */
+  ai: {
+    label_en: "AI Assistant & System Architect",
+    label_ar: "روبوت الذكاء الاصطناعي وتطوير النظام",
+    icon: "🤖",
+    perms: [
+      {
+        key: "ai.view",
+        en: "Access AI Assistant (Main Bar & Settings)",
+        ar: "الدخول إلى روبوت الذكاء الاصطناعي (الشريط الأساسي والإعدادات)",
+      },
+      {
+        key: "ai.system_help",
+        en: "Ask AI for System Guide, Usage Instructions & Advice",
+        ar: "سؤال الذكاء الاصطناعي عن شرح النظام وطريقة الاستعمال والنصائح",
+      },
+      {
+        key: "ai.upload_files",
+        en: "Upload Images, Forms & PDFs as Examples to AI Chat",
+        ar: "رفع صور ونماذج وملفات PDF كأمثلة في شات الذكاء الاصطناعي",
+      },
+      {
+        key: "ai.edit_design",
+        en: "Allow AI Bot to Modify UI Design, Themes, Spacing & CSS",
+        ar: "السماح للبوت بتعديل التصميم والألوان والمسافات وأكواد CSS",
+      },
+      {
+        key: "ai.edit_system",
+        en: "Allow AI Bot to Modify System Programming, Menus & Settings",
+        ar: "السماح للبوت بتعديل برمجة المنظومة والقوائم والأقسام والإعدادات",
       },
     ],
   },
@@ -670,6 +1031,70 @@ export const ALL_PERMISSIONS = {
         key: "alerts.manage",
         en: "Manage Alert Settings",
         ar: "إدارة إعدادات التنبيهات",
+      },
+    ],
+  },
+
+  /* ═══ Per-Department Notifications ═══ */
+  notifications: {
+    label_en: "Department Notifications",
+    label_ar: "إشعارات وتنبيهات الأقسام (كرو بورتال)",
+    icon: "📣",
+    perms: [
+      {
+        key: "notifications.all",
+        en: "Crew Portal: Enable Alerts for ALL Departments",
+        ar: "كرو بورتال: تفعيل التنبيهات والإشعارات لجميع الأقسام",
+      },
+      {
+        key: "notifications.schedule",
+        en: "Flight Schedule & Dispatch Alerts",
+        ar: "إشعارات جدول الرحلات والعمليات",
+      },
+      {
+        key: "notifications.ground_services",
+        en: "Flight & Ground Services Alerts",
+        ar: "إشعارات خدمات الطيران والمناولة",
+      },
+      {
+        key: "notifications.crew_roster",
+        en: "Crew, Roster, Standby & Leave Alerts",
+        ar: "إشعارات الطاقم والروستر والاحتياطي والإجازات",
+      },
+      {
+        key: "notifications.ftl",
+        en: "Duty & Flight Time Limitations (FTL) Alerts",
+        ar: "إشعارات ساعات الخدمة وحدود الطيران (FTL)",
+      },
+      {
+        key: "notifications.catering",
+        en: "Catering & Dry Store Alerts",
+        ar: "إشعارات التموين والمخزن الجاف",
+      },
+      {
+        key: "notifications.camo_fleet",
+        en: "Fleet, CAMO & MEL Airworthiness Alerts",
+        ar: "إشعارات الأسطول والصلاحية (CAMO / MEL)",
+      },
+      {
+        key: "notifications.training",
+        en: "Training & Qualifications Alerts",
+        ar: "إشعارات التدريب والتأهيل",
+      },
+      {
+        key: "notifications.documents",
+        en: "Documents, Permits & Operational Forms Alerts",
+        ar: "إشعارات المستندات والتصاريح والنماذج",
+      },
+      {
+        key: "notifications.sales",
+        en: "Sales & Charter Operations Alerts",
+        ar: "إشعارات المبيعات والرحلات العارضة",
+      },
+      {
+        key: "notifications.top_management",
+        en: "Top Management, GM & Approvals Alerts",
+        ar: "إشعارات الإدارة العليا والاعتمادات",
       },
     ],
   },
@@ -715,6 +1140,20 @@ export const ALL_PERMISSIONS = {
         en: "View Documents Across All Departments",
         ar: "عرض مستندات كافة الأقسام (تجاوز حصر القسم)",
       },
+    ],
+  },
+
+  /* ═══ Flight Plan & Loadsheet ═══ */
+  loadsheet: {
+    label_en: "Flight Plan & Loadsheet",
+    label_ar: "خطة الطيران واللودشيت (فلايت بلان)",
+    icon: "✈️",
+    perms: [
+      { key: "loadsheet.view", en: "View Flight Plan & Loadsheet", ar: "عرض خطة الطيران واللودشيت" },
+      { key: "loadsheet.create", en: "Calculate & Save Flight Plans / Loadsheets", ar: "حساب وحفظ خطط الطيران واللودشيت" },
+      { key: "loadsheet.settings", en: "Manage Per-Aircraft W&B Settings", ar: "إدارة إعدادات الوزن والتوازن للطائرات" },
+      { key: "loadsheet.delete", en: "Delete Saved Loadsheets", ar: "حذف سجلات اللودشيت" },
+      { key: "loadsheet.print", en: "Print / Export Flight Plan (OFP) & Loadsheet PDF", ar: "طباعة وتصدير خطة الطيران واللودشيت PDF" },
     ],
   },
 };
@@ -766,6 +1205,7 @@ export const ROLE_TEMPLATES = {
       "schedule.phone_directory",
       "schedule.trip_history",
       "schedule.jl_edit",
+      "schedule.whatsapp_schedule",
       "ftl.view",
       "ftl.edit",
       "reports.view",
@@ -774,8 +1214,13 @@ export const ROLE_TEMPLATES = {
       "reports.print_with_stamp",
       "reports.print_without_stamp",
       "fleet.view",
+      "fleet.create",
+      "fleet.edit",
+      "fleet.delete",
       "fleet.docs",
+      "fleet.docs_edit",
       "fleet.docs_download",
+      "fleet.history",
       "camo.view",
       "camo.dashboard_view",
       "mel.view",
@@ -798,14 +1243,19 @@ export const ROLE_TEMPLATES = {
       "catering.print_with_stamp",
       "catering.print_without_stamp",
       "crew.view",
+      "crew.create",
       "crew.edit",
+      "crew.delete",
       "crew.docs",
       "crew.docs_edit",
       "crew.docs_download",
       "crew.card",
+      "crew.history",
       "crew.portal",
       "crew.directory",
       "portal.schedule",
+      "portal.my_roster",
+      "portal.my_roster_view_all",
       "portal.completed_flights",
       "portal.completed_flights_edit",
       "portal.catering",
@@ -814,13 +1264,43 @@ export const ROLE_TEMPLATES = {
       "portal.manuals",
       "portal.hours",
       "portal.aircraft_status",
+      "portal.loadsheet",
+      "portal.performance",
       "portal.operations",
       "portal.operations_manage",
       "portal.flight_forms",
       "portal.flight_forms_download",
       "portal.journey_log",
+      "portal.ground_services",
+      "portal.ground_services_manage",
+      "portal.ground_services_manager",
+      "portal.ground_services_notify",
+      "portal.top_management",
+      "portal.crew",
+      "portal.crew_download",
+      "portal.fleet",
+      "portal.fleet_download",
       "portal.print_with_stamp",
       "portal.print_without_stamp",
+      "portal.notifications",
+      "portal.quality",
+      "portal.training",
+      "portal.messages",
+      "portal.messages_admin",
+      "portal.dark_mode",
+      "portal.contacts",
+      "portal.airport_directory",
+      "portal.qr_login",
+      "portal.whatsapp_schedule",
+      "portal.settings",
+      "portal.biometric_login",
+      "portal.voice_ai",
+      "portal.voice_ai_crew",
+      "portal.voice_ai_weather",
+      "portal.voice_ai_dispatch",
+      "portal.voice_ai_handling",
+      "portal.voice_ai_ftl",
+      "portal.voice_ai_forms",
       "manuals.view",
       "manuals.upload",
       "manuals.manage",
@@ -847,6 +1327,12 @@ export const ROLE_TEMPLATES = {
       "training.create",
       "training.edit",
       "training.delete",
+      "training.view_all",
+      "training.scope_flight_crew",
+      "training.scope_cabin_crew",
+      "training.scope_engineers",
+      "training.scope_custom",
+      "training.manage_positions",
       "sales.view",
       "sales.dashboard_view",
       "sales.manage_dashboards",
@@ -856,6 +1342,12 @@ export const ROLE_TEMPLATES = {
       "sales.clients_manage",
       "sales.empty_legs",
       "sales.contracts_invoicing",
+      "top_management.view",
+      "top_management.dashboard_view",
+      "top_management.manage_dashboards",
+      "top_management.approvals_manage",
+      "top_management.directives_manage",
+      "top_management.targets_manage",
       "tracking.view",
       "charts.view",
       "whatsapp.view",
@@ -865,8 +1357,10 @@ export const ROLE_TEMPLATES = {
       "email.send",
       "email.bulk",
       "users.view",
+      "users.history",
       "security.login_history",
       "security.audit_log",
+      "security.biometric_manage",
       "settings.view",
       "settings.general_view",
       "settings.general_edit",
@@ -883,15 +1377,29 @@ export const ROLE_TEMPLATES = {
       "settings.tab_prefs",
       "settings.sounds_view",
       "settings.sounds_edit",
+      "settings.sounds_global",
       "settings.positions_view",
       "settings.positions_edit",
       "settings.airports_manage",
       "settings.flight_statuses_manage",
       "settings.header_tools",
+      "settings.fleet_manage",
+      "settings.crew_manage",
       "settings.edit",
       "alerts.view",
       "alerts.dismiss",
       "alerts.manage",
+      "notifications.all",
+      "notifications.schedule",
+      "notifications.ground_services",
+      "notifications.crew_roster",
+      "notifications.ftl",
+      "notifications.catering",
+      "notifications.camo_fleet",
+      "notifications.training",
+      "notifications.documents",
+      "notifications.sales",
+      "notifications.top_management",
       "documents.view",
       "documents.upload",
       "documents.edit",
@@ -899,6 +1407,16 @@ export const ROLE_TEMPLATES = {
       "documents.manage_departments",
       "documents.email_alerts",
       "documents.view_all_depts",
+      "ai.view",
+      "ai.system_help",
+      "ai.upload_files",
+      "ai.edit_design",
+      "ai.edit_system",
+      "loadsheet.view",
+      "loadsheet.create",
+      "loadsheet.settings",
+      "loadsheet.delete",
+      "loadsheet.print",
     ],
   },
   captain: {
@@ -921,6 +1439,7 @@ export const ROLE_TEMPLATES = {
       "schedule.phone_directory",
       "schedule.trip_history",
       "schedule.jl_edit",
+      "schedule.whatsapp_schedule",
       "ftl.view",
       "reports.view",
       "reports.export",
@@ -944,6 +1463,7 @@ export const ROLE_TEMPLATES = {
       "crew.portal",
       "crew.directory",
       "portal.schedule",
+      "portal.my_roster",
       "portal.completed_flights",
       "portal.completed_flights_edit",
       "portal.catering",
@@ -952,10 +1472,31 @@ export const ROLE_TEMPLATES = {
       "portal.manuals",
       "portal.hours",
       "portal.aircraft_status",
+      "portal.loadsheet",
+      "portal.performance",
       "portal.flight_forms",
       "portal.flight_forms_download",
       "portal.journey_log",
+      "portal.ground_services",
+      "portal.crew",
+      "portal.crew_download",
+      "portal.fleet",
+      "portal.fleet_download",
       "portal.print_without_stamp",
+      "portal.notifications",
+      "portal.dark_mode",
+      "portal.contacts",
+      "portal.airport_directory",
+      "portal.qr_login",
+      "portal.whatsapp_schedule",
+      "portal.settings",
+      "portal.biometric_login",
+      "portal.voice_ai",
+      "portal.voice_ai_crew",
+      "portal.voice_ai_weather",
+      "portal.voice_ai_ftl",
+      "portal.voice_ai_forms",
+      "security.biometric_manage",
       "manuals.view",
       "roster.view",
       "roster.view_all_groups",
@@ -964,6 +1505,8 @@ export const ROLE_TEMPLATES = {
       "leave.create",
       "training.view",
       "training.dashboard_view",
+      "training.scope_flight_crew",
+      "training.scope_custom",
       "tracking.view",
       "charts.view",
       "email.view",
@@ -974,8 +1517,20 @@ export const ROLE_TEMPLATES = {
       "settings.appearance_view",
       "settings.sounds_view",
       "alerts.view",
+      "notifications.schedule",
+      "notifications.ground_services",
+      "notifications.crew_roster",
+      "notifications.ftl",
+      "notifications.camo_fleet",
+      "notifications.training",
+      "notifications.documents",
       "documents.view",
       "documents.upload",
+      "ai.view",
+      "ai.system_help",
+      "loadsheet.view",
+      "loadsheet.create",
+      "loadsheet.print",
     ],
   },
   camo: {
@@ -1019,6 +1574,7 @@ export const ROLE_TEMPLATES = {
       "crew.docs",
       "crew.docs_download",
       "portal.schedule",
+      "portal.my_roster",
       "portal.completed_flights",
       "portal.catering",
       "portal.certificates",
@@ -1026,7 +1582,22 @@ export const ROLE_TEMPLATES = {
       "portal.manuals",
       "portal.hours",
       "portal.aircraft_status",
+      "portal.crew",
+      "portal.crew_download",
+      "portal.fleet",
+      "portal.fleet_download",
       "portal.print_without_stamp",
+      "portal.notifications",
+      "portal.dark_mode",
+      "portal.contacts",
+      "portal.airport_directory",
+      "portal.qr_login",
+      "portal.settings",
+      "portal.biometric_login",
+      "portal.voice_ai",
+      "portal.voice_ai_weather",
+      "portal.voice_ai_handling",
+      "security.biometric_manage",
       "manuals.view",
       "manuals.upload",
       "roster.view",
@@ -1034,6 +1605,8 @@ export const ROLE_TEMPLATES = {
       "leave.view",
       "training.view",
       "training.dashboard_view",
+      "training.scope_engineers",
+      "training.scope_custom",
       "reports.view",
       "reports.view_all",
       "reports.export",
@@ -1050,9 +1623,19 @@ export const ROLE_TEMPLATES = {
       "settings.edit_stamp",
       "settings.appearance_view",
       "settings.dashboards_manage",
+      "settings.fleet_manage",
       "settings.sounds_view",
       "alerts.view",
       "alerts.dismiss",
+      "notifications.schedule",
+      "notifications.camo_fleet",
+      "notifications.training",
+      "notifications.documents",
+      "ai.view",
+      "ai.system_help",
+      "loadsheet.view",
+      "loadsheet.settings",
+      "loadsheet.print",
     ],
   },
   crewMember: {
@@ -1081,6 +1664,7 @@ export const ROLE_TEMPLATES = {
       "crew.docs_download",
       "crew.portal",
       "portal.schedule",
+      "portal.my_roster",
       "portal.completed_flights",
       "portal.catering",
       "portal.certificates",
@@ -1088,7 +1672,25 @@ export const ROLE_TEMPLATES = {
       "portal.manuals",
       "portal.hours",
       "portal.aircraft_status",
+      "portal.loadsheet",
+      "portal.performance",
+      "portal.crew",
+      "portal.crew_download",
+      "portal.fleet",
+      "portal.fleet_download",
       "portal.print_without_stamp",
+      "portal.notifications",
+      "portal.dark_mode",
+      "portal.contacts",
+      "portal.airport_directory",
+      "portal.qr_login",
+      "portal.settings",
+      "portal.biometric_login",
+      "portal.voice_ai",
+      "portal.voice_ai_crew",
+      "portal.voice_ai_weather",
+      "portal.voice_ai_ftl",
+      "security.biometric_manage",
       "manuals.view",
       "roster.view",
       "standby.view",
@@ -1096,21 +1698,116 @@ export const ROLE_TEMPLATES = {
       "leave.create",
       "training.view",
       "training.dashboard_view",
+      "training.scope_flight_crew",
+      "training.scope_cabin_crew",
+      "training.scope_custom",
       "settings.view",
       "settings.general_view",
       "settings.appearance_view",
       "settings.sounds_view",
       "alerts.view",
+      "notifications.schedule",
+      "notifications.crew_roster",
+      "notifications.ftl",
+      "notifications.training",
+      "notifications.documents",
+      "ai.view",
+      "ai.system_help",
+      "loadsheet.view",
     ],
   },
 };
 
 /* ═══════════════════════════════════════════════════════════
- * Global Roles storage
+ * Global Roles storage & Automatic Release Sync
  * ═══════════════════════════════════════════════════════════ */
+export const getAllPermissionKeys = () => {
+  const keys = new Set();
+  Object.values(ALL_PERMISSIONS || {}).forEach((group) => {
+    (group?.perms || []).forEach((p) => {
+      if (p?.key) keys.add(String(p.key).trim());
+    });
+  });
+  return Array.from(keys);
+};
+
+// Safe non-privileged legacy alias map (never auto-grants restricted permissions)
+const LEGACY_PERMISSION_ALIASES = {
+  "portal.ground_services_notify": ["notifications.ground_services"],
+};
+
+const _FULL_ADMIN_ROLE_NAMES = new Set([
+  "admin",
+  "superadmin",
+  "super_admin",
+  "super admin",
+  "system_admin",
+  "system admin",
+  "administrator",
+]);
+
+export const syncRolePermissions = (role) => {
+  if (!role || typeof role !== "object") return role;
+  const rawName = String(role.name || role.id || "").trim().toLowerCase();
+  const isFullAdmin = _FULL_ADMIN_ROLE_NAMES.has(rawName);
+  const rawPerms = Array.isArray(role.perms)
+    ? role.perms
+    : typeof role.perms === "string"
+    ? role.perms.split(",").map((s) => s.trim()).filter(Boolean)
+    : [];
+
+  if (isFullAdmin || rawPerms.includes("*")) {
+    const nextPerms = ["*"];
+    const changed =
+      !Array.isArray(role.perms) ||
+      role.perms.length !== 1 ||
+      role.perms[0] !== "*";
+    return changed ? { ...role, perms: nextPerms } : role;
+  }
+
+  const seen = new Set();
+  const nextPerms = [];
+  rawPerms.forEach((p) => {
+    const clean = String(p || "").trim();
+    if (!clean) return;
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      nextPerms.push(clean);
+    }
+    const aliases = LEGACY_PERMISSION_ALIASES[clean];
+    if (aliases) {
+      aliases.forEach((a) => {
+        if (!seen.has(a)) {
+          seen.add(a);
+          nextPerms.push(a);
+        }
+      });
+    }
+  });
+
+  const changed =
+    !Array.isArray(role.perms) ||
+    role.perms.length !== nextPerms.length ||
+    role.perms.some((val, i) => val !== nextPerms[i]);
+
+  return changed ? { ...role, perms: nextPerms } : role;
+};
+
+export const syncRolesList = (roles) => {
+  if (!Array.isArray(roles)) return { roles: [], changed: false };
+  let changed = false;
+  const synced = roles.map((r) => {
+    const next = syncRolePermissions(r);
+    if (next !== r) changed = true;
+    return next;
+  });
+  return { roles: synced, changed };
+};
+
 let _globalRoles = [];
 export const setGlobalRoles = (r) => {
-  _globalRoles = Array.isArray(r) ? r : [];
+  const { roles: synced } = syncRolesList(Array.isArray(r) ? r : []);
+  _globalRoles = synced;
 };
 export const getGlobalRoles = () => _globalRoles;
 
@@ -1168,6 +1865,10 @@ export const getPermissionsWithNamedDashboards = (
     const scopeTagEn =
       d.scope === "main"
         ? "Main"
+        : d.scope === "sales"
+        ? "Sales & Charter"
+        : d.scope === "top_management"
+        ? "Top Management"
         : d.scope === "camo"
         ? "CAMO"
         : d.scope === "training"
@@ -1178,6 +1879,10 @@ export const getPermissionsWithNamedDashboards = (
     const scopeTagAr =
       d.scope === "main"
         ? "الرئيسية"
+        : d.scope === "sales"
+        ? "المبيعات والرحلات العارضة"
+        : d.scope === "top_management"
+        ? "الإدارة العليا"
         : d.scope === "camo"
         ? "CAMO"
         : d.scope === "training"
@@ -1255,17 +1960,118 @@ export const OPS_V3_SCHEMA_MARKER = "ops._v3";
 export const OPS_V4_SCHEMA_MARKER = "portal._ops_v4";
 export const OPS_V5_SCHEMA_MARKER = "ops._v5";
 export const OPS_V6_SCHEMA_MARKER = "ops._v6";
+export const OPS_V7_SCHEMA_MARKER = "ops._v7";
+export const OPS_V8_SCHEMA_MARKER = "ops._v8";
+export const OPS_V9_SCHEMA_MARKER = "ops._v9";
+export const OPS_V10_SCHEMA_MARKER = "ops._v10";
+export const OPS_V11_SCHEMA_MARKER = "ops._v11";
+export const OPS_V12_SCHEMA_MARKER = "ops._v12";
+export const OPS_V13_SCHEMA_MARKER = "ops._v13";
+export const OPS_V14_SCHEMA_MARKER = "ops._v14";
+export const OPS_V15_SCHEMA_MARKER = "ops._v15";
+export const OPS_V16_SCHEMA_MARKER = "ops._v16";
+export const OPS_V17_SCHEMA_MARKER = "ops._v17";
+export const OPS_V18_SCHEMA_MARKER = "ops._v18";
+export const OPS_V19_SCHEMA_MARKER = "ops._v19";
+export const OPS_V20_SCHEMA_MARKER = "ops._v20";
+export const OPS_V21_SCHEMA_MARKER = "ops._v21";
+
+export const NOTIFICATION_DEPARTMENTS = [
+  {
+    id: "schedule",
+    perm: "notifications.schedule",
+    label_ar: "جدول الرحلات والعمليات",
+    label_en: "Schedule & Flight Ops",
+  },
+  {
+    id: "ground_services",
+    perm: "notifications.ground_services",
+    label_ar: "خدمات الطيران والمناولة",
+    label_en: "Flight & Ground Services",
+  },
+  {
+    id: "crew_roster",
+    perm: "notifications.crew_roster",
+    label_ar: "الأطقم والروستر والاحتياطي",
+    label_en: "Crew, Roster & Standby",
+  },
+  {
+    id: "ftl",
+    perm: "notifications.ftl",
+    label_ar: "ساعات وحدود الطيران (FTL)",
+    label_en: "Duty & FTL Limits",
+  },
+  {
+    id: "catering",
+    perm: "notifications.catering",
+    label_ar: "التموين والمخزن الجاف",
+    label_en: "Catering & Dry Store",
+  },
+  {
+    id: "camo_fleet",
+    perm: "notifications.camo_fleet",
+    label_ar: "الأسطول والصلاحية (CAMO / MEL)",
+    label_en: "Fleet, CAMO & MEL",
+  },
+  {
+    id: "training",
+    perm: "notifications.training",
+    label_ar: "التدريب والتأهيل",
+    label_en: "Training & Qualifications",
+  },
+  {
+    id: "documents",
+    perm: "notifications.documents",
+    label_ar: "المستندات والتصاريح والنماذج",
+    label_en: "Documents, Permits & Forms",
+  },
+  {
+    id: "sales",
+    perm: "notifications.sales",
+    label_ar: "المبيعات والرحلات العارضة",
+    label_en: "Sales & Charter",
+  },
+  {
+    id: "top_management",
+    perm: "notifications.top_management",
+    label_ar: "الإدارة العليا والاعتمادات",
+    label_en: "Top Management & Approvals",
+  },
+];
 
 export const PORTAL_DEFAULT_VIEW_PERMS = [
   "portal.schedule",
+  "portal.my_roster",
   "portal.completed_flights",
   "portal.catering",
   "portal.aircraft_status",
+  "portal.loadsheet",
+  "portal.performance",
+  "portal.ground_services",
   "portal.certificates",
   "portal.ftl",
   "portal.manuals",
   "portal.hours",
+  "portal.crew",
+  "portal.crew_download",
+  "portal.fleet",
+  "portal.fleet_download",
   "portal.print_without_stamp",
+  "portal.notifications",
+  "portal.messages",
+  "portal.dark_mode",
+  "portal.contacts",
+  "portal.airport_directory",
+  "portal.qr_login",
+  "portal.settings",
+  "portal.biometric_login",
+  "portal.voice_ai",
+  "portal.voice_ai_crew",
+  "portal.voice_ai_weather",
+  "portal.voice_ai_dispatch",
+  "portal.voice_ai_handling",
+  "portal.voice_ai_ftl",
+  "portal.voice_ai_forms",
 ];
 
 const _parsePerms = (raw) => {
@@ -1296,6 +2102,52 @@ const _DEPRECATED_PERM_KEYS = new Set([
   "schedule.journey_log",
 ]);
 
+export const ACCESS_MARKER_PREFIX = "__access:";
+export const PROFILE_MARKER_PREFIX = "__profile:";
+
+export const USER_ACCESS_MODES = {
+  ROLE_DEFAULT: "role_default",
+  STANDARD_ONLY: "standard_only",
+  PORTAL_ONLY: "portal_only",
+  MOBILE_PORTAL: "mobile_portal",
+  BOTH: "both",
+};
+
+const _VALID_ACCESS_MODES = new Set([
+  USER_ACCESS_MODES.STANDARD_ONLY,
+  USER_ACCESS_MODES.PORTAL_ONLY,
+  USER_ACCESS_MODES.MOBILE_PORTAL,
+  USER_ACCESS_MODES.BOTH,
+]);
+
+export const stripAccessMarkers = (perms) =>
+  _parsePerms(perms).filter(
+    (p) =>
+      typeof p === "string" &&
+      !p.startsWith(ACCESS_MARKER_PREFIX) &&
+      !p.startsWith(PROFILE_MARKER_PREFIX)
+  );
+
+export const getUserAccessMode = (userOrPerms) => {
+  const list = Array.isArray(userOrPerms)
+    ? userOrPerms
+    : _parsePerms(userOrPerms?.perms);
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const p = list[i];
+    if (typeof p === "string" && p.startsWith(ACCESS_MARKER_PREFIX)) {
+      const mode = p.slice(ACCESS_MARKER_PREFIX.length);
+      if (_VALID_ACCESS_MODES.has(mode)) return mode;
+    }
+  }
+  return USER_ACCESS_MODES.ROLE_DEFAULT;
+};
+
+export const setUserAccessModeInPerms = (perms, mode) => {
+  const cleaned = stripAccessMarkers(perms);
+  if (!mode || !_VALID_ACCESS_MODES.has(mode)) return cleaned;
+  return [...cleaned, `${ACCESS_MARKER_PREFIX}${mode}`];
+};
+
 export const stripInternalPermMarkers = (perms) =>
   _parsePerms(perms).filter(
     (p) =>
@@ -1303,11 +2155,13 @@ export const stripInternalPermMarkers = (perms) =>
       !p.startsWith("portal._") &&
       !p.startsWith("quality._") &&
       !p.startsWith("ops._") &&
+      !p.startsWith(ACCESS_MARKER_PREFIX) &&
+      !p.startsWith(PROFILE_MARKER_PREFIX) &&
       !_DEPRECATED_PERM_KEYS.has(p)
   );
 
 export const markPortalSchemaSaved = (perms) => {
-  const list = _parsePerms(perms);
+  const list = stripAccessMarkers(_parsePerms(perms));
   if (list.includes("*")) return ["*"];
   return Array.from(
     new Set([
@@ -1320,6 +2174,21 @@ export const markPortalSchemaSaved = (perms) => {
       OPS_V4_SCHEMA_MARKER,
       OPS_V5_SCHEMA_MARKER,
       OPS_V6_SCHEMA_MARKER,
+      OPS_V7_SCHEMA_MARKER,
+      OPS_V8_SCHEMA_MARKER,
+      OPS_V9_SCHEMA_MARKER,
+      OPS_V10_SCHEMA_MARKER,
+      OPS_V11_SCHEMA_MARKER,
+      OPS_V12_SCHEMA_MARKER,
+      OPS_V13_SCHEMA_MARKER,
+      OPS_V14_SCHEMA_MARKER,
+      OPS_V15_SCHEMA_MARKER,
+      OPS_V16_SCHEMA_MARKER,
+      OPS_V17_SCHEMA_MARKER,
+      OPS_V18_SCHEMA_MARKER,
+      OPS_V19_SCHEMA_MARKER,
+      OPS_V20_SCHEMA_MARKER,
+      OPS_V21_SCHEMA_MARKER,
     ])
   );
 };
@@ -1634,6 +2503,374 @@ export const upgradeLegacyPortalPerms = (rawPerms, roleName = "") => {
     }
   }
 
+  if (!perms.includes(OPS_V7_SCHEMA_MARKER)) {
+    const combinedV7 = new Set([...perms, ...additions]);
+
+    if (
+      roleNorm === "dispatcher" ||
+      roleNorm.includes("manager") ||
+      roleNorm.includes("executive") ||
+      roleNorm === "gm" ||
+      combinedV7.has("users.perms") ||
+      combinedV7.has("settings.edit")
+    ) {
+      additions.push(
+        "top_management.view",
+        "top_management.dashboard_view",
+        "top_management.manage_dashboards",
+        "top_management.approvals_manage",
+        "top_management.directives_manage",
+        "top_management.targets_manage",
+        "portal.top_management"
+      );
+    }
+  }
+
+  if (!perms.includes(OPS_V8_SCHEMA_MARKER)) {
+    const combinedV8 = new Set([...perms, ...additions]);
+    if (
+      combinedV8.has("crew.portal") ||
+      combinedV8.has("portal.schedule") ||
+      combinedV8.has("roster.view") ||
+      ["dispatcher", "captain", "camo", "crewmember", "crew_member"].includes(roleNorm)
+    ) {
+      additions.push("portal.my_roster");
+    }
+  }
+
+  if (!perms.includes(OPS_V9_SCHEMA_MARKER)) {
+    const combinedV9 = new Set([...perms, ...additions]);
+    if (
+      combinedV9.has("fleet.create") ||
+      combinedV9.has("fleet.delete") ||
+      combinedV9.has("camo.edit") ||
+      combinedV9.has("settings.edit") ||
+      roleNorm === "dispatcher" ||
+      roleNorm === "camo"
+    ) {
+      additions.push("settings.fleet_manage", "fleet.edit", "fleet.docs_edit");
+    }
+    if (
+      combinedV9.has("crew.create") ||
+      combinedV9.has("crew.delete") ||
+      combinedV9.has("users.create") ||
+      combinedV9.has("settings.edit") ||
+      roleNorm === "dispatcher"
+    ) {
+      additions.push("settings.crew_manage", "crew.edit");
+    }
+  }
+
+  if (!perms.includes(OPS_V10_SCHEMA_MARKER)) {
+    const combinedV10 = new Set([...perms, ...additions]);
+    if (
+      combinedV10.has("settings.view") ||
+      ["dispatcher", "captain", "camo", "crewmember", "crew_member"].includes(roleNorm)
+    ) {
+      additions.push("ai.view", "ai.system_help");
+    }
+    if (
+      combinedV10.has("settings.edit") ||
+      combinedV10.has("users.perms") ||
+      roleNorm === "dispatcher"
+    ) {
+      additions.push("ai.view", "ai.system_help", "ai.upload_files", "ai.edit_design", "ai.edit_system");
+    }
+  }
+
+  if (!perms.includes(OPS_V11_SCHEMA_MARKER)) {
+    const combinedV11 = new Set([...perms, ...additions]);
+    const hasPortalEnabled =
+      combinedV11.has("crew.portal") ||
+      Array.from(combinedV11).some((k) => k.startsWith("portal.") && !k.startsWith("portal._")) ||
+      ["dispatcher", "captain", "camo", "crewmember", "crew_member"].includes(roleNorm);
+
+    if (hasPortalEnabled) {
+      if (combinedV11.has("crew.view") || combinedV11.has("crew.docs") || combinedV11.has("portal.certificates") || roleNorm === "dispatcher" || roleNorm === "captain") {
+        additions.push("portal.crew", "portal.crew_download");
+      } else {
+        additions.push("portal.crew");
+      }
+      if (combinedV11.has("fleet.view") || combinedV11.has("fleet.docs") || combinedV11.has("portal.aircraft_status") || roleNorm === "dispatcher" || roleNorm === "camo" || roleNorm === "captain") {
+        additions.push("portal.fleet", "portal.fleet_download");
+      } else {
+        additions.push("portal.fleet");
+      }
+    }
+  }
+
+  if (!perms.includes(OPS_V12_SCHEMA_MARKER)) {
+    const combinedV12 = new Set([...perms, ...additions]);
+    const hasExplicitTrainingScope =
+      combinedV12.has("training.view_all") ||
+      combinedV12.has("training.scope_flight_crew") ||
+      combinedV12.has("training.scope_cabin_crew") ||
+      combinedV12.has("training.scope_engineers") ||
+      combinedV12.has("training.scope_custom");
+    if (!hasExplicitTrainingScope && combinedV12.has("training.view")) {
+      if (
+        combinedV12.has("training.edit") ||
+        combinedV12.has("training.manage_dashboards") ||
+        combinedV12.has("users.perms") ||
+        roleNorm === "dispatcher"
+      ) {
+        additions.push(
+          "training.view_all",
+          "training.scope_flight_crew",
+          "training.scope_cabin_crew",
+          "training.scope_engineers",
+          "training.scope_custom",
+          "training.manage_positions"
+        );
+      } else if (roleNorm === "camo" || roleNorm.includes("eng")) {
+        additions.push("training.scope_engineers", "training.scope_custom");
+      } else if (roleNorm === "captain") {
+        additions.push("training.scope_flight_crew", "training.scope_custom");
+      } else {
+        additions.push(
+          "training.scope_flight_crew",
+          "training.scope_cabin_crew",
+          "training.scope_custom"
+        );
+      }
+    }
+  }
+
+  if (!perms.includes(OPS_V13_SCHEMA_MARKER)) {
+    const combinedV13 = new Set([...perms, ...additions]);
+    const hasPortalEnabled =
+      combinedV13.has("crew.portal") ||
+      Array.from(combinedV13).some((k) => k.startsWith("portal.") && !k.startsWith("portal._")) ||
+      ["dispatcher", "captain", "camo", "crewmember", "crew_member"].includes(roleNorm);
+
+    if (hasPortalEnabled) {
+      additions.push("portal.notifications", "portal.dark_mode");
+      if (
+        combinedV13.has("crew.directory") ||
+        combinedV13.has("schedule.phone_directory") ||
+        ["dispatcher", "captain", "camo", "crewmember", "crew_member"].includes(roleNorm)
+      ) {
+        additions.push("portal.contacts");
+      }
+    }
+  }
+
+  if (!perms.includes(OPS_V14_SCHEMA_MARKER)) {
+    const combinedV14 = new Set([...perms, ...additions]);
+    if (
+      combinedV14.has("portal.loadsheet") ||
+      combinedV14.has("loadsheet.view") ||
+      combinedV14.has("crew.portal") ||
+      ["dispatcher", "captain", "crewmember", "crew_member"].includes(roleNorm)
+    ) {
+      additions.push("portal.performance");
+    }
+  }
+
+  if (!perms.includes(OPS_V15_SCHEMA_MARKER)) {
+    const combinedV15 = new Set([...perms, ...additions]);
+    if (
+      combinedV15.has("portal.operations_manage") ||
+      combinedV15.has("schedule.edit") ||
+      roleNorm === "dispatcher"
+    ) {
+      additions.push("portal.ground_services", "portal.ground_services_manage");
+    } else if (
+      combinedV15.has("portal.operations") ||
+      combinedV15.has("schedule.view") ||
+      roleNorm === "captain"
+    ) {
+      additions.push("portal.ground_services");
+    }
+  }
+
+  if (!perms.includes(OPS_V16_SCHEMA_MARKER)) {
+    const combinedV16 = new Set([...perms, ...additions]);
+    if (
+      combinedV16.has("portal.ground_services_manage") ||
+      combinedV16.has("reports.view_all") ||
+      combinedV16.has("schedule.edit") ||
+      roleNorm === "dispatcher"
+    ) {
+      additions.push("portal.ground_services_manager");
+    }
+  }
+
+  if (!perms.includes(OPS_V17_SCHEMA_MARKER)) {
+    const combinedV17 = new Set([...perms, ...additions]);
+    if (
+      combinedV17.has("portal.ground_services_manager") ||
+      combinedV17.has("portal.ground_services_manage") ||
+      roleNorm === "dispatcher"
+    ) {
+      additions.push("portal.ground_services_notify");
+    }
+  }
+
+  if (!perms.includes(OPS_V18_SCHEMA_MARKER)) {
+    const combinedV18 = new Set([...perms, ...additions]);
+    if (
+      combinedV18.has("schedule.view") ||
+      combinedV18.has("portal.schedule") ||
+      combinedV18.has("portal.schedule_view_all") ||
+      roleNorm === "dispatcher" ||
+      roleNorm === "captain"
+    ) {
+      additions.push("notifications.schedule");
+    }
+    if (
+      combinedV18.has("portal.ground_services_notify") ||
+      combinedV18.has("portal.ground_services_manager") ||
+      combinedV18.has("portal.ground_services_manage") ||
+      roleNorm === "dispatcher"
+    ) {
+      additions.push("notifications.ground_services");
+    }
+    if (
+      combinedV18.has("crew.view") ||
+      combinedV18.has("roster.view") ||
+      combinedV18.has("portal.my_roster") ||
+      roleNorm === "dispatcher" ||
+      roleNorm === "captain"
+    ) {
+      additions.push("notifications.crew_roster");
+    }
+    if (combinedV18.has("ftl.view") || combinedV18.has("portal.ftl")) {
+      additions.push("notifications.ftl");
+    }
+    if (combinedV18.has("catering.view") || combinedV18.has("portal.catering")) {
+      additions.push("notifications.catering");
+    }
+    if (
+      combinedV18.has("camo.view") ||
+      combinedV18.has("fleet.view") ||
+      combinedV18.has("portal.aircraft_status") ||
+      roleNorm === "camo"
+    ) {
+      additions.push("notifications.camo_fleet");
+    }
+    if (combinedV18.has("training.view")) {
+      additions.push("notifications.training");
+    }
+    if (
+      combinedV18.has("documents.view") ||
+      combinedV18.has("permits.view") ||
+      combinedV18.has("forms.view") ||
+      combinedV18.has("crew.docs")
+    ) {
+      additions.push("notifications.documents");
+    }
+    if (combinedV18.has("sales.view") || roleNorm === "dispatcher") {
+      additions.push("notifications.sales");
+    }
+    if (
+      combinedV18.has("top_management.view") ||
+      combinedV18.has("portal.top_management") ||
+      roleNorm === "dispatcher"
+    ) {
+      additions.push("notifications.top_management");
+    }
+  }
+
+  if (!perms.includes(OPS_V19_SCHEMA_MARKER)) {
+    const combinedV19 = new Set([...perms, ...additions]);
+    if (
+      combinedV19.has("schedule.view") ||
+      combinedV19.has("schedule.edit") ||
+      roleNorm === "dispatcher" ||
+      roleNorm === "captain"
+    ) {
+      additions.push("schedule.whatsapp_schedule");
+    }
+    if (
+      combinedV19.has("portal.operations") ||
+      combinedV19.has("portal.operations_manage") ||
+      combinedV19.has("schedule.edit") ||
+      roleNorm === "dispatcher" ||
+      roleNorm === "captain"
+    ) {
+      additions.push("portal.whatsapp_schedule");
+    }
+    const hasPortalEnabled =
+      combinedV19.has("crew.portal") ||
+      Array.from(combinedV19).some((k) => k.startsWith("portal.") && !k.startsWith("portal._")) ||
+      ["dispatcher", "captain", "camo", "crewmember", "crew_member"].includes(roleNorm);
+    if (hasPortalEnabled) {
+      additions.push(
+        "portal.airport_directory",
+        "portal.qr_login",
+        "portal.settings",
+        "portal.biometric_login",
+        "security.biometric_manage"
+      );
+    }
+  }
+
+  if (!perms.includes(OPS_V20_SCHEMA_MARKER)) {
+    const combinedV20 = new Set([...perms, ...additions]);
+    // Global audio alerts enabled for all active roles
+    additions.push("settings.sounds_view", "settings.sounds_global", "alerts.view");
+    if (
+      combinedV20.has("schedule.view") ||
+      combinedV20.has("schedule.edit") ||
+      roleNorm === "dispatcher" ||
+      roleNorm === "captain"
+    ) {
+      additions.push("schedule.simulate_2d");
+    }
+    if (
+      combinedV20.has("portal.ground_services_manager") ||
+      combinedV20.has("portal.ground_services_manage") ||
+      roleNorm === "dispatcher"
+    ) {
+      additions.push("portal.ground_services_history");
+    }
+    if (roleNorm === "dispatcher") {
+      additions.push("notifications.all");
+    }
+  }
+
+  if (!perms.includes(OPS_V21_SCHEMA_MARKER)) {
+    const combinedV21 = new Set([...perms, ...additions]);
+    const hasPortal = Array.from(combinedV21).some(
+      (k) => k.startsWith("portal.") && !k.startsWith("portal._")
+    );
+    if (hasPortal) {
+      additions.push("portal.voice_ai", "portal.voice_ai_weather");
+      if (
+        combinedV21.has("portal.schedule") ||
+        combinedV21.has("portal.my_roster") ||
+        ["crewmember", "crew_member", "captain", "dispatcher"].includes(roleNorm)
+      ) {
+        additions.push("portal.voice_ai_crew");
+      }
+      if (
+        combinedV21.has("portal.ftl") ||
+        ["crewmember", "crew_member", "captain", "dispatcher"].includes(roleNorm)
+      ) {
+        additions.push("portal.voice_ai_ftl");
+      }
+      if (
+        combinedV21.has("portal.ground_services") ||
+        combinedV21.has("portal.ground_services_manage") ||
+        combinedV21.has("portal.ground_services_manager") ||
+        roleNorm === "dispatcher"
+      ) {
+        additions.push("portal.voice_ai_handling");
+      }
+      if (
+        combinedV21.has("portal.flight_forms") ||
+        combinedV21.has("portal.flight_forms_download") ||
+        ["captain", "dispatcher"].includes(roleNorm)
+      ) {
+        additions.push("portal.voice_ai_forms");
+      }
+      if (roleNorm === "dispatcher") {
+        additions.push("portal.voice_ai_dispatch");
+      }
+    }
+  }
+
   return Array.from(new Set([...perms, ...additions]));
 };
 
@@ -1666,12 +2903,20 @@ const _BASIC_PERMS = [
   "leave.view",
   "training.view",
   "training.dashboard_view",
+  "training.scope_flight_crew",
+  "training.scope_cabin_crew",
+  "training.scope_custom",
   "standby.view",
   "manuals.view",
   "charts.view",
   "tracking.view",
   "settings.view",
   "alerts.view",
+  "notifications.schedule",
+  "notifications.crew_roster",
+  "notifications.ftl",
+  "notifications.training",
+  "notifications.documents",
   "users.view",
   "crew.portal",
   "schedule.phone_directory",
@@ -1679,6 +2924,10 @@ const _BASIC_PERMS = [
   "settings.general_view",
   "settings.appearance_view",
   "settings.sounds_view",
+  "settings.sounds_global",
+  "schedule.simulate_2d",
+  "ai.view",
+  "ai.system_help",
   // ⭐ v6.0
   "camo.view",
   "camo.dashboard_view",
@@ -1687,6 +2936,7 @@ const _BASIC_PERMS = [
   "forms.view",
   "catering.view",
   "portal.schedule",
+  "portal.my_roster",
   "portal.completed_flights",
   "portal.catering",
   "portal.certificates",
@@ -1694,6 +2944,22 @@ const _BASIC_PERMS = [
   "portal.manuals",
   "portal.hours",
   "portal.aircraft_status",
+  "portal.loadsheet",
+  "portal.performance",
+  "portal.crew",
+  "portal.crew_download",
+  "portal.fleet",
+  "portal.fleet_download",
+  "portal.notifications",
+  "portal.dark_mode",
+  "portal.contacts",
+  "portal.airport_directory",
+  "portal.qr_login",
+  "portal.settings",
+  "portal.biometric_login",
+  "security.biometric_manage",
+  "schedule.whatsapp_schedule",
+  "portal.whatsapp_schedule",
 ];
 
 const _findRole = (user) => {
@@ -1723,10 +2989,22 @@ const _findTemplate = (user) => {
 export const can = (user, perm) => {
   if (!user || !perm) return false;
 
+  const accessMode = getUserAccessMode(user);
+  if (perm === "crew.portal") {
+    if (accessMode === USER_ACCESS_MODES.STANDARD_ONLY) return false;
+    if (
+      accessMode === USER_ACCESS_MODES.PORTAL_ONLY ||
+      accessMode === USER_ACCESS_MODES.MOBILE_PORTAL ||
+      accessMode === USER_ACCESS_MODES.BOTH
+    ) {
+      return true;
+    }
+  }
+
   const roleLower = _normalizeRole(user.role);
 
-  /* 1) صلاحيات مخصصة صريحة على المستخدم */
-  const rawUserPerms = _parsePerms(user.perms);
+  /* 1) صلاحيات مخصصة صريحة على المستخدم (مع تجاهل علامات نمط الواجهة) */
+  const rawUserPerms = stripAccessMarkers(_parsePerms(user.perms));
   if (rawUserPerms.length > 0) {
     if (rawUserPerms.includes("*")) return true;
     const effectiveUserPerms = upgradeLegacyPortalPerms(
@@ -1778,7 +3056,7 @@ export const getUserPermissions = (user) => {
   if (!user) return [];
   const roleLower = _normalizeRole(user.role);
   if (_ADMIN_ALIASES.includes(roleLower)) return ["*"];
-  const userPerms = _parsePerms(user.perms);
+  const userPerms = stripAccessMarkers(_parsePerms(user.perms));
   if (userPerms.length > 0) {
     return stripInternalPermMarkers(
       upgradeLegacyPortalPerms(userPerms, user.role)
@@ -1799,7 +3077,7 @@ export const countPermissions = (user) => {
   if (!user) return 0;
   const roleLower = _normalizeRole(user.role);
   if (_ADMIN_ALIASES.includes(roleLower)) return TOTAL_PERMS_COUNT;
-  const userPerms = _parsePerms(user.perms);
+  const userPerms = stripAccessMarkers(_parsePerms(user.perms));
   if (userPerms.length > 0) {
     if (userPerms.includes("*")) return TOTAL_PERMS_COUNT;
     return stripInternalPermMarkers(
@@ -1972,3 +3250,172 @@ export const groupPermissions = () => {
     perms: group.perms,
   }));
 };
+
+/* ═══════════════════════════════════════════════════════════
+ * ORGANIZED PERMISSION DOMAINS (التصنيف الموحد للصلاحيات)
+ * ═══════════════════════════════════════════════════════════ */
+export const PERMISSION_DOMAINS = [
+  {
+    id: "command_exec",
+    label_ar: "القيادة واللوحات والمبيعات",
+    label_en: "Executive, Dashboards & Sales",
+    desc_ar: "لوحات التحكم، الإدارة العليا والمدير العام، الجودة، المبيعات والرحلات العارضة",
+    desc_en: "Dashboards, Top Management / GM, Quality Management, Sales & Charter",
+    color: "indigo",
+    groups: ["dashboard", "top_management", "sales", "quality", "named_dashboards"],
+  },
+  {
+    id: "flight_ops",
+    label_ar: "العمليات والجدول والتصاريح",
+    label_en: "Flight Ops, Schedule & Dispatch",
+    desc_ar: "جدول الرحلات، ساعات الطيران FTL، التتبع، التصاريح، النماذج، التموين، والأدلة",
+    desc_en: "Flight Schedule, FTL, Tracking, Permits, Operational Forms, Catering & Manuals",
+    color: "sky",
+    groups: ["schedule", "ftl", "tracking", "permits", "forms", "catering", "manuals"],
+  },
+  {
+    id: "fleet_camo",
+    label_ar: "الأسطول والصلاحية والوثائق",
+    label_en: "Fleet, CAMO & Documents",
+    desc_ar: "سجل الطائرات والوثائق، إدارة الصلاحية CAMO/MEL، ومركز المستندات والامتثال",
+    desc_en: "Fleet registry & docs, CAMO/MEL airworthiness, and Central Documents Hub",
+    color: "purple",
+    groups: ["fleet", "camo", "documents"],
+  },
+  {
+    id: "crew_roster",
+    label_ar: "الأطقم والروستر وبوابة الطاقم",
+    label_en: "Crew, Roster, Training & Portal",
+    desc_ar: "إدارة الطاقم، أيقونات وصلاحيات بوابة الطاقم، الروستر الموحد، الاحتياطي، الإجازات والتدريب",
+    desc_en: "Crew profiles, Crew Portal icons, Unified Roster Groups, Standby, Leave & Training",
+    color: "emerald",
+    groups: ["crew", "portal", "roster", "roster_groups", "standby", "leave", "training"],
+  },
+  {
+    id: "reports_comms",
+    label_ar: "التقارير والتنبيهات والإشعارات والاتصالات",
+    label_en: "Reports, Alerts, Notifications & Comms",
+    desc_ar: "التقارير المطبوعة والمصدّرة، الرسوم البيانية، التنبيهات، إشعارات كل قسم، واتساب والبريد الإلكتروني",
+    desc_en: "Printed/exported reports, Charts, Alerts, Per-Department Notifications, WhatsApp & Email",
+    color: "amber",
+    groups: ["reports", "charts", "alerts", "notifications", "whatsapp", "email"],
+  },
+  {
+    id: "admin_security",
+    label_ar: "المستخدمون والأمان والإعدادات",
+    label_en: "Users, Security & Settings",
+    desc_ar: "حسابات المستخدمين والأدوار، سجل الدخول والتدقيق، وإعدادات المنظومة والمظهر",
+    desc_en: "Users, Roles, Login & Audit History, System Settings, and AI Assistant permissions",
+    color: "rose",
+    groups: ["users", "security", "settings", "ai"],
+  },
+];
+
+export const getPermissionDomainForGroup = (groupKey) => {
+  return (
+    PERMISSION_DOMAINS.find((d) => d.groups.includes(groupKey)) ||
+    PERMISSION_DOMAINS[PERMISSION_DOMAINS.length - 1]
+  );
+};
+
+export function isReadPermissionKey(permKey) {
+  const k = String(permKey || "");
+  return (
+    k.endsWith(".view") ||
+    k.endsWith("_view") ||
+    k.endsWith(".docs") ||
+    k.endsWith("_download") ||
+    k.endsWith(".download") ||
+    k.endsWith(".card") ||
+    k.endsWith(".audit") ||
+    k.endsWith(".history") ||
+    k.endsWith(".login_history") ||
+    k.endsWith(".audit_log") ||
+    (k.startsWith("portal.") &&
+      !k.endsWith("_edit") &&
+      !k.endsWith("_manage") &&
+      k !== "portal.journey_log" &&
+      k !== "portal.whatsapp_schedule" &&
+      k !== "portal.biometric_login" &&
+      k !== "portal.print_with_stamp") ||
+    k === "ai.system_help" ||
+    k === "crew.portal" ||
+    k === "crew.directory" ||
+    k === "schedule.phone_directory" ||
+    k === "schedule.trip_history" ||
+    k === "documents.view_all_depts" ||
+    k === "roster.view_all_groups" ||
+    k === "reports.view_all" ||
+    k === "sales.empty_legs" ||
+    k === "portal.top_management" ||
+    k === "settings.view_stamp" ||
+    k.startsWith("notifications.")
+  );
+}
+
+export function resolveNotificationDepartment(itemOrMeta) {
+  if (!itemOrMeta) return "schedule";
+  const explicit = String(itemOrMeta.department || itemOrMeta.dept || "").trim().toLowerCase();
+  if (NOTIFICATION_DEPARTMENTS.some((d) => d.id === explicit)) return explicit;
+
+  const cat = String(itemOrMeta.category || "").trim().toLowerCase();
+  const type = String(itemOrMeta.type || "").trim().toUpperCase();
+  const action = String(itemOrMeta.action || itemOrMeta.meta?.action || "").trim().toLowerCase();
+  const source = String(itemOrMeta.source || "").trim().toLowerCase();
+  const text = `${itemOrMeta.title || ""} ${itemOrMeta.body || ""} ${itemOrMeta.message || ""} ${itemOrMeta.messageEn || ""} ${itemOrMeta.messageAr || ""}`.toLowerCase();
+
+  if (cat === "ground_services" || text.includes("ground service") || text.includes("ground handling") || text.includes("خدمات الطيران") || text.includes("مناولة")) {
+    return "ground_services";
+  }
+  if (action === "duty" || cat === "ftl" || /\bftl\b|\bfdp\b|حدود الطيران|ساعات الخدمة/.test(text)) {
+    return "ftl";
+  }
+  if (cat === "catering" || text.includes("catering") || text.includes("dry store") || text.includes("تموين")) {
+    return "catering";
+  }
+  if (source === "aircraft" || cat === "camo" || cat === "fleet" || /\bcamo\b|\bmel\b|airworthiness|صلاحية الطائرة|طائرة/.test(text)) {
+    return "camo_fleet";
+  }
+  if (cat === "training" || text.includes("training") || text.includes("تدريب")) {
+    return "training";
+  }
+  if (cat === "sales" || text.includes("charter") || text.includes("quote") || text.includes("مبيعات")) {
+    return "sales";
+  }
+  if (cat === "top_management" || text.includes("directive") || text.includes("approval") || text.includes("الإدارة العليا") || text.includes("المدير العام")) {
+    return "top_management";
+  }
+  if (cat === "documents" || text.includes("document") || text.includes("permit") || text.includes("وثيقة") || text.includes("تصريح") || text.includes("مستند")) {
+    return "documents";
+  }
+  if (cat === "crew" || text.includes("roster") || text.includes("standby") || text.includes("leave") || text.includes("qualified aircraft") || text.includes("الروستر") || text.includes("الاحتياط") || text.includes("طاقم")) {
+    return "crew_roster";
+  }
+  if (type === "FLIGHT_ASSIGNED" || type === "FLIGHT_UPDATED" || cat === "flight" || itemOrMeta.flightNo) {
+    return "schedule";
+  }
+  return "schedule";
+}
+
+export function canReceiveDepartmentNotification(user, departmentOrItem) {
+  if (!user) return true;
+  const roleLower = _normalizeRole(user.role);
+  if (_ADMIN_ALIASES.includes(roleLower)) return true;
+  if (can(user, "notifications.all")) return true;
+
+  const dept = typeof departmentOrItem === "string"
+    ? resolveNotificationDepartment({ department: departmentOrItem })
+    : resolveNotificationDepartment(departmentOrItem);
+
+  if (dept === "ground_services") {
+    return Boolean(
+      can(user, "notifications.ground_services") ||
+      can(user, "portal.ground_services_notify")
+    );
+  }
+  const found = NOTIFICATION_DEPARTMENTS.find((d) => d.id === dept);
+  if (!found) return true;
+  return Boolean(can(user, found.perm));
+}
+
+

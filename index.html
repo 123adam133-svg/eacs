@@ -59,6 +59,30 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      (function() {
+        try {
+          var isDevHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname.indexOf('ais-dev-') === 0;
+          if (isDevHost && 'serviceWorker' in navigator && navigator.serviceWorker.controller) {
+            var flagKey = 'aeroops_dev_sw_purged_v9';
+            navigator.serviceWorker.getRegistrations().then(function(regs) {
+              return Promise.all(regs.map(function(r) { return r.unregister(); }));
+            }).then(function() {
+              if ('caches' in window) {
+                return caches.keys().then(function(keys) {
+                  return Promise.all(keys.map(function(k) { return caches.delete(k); }));
+                });
+              }
+            }).finally(function() {
+              if (!sessionStorage.getItem(flagKey)) {
+                sessionStorage.setItem(flagKey, '1');
+                location.reload();
+              }
+            });
+          }
+        } catch (e) {}
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

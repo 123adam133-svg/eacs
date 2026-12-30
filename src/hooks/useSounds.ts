@@ -13,7 +13,7 @@ export function useSounds() {
   );
   const [soundsVolume, setSoundsVolume] = useLocalStorage<number>(
     "aeroops.soundsVolume",
-    0.5
+    0.7
   );
   const [alertSoundsEnabled, setAlertSoundsEnabled] = useLocalStorage<boolean>(
     "aeroops.alertSoundsEnabled",
@@ -31,6 +31,23 @@ export function useSounds() {
   useEffect(() => {
     setAlertSoundsEnabledModule(alertSoundsEnabled);
   }, [alertSoundsEnabled]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const onSettingsChanged = (ev: Event) => {
+      const cfg = (ev as CustomEvent)?.detail;
+      if (!cfg || typeof cfg !== "object") return;
+      if ("systemSounds" in cfg) setSoundsEnabled(Boolean(cfg.systemSounds));
+      if ("alertSounds" in cfg) setAlertSoundsEnabled(Boolean(cfg.alertSounds));
+      if ("volume" in cfg && typeof cfg.volume === "number") {
+        setSoundsVolume(cfg.volume);
+      }
+    };
+    window.addEventListener("aeroops:notifications-settings-changed", onSettingsChanged);
+    return () => {
+      window.removeEventListener("aeroops:notifications-settings-changed", onSettingsChanged);
+    };
+  }, [setSoundsEnabled, setAlertSoundsEnabled, setSoundsVolume]);
 
   return {
     soundsEnabled,

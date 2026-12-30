@@ -4,7 +4,7 @@
  * Renders PDF documents onto HTML5 Canvas elements using pdfjs-dist.
  * Bypasses Chrome iframe restrictions ("This page has been blocked by Chrome")
  * and works safely inside embedded preview modals, iframes, and mobile browsers.
- * Safe against ArrayBuffer detachment & render cancellations.
+ * Safe against ArrayBuffer detachment, Drive redirects, & non-PDF payloads.
  * ═══════════════════════════════════════════════════════════ */
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
@@ -20,87 +20,279 @@ import {
   Maximize2,
   Minimize2,
 } from "lucide-react";
+import { toPreviewFileUrl, extractDriveFileId } from "../../api";
 
 if (typeof window !== "undefined") {
   pdfjsLib.GlobalWorkerOptions.workerSrc = "/api/pdfjs/pdf.worker.min.mjs";
 }
 
+const PDFJS_OPTIONS = {
+  cMapUrl: "/api/pdfjs/cmaps/",
+  cMapPacked: true,
+  standardFontDataUrl: "/api/pdfjs/standard_fonts/",
+};
+
 /**
- * Normalizes input source into a format pdfjsLib can load.
- * Deep-clones ArrayBuffers so worker transfer never detaches the caller's array.
+ * Searches the first 2048 bytes for the `%PDF-` signature (`0x25 0x50 0x44 0x46 0x2D`).
+ * Returns byte index if found, otherwise -1.
  */
-async function loadPdfDocument(source) {
+function findPdfMagicOffset(bytes) {
+  if (!bytes || bytes.byteLength < 5) return -1;
+  const limit = Math.min(bytes.byteLength - 4, 2048);
+  for (let i = 0; i < limit; i++) {
+    if (
+      bytes[i] === 0x25 &&
+      bytes[i + 1] === 0x50 &&
+      bytes[i + 2] === 0x44 &&
+      bytes[i + 3] === 0x46 &&
+      bytes[i + 4] === 0x2d
+    ) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Inspects non-PDF byte payloads (images, HTML, Drive interstitials, JSON errors)
+ * so the viewer can render images/HTML natively or show an actionable message.
+ */
+function detectNonPdfPayload(bytes, contentType = "") {
+  if (!bytes || bytes.byteLength === 0) {
+    return { kind: "empty" };
+  }
+
+  const ct = String(contentType || "").toLowerCase();
+
+  // Image magic numbers (PNG, JPEG, GIF, WEBP)
+  if (
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return { kind: "image", mime: "image/png" };
+  }
+  if (
+    bytes.byteLength >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  ) {
+    return { kind: "image", mime: "image/jpeg" };
+  }
+  if (
+    bytes.byteLength >= 4 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38
+  ) {
+    return { kind: "image", mime: "image/gif" };
+  }
+  if (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return { kind: "image", mime: "image/webp" };
+  }
+  if (ct.startsWith("image/")) {
+    return { kind: "image", mime: ct.split(";")[0].trim() };
+  }
+
+  let headText = "";
+  try {
+    headText = new TextDecoder("utf-8", { fatal: false })
+      .decode(bytes.subarray(0, Math.min(bytes.byteLength, 1536)))
+      .trim()
+      .toLowerCase();
+  } catch {}
+
+  if (headText.startsWith("<svg") || (headText.startsWith("<?xml") && headText.includes("<svg"))) {
+    return { kind: "image", mime: "image/svg+xml" };
+  }
+
+  if (headText.startsWith("{")) {
+    try {
+      const fullJson = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+      const parsed = JSON.parse(fullJson);
+      if (parsed && (parsed.error || parsed.ok === false || parsed.message)) {
+        return {
+          kind: "json_error",
+          message: parsed.error || parsed.message || "تعذر تحميل المستند من الخادم",
+        };
+      }
+    } catch {}
+  }
+
+  if (
+    ct.includes("text/html") ||
+    headText.startsWith("<!doctype html") ||
+    headText.startsWith("<html") ||
+    headText.startsWith("<head") ||
+    headText.startsWith("<body") ||
+    headText.startsWith("<div") ||
+    headText.startsWith("<table")
+  ) {
+    if (
+      headText.includes("accounts.google.com") ||
+      headText.includes("virus scan warning") ||
+      headText.includes("google drive - quota") ||
+      headText.includes("servicelogin") ||
+      headText.includes("drive.google.com/file")
+    ) {
+      return { kind: "drive_interstitial" };
+    }
+    const html = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+    return { kind: "html", html };
+  }
+
+  return { kind: "unknown" };
+}
+
+function decodeBase64ToUint8Array(base64Str) {
+  const cleaned = String(base64Str || "")
+    .replace(/\s+/g, "")
+    .replace(/-/g, "+")
+    .replace(/_/g, "/");
+  const binaryStr = atob(cleaned);
+  const bytes = new Uint8Array(binaryStr.length);
+  for (let i = 0; i < binaryStr.length; i++) {
+    bytes[i] = binaryStr.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/**
+ * Resolves any source (Uint8Array, ArrayBuffer, Blob, Data URL, Blob URL, Drive URL, HTTP URL)
+ * into a validated PDF document or an image/HTML fallback view.
+ */
+async function loadViewerContent(source, fileName = "") {
   if (!source) throw new Error("لا يوجد ملف PDF للعرض");
 
-  // Uint8Array or ArrayBuffer
+  let rawBytes = null;
+  let contentType = "";
+
+  // 1. Uint8Array or ArrayBuffer
   if (source instanceof Uint8Array || source instanceof ArrayBuffer) {
     const srcBytes = source instanceof Uint8Array ? source : new Uint8Array(source);
     if (srcBytes.byteLength === 0 || srcBytes.buffer?.detached) {
       throw new Error("بيانات المستند غير متاحة (Buffer detached) — يرجى إعادة تحديث المعاينة");
     }
-    // Deep clone into a new ArrayBuffer so worker postMessage transfer won't detach caller's buffer
-    const clonedData = new Uint8Array(srcBytes.byteLength);
-    clonedData.set(srcBytes);
-
-    return pdfjsLib.getDocument({
-      data: clonedData,
-      cMapUrl: "/api/pdfjs/cmaps/",
-      cMapPacked: true,
-      standardFontDataUrl: "/api/pdfjs/standard_fonts/",
-    }).promise;
+    rawBytes = new Uint8Array(srcBytes.byteLength);
+    rawBytes.set(srcBytes);
   }
-
-  // Blob
-  if (source instanceof Blob) {
-    const buffer = await source.arrayBuffer();
-    return pdfjsLib.getDocument({
-      data: new Uint8Array(buffer),
-      cMapUrl: "/api/pdfjs/cmaps/",
-      cMapPacked: true,
-      standardFontDataUrl: "/api/pdfjs/standard_fonts/",
-    }).promise;
+  // 2. Blob
+  else if (source instanceof Blob) {
+    contentType = source.type || "";
+    rawBytes = new Uint8Array(await source.arrayBuffer());
   }
-
-  // Data URL or String URL
-  if (typeof source === "string") {
+  // 3. String (Data URL, Blob URL, Google Drive URL, or HTTP/API URL)
+  else if (typeof source === "string") {
     const trimmed = source.trim();
+    if (!trimmed) throw new Error("لا يوجد ملف PDF للعرض");
+    if (trimmed.includes("[Data URL")) {
+      throw new Error("هذا الملف غير مخزن بشكل كامل — يرجى إعادة رفعه وحفظه في Google Drive");
+    }
 
-    // Data URL (data:application/pdf;base64,...)
     if (trimmed.startsWith("data:")) {
-      const base64Parts = trimmed.split(",");
-      const base64Str = base64Parts[1] || base64Parts[0];
-      const binaryStr = atob(base64Str);
-      const bytes = new Uint8Array(binaryStr.length);
-      for (let i = 0; i < binaryStr.length; i++) {
-        bytes[i] = binaryStr.charCodeAt(i);
+      const commaIdx = trimmed.indexOf(",");
+      const meta = commaIdx >= 0 ? trimmed.slice(0, commaIdx) : "";
+      const payload = commaIdx >= 0 ? trimmed.slice(commaIdx + 1) : trimmed;
+      contentType = meta.replace(/^data:/i, "").split(";")[0].trim();
+      if (meta.toLowerCase().includes(";base64")) {
+        rawBytes = decodeBase64ToUint8Array(payload);
+      } else {
+        let decoded = payload;
+        try {
+          decoded = decodeURIComponent(payload);
+        } catch {}
+        rawBytes = new TextEncoder().encode(decoded);
       }
-      return pdfjsLib.getDocument({
-        data: bytes,
-        cMapUrl: "/api/pdfjs/cmaps/",
-        cMapPacked: true,
-        standardFontDataUrl: "/api/pdfjs/standard_fonts/",
-      }).promise;
-    }
+    } else {
+      const normalizedUrl = toPreviewFileUrl(trimmed, fileName) || trimmed;
+      if (
+        normalizedUrl.startsWith("blob:") ||
+        normalizedUrl.startsWith("http") ||
+        normalizedUrl.startsWith("/")
+      ) {
+        const res = await fetch(normalizedUrl);
+        if (!res.ok) throw new Error(`تعذر تحميل الملف (رمز الاستجابة ${res.status})`);
+        contentType = res.headers.get("content-type") || "";
+        rawBytes = new Uint8Array(await res.arrayBuffer());
 
-    // Blob URL or regular HTTP URL
-    if (trimmed.startsWith("blob:") || trimmed.startsWith("http") || trimmed.startsWith("/")) {
-      const res = await fetch(trimmed);
-      if (!res.ok) throw new Error(`تعذر تحميل الملف (رمز الاستجابة ${res.status})`);
-      const buffer = await res.arrayBuffer();
-      return pdfjsLib.getDocument({
-        data: new Uint8Array(buffer),
-        cMapUrl: "/api/pdfjs/cmaps/",
-        cMapPacked: true,
-        standardFontDataUrl: "/api/pdfjs/standard_fonts/",
-      }).promise;
+        // Fallback for Google Drive links if proxy didn't return PDF bytes
+        const driveId = extractDriveFileId(trimmed) || extractDriveFileId(normalizedUrl);
+        if (driveId && findPdfMagicOffset(rawBytes) < 0) {
+          const payloadKind = detectNonPdfPayload(rawBytes, contentType).kind;
+          if (payloadKind === "drive_interstitial" || payloadKind === "unknown" || payloadKind === "empty") {
+            try {
+              const gRes = await fetch(`/api/gsheet?action=getPDF&fileId=${encodeURIComponent(driveId)}`);
+              if (gRes.ok) {
+                const gJson = await gRes.json();
+                if (gJson?.ok && gJson?.base64) {
+                  const gBytes = decodeBase64ToUint8Array(gJson.base64);
+                  if (gBytes.byteLength > 0) {
+                    rawBytes = gBytes;
+                    contentType = gJson.mimeType || contentType;
+                  }
+                }
+              }
+            } catch {}
+          }
+        }
+      } else {
+        throw new Error("صيغة مصدر PDF غير مدعومة");
+      }
     }
+  } else {
+    throw new Error("صيغة مصدر PDF غير مدعومة");
   }
 
-  throw new Error("صيغة مصدر PDF غير مدعومة");
+  // Validate `%PDF-` signature (and trim accidental leading BOM/whitespace if present)
+  const pdfOffset = findPdfMagicOffset(rawBytes);
+  if (pdfOffset >= 0) {
+    const cleanBytes = pdfOffset === 0 ? rawBytes : rawBytes.slice(pdfOffset);
+    const doc = await pdfjsLib.getDocument({
+      data: cleanBytes,
+      ...PDFJS_OPTIONS,
+    }).promise;
+    return { kind: "pdf", doc };
+  }
+
+  // Not a PDF — inspect whether it's an image, HTML document, or error payload
+  const detected = detectNonPdfPayload(rawBytes, contentType);
+  if (detected.kind === "image") {
+    const objectUrl = URL.createObjectURL(new Blob([rawBytes], { type: detected.mime }));
+    return { kind: "image", objectUrl };
+  }
+  if (detected.kind === "html") {
+    return { kind: "html", html: detected.html };
+  }
+  if (detected.kind === "drive_interstitial") {
+    throw new Error("تعذر قراءة الملف من Google Drive — يرجى التأكد من مشاركة الملف أو إعادة رفعه");
+  }
+  if (detected.kind === "json_error") {
+    throw new Error(detected.message);
+  }
+  if (detected.kind === "empty") {
+    throw new Error("الملف فارغ — يرجى إعادة رفع المستند");
+  }
+
+  throw new Error("صيغة الملف غير صالحة كملف PDF");
 }
 
 export function PdfCanvasViewer({
   pdfData,
+  blobUrl,
   title = "PDF Document",
   fileName = "document.pdf",
   className = "",
@@ -110,9 +302,13 @@ export function PdfCanvasViewer({
   onDownload = null,
   maxHeight = "100%",
 }) {
+  const effectiveSource = pdfData ?? blobUrl;
+
   const [pdfDoc, setPdfDoc] = useState(null);
+  const [fallbackImageUrl, setFallbackImageUrl] = useState("");
+  const [fallbackHtml, setFallbackHtml] = useState("");
   const [numPages, setNumPages] = useState(0);
-  const [scale, setScale] = useState(1.15);
+  const [scale, setScale] = useState(1.45);
   const [rotation, setRotation] = useState(0);
   const [pageBaseSize, setPageBaseSize] = useState({ width: 595, height: 842 });
   const [loading, setLoading] = useState(true);
@@ -120,17 +316,50 @@ export function PdfCanvasViewer({
 
   const containerRef = useRef(null);
 
-  // Load PDF document from source with cancellation support
+  // Load PDF or fallback view with cancellation support
   const loadPdf = useCallback(async (cancelledRef) => {
-    if (!pdfData) return;
+    if (!effectiveSource) return;
     setLoading(true);
     setError("");
+    setFallbackHtml("");
+    setFallbackImageUrl((prev) => {
+      if (prev && prev.startsWith("blob:")) {
+        try { URL.revokeObjectURL(prev); } catch {}
+      }
+      return "";
+    });
     try {
-      const doc = await loadPdfDocument(pdfData);
+      const loaded = await loadViewerContent(effectiveSource, fileName);
       if (cancelledRef.current) {
-        try { doc.destroy(); } catch {}
+        if (loaded.kind === "pdf") {
+          try { loaded.doc.destroy(); } catch {}
+        } else if (loaded.kind === "image" && loaded.objectUrl?.startsWith("blob:")) {
+          try { URL.revokeObjectURL(loaded.objectUrl); } catch {}
+        }
         return;
       }
+
+      if (loaded.kind === "image") {
+        setPdfDoc((prev) => {
+          if (prev) try { prev.destroy(); } catch {}
+          return null;
+        });
+        setNumPages(0);
+        setFallbackImageUrl(loaded.objectUrl);
+        return;
+      }
+
+      if (loaded.kind === "html") {
+        setPdfDoc((prev) => {
+          if (prev) try { prev.destroy(); } catch {}
+          return null;
+        });
+        setNumPages(0);
+        setFallbackHtml(loaded.html);
+        return;
+      }
+
+      const doc = loaded.doc;
       setPdfDoc((prevDoc) => {
         if (prevDoc && prevDoc !== doc) {
           try { prevDoc.destroy(); } catch {}
@@ -142,6 +371,12 @@ export function PdfCanvasViewer({
         const firstPage = await doc.getPage(1);
         const vp = firstPage.getViewport({ scale: 1, rotation: 0 });
         setPageBaseSize({ width: vp.width, height: vp.height });
+        if (containerRef.current && containerRef.current.clientWidth > 140) {
+          const availW = containerRef.current.clientWidth - 48;
+          const maxFit = vp.width > vp.height ? 1.55 : 2.15;
+          const fitScale = Math.max(0.65, Math.min(maxFit, availW / vp.width));
+          setScale(Number(fitScale.toFixed(2)));
+        }
       } catch {}
     } catch (err) {
       if (!cancelledRef.current) {
@@ -153,7 +388,7 @@ export function PdfCanvasViewer({
         setLoading(false);
       }
     }
-  }, [pdfData]);
+  }, [effectiveSource, fileName]);
 
   // Fit Width handler
   const handleFitWidth = useCallback(() => {
@@ -202,7 +437,7 @@ export function PdfCanvasViewer({
     };
   }, [loadPdf]);
 
-  // Clean up doc on unmount
+  // Clean up doc and objectUrl on unmount
   useEffect(() => {
     return () => {
       if (pdfDoc) {
@@ -210,6 +445,14 @@ export function PdfCanvasViewer({
       }
     };
   }, [pdfDoc]);
+
+  useEffect(() => {
+    return () => {
+      if (fallbackImageUrl && fallbackImageUrl.startsWith("blob:")) {
+        try { URL.revokeObjectURL(fallbackImageUrl); } catch {}
+      }
+    };
+  }, [fallbackImageUrl]);
 
   // Render individual page onto a canvas with cancel callback
   const renderPage = useCallback(
@@ -266,19 +509,21 @@ export function PdfCanvasViewer({
     }
     try {
       let blob;
-      if (pdfData instanceof Blob) {
-        blob = pdfData;
-      } else if (pdfData instanceof Uint8Array || pdfData instanceof ArrayBuffer) {
-        blob = new Blob([pdfData], { type: "application/pdf" });
-      } else if (typeof pdfData === "string" && pdfData.startsWith("blob:")) {
-        const res = await fetch(pdfData);
-        blob = await res.blob();
-      } else if (typeof pdfData === "string" && pdfData.startsWith("data:")) {
-        const base64 = pdfData.split(",")[1];
-        const binary = atob(base64);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-        blob = new Blob([bytes], { type: "application/pdf" });
+      if (effectiveSource instanceof Blob) {
+        blob = effectiveSource;
+      } else if (effectiveSource instanceof Uint8Array || effectiveSource instanceof ArrayBuffer) {
+        blob = new Blob([effectiveSource], { type: "application/pdf" });
+      } else if (typeof effectiveSource === "string") {
+        const normalizedUrl = toPreviewFileUrl(effectiveSource, fileName) || effectiveSource;
+        if (normalizedUrl.startsWith("data:")) {
+          const commaIdx = normalizedUrl.indexOf(",");
+          const base64 = commaIdx >= 0 ? normalizedUrl.slice(commaIdx + 1) : normalizedUrl;
+          const bytes = decodeBase64ToUint8Array(base64);
+          blob = new Blob([bytes], { type: "application/pdf" });
+        } else {
+          const res = await fetch(normalizedUrl);
+          blob = await res.blob();
+        }
       }
 
       if (blob) {
@@ -411,7 +656,7 @@ export function PdfCanvasViewer({
       {/* Pages Container — Scrollable in all directions with generous bottom padding */}
       <div
         ref={containerRef}
-        className="flex-1 overflow-auto p-4 md:p-8 bg-slate-950/95 scroll-smooth relative select-none"
+        className={`flex-1 overflow-auto ${fallbackHtml ? "p-0" : "p-4 md:p-8"} bg-slate-950/95 scroll-smooth relative select-none`}
         tabIndex={0}
       >
         {loading ? (
@@ -435,6 +680,21 @@ export function PdfCanvasViewer({
             >
               <RefreshCw className="w-3.5 h-3.5" /> إعادة المحاولة
             </button>
+          </div>
+        ) : fallbackHtml ? (
+          <iframe
+            title={title}
+            srcDoc={fallbackHtml}
+            className="w-full h-full min-h-[420px] border-0 bg-white"
+          />
+        ) : fallbackImageUrl ? (
+          <div className="w-full h-full min-h-[360px] flex items-center justify-center p-2">
+            <img
+              src={fallbackImageUrl}
+              alt={title}
+              className="max-w-full max-h-full object-contain rounded shadow-2xl bg-white"
+              style={{ transform: `rotate(${rotation}deg)` }}
+            />
           </div>
         ) : (
           <div className="min-w-fit min-h-fit mx-auto flex flex-col items-center gap-8 pb-32 pt-2">

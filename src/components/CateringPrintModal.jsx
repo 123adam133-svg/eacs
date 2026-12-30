@@ -37,7 +37,7 @@ export function CateringPrintModal({
   if (!order) return null;
 
   const logoUrl = toDisplayImageUrl(settings?.logo);
-  const stampUrl = toDisplayImageUrl(settings?.stamp);
+  const stampUrl = settings?.stampEnabled !== false ? toDisplayImageUrl(settings?.stamp) : "";
   const companyName = settings?.companyName || "EXECUTIVE AUTHORITY FOR SPECIAL FLIGHTS";
   const companyNameAr = settings?.companyNameAr || "الجهاز التنفيذي للطيران الخاص";
   const userName = user?.fullName || user?.username || "Operations";

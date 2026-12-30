@@ -16,6 +16,9 @@
   --bg-card: #ffffff;
   --bg-header: rgba(255, 255, 255, 0.85);
   --bg-sidebar: #ffffff;
+  --bg-topbar: #1b365d;
+  --border-topbar: #142947;
+  --bg-topbar-active: #162d4e;
 
   --text-primary: #0f172a;
   --text-muted: #64748b;
@@ -390,4 +393,178 @@ input[type="range"]::-moz-range-thumb {
   background-size: 1000px 100%;
   animation: shimmer 2s infinite;
   border-radius: 4px;
+}
+
+/* ═══════════════════════════════════════════════════════════
+ * SYSTEM-WIDE COMPACT FULL-PAGE DENSITY (.aero-compact)
+ * Enforces single-page density & clean sizing across all modules and modals
+ * ═══════════════════════════════════════════════════════════ */
+.aero-compact {
+  --radius: 8px;
+}
+
+.aero-compact .card-modern {
+  padding: 0.45rem 0.6rem;
+  border-radius: 8px;
+}
+
+.aero-compact .btn-brand {
+  padding: 0.28rem 0.6rem;
+}
+
+/* Tighten vertical & horizontal spacing across main panels and modals without affecting maps/print canvases */
+.aero-compact main .space-y-6 > :not(:first-child),
+.aero-compact main .space-y-5 > :not(:first-child),
+.aero-compact .fixed.inset-0:not([data-no-compact]) .space-y-6 > :not(:first-child),
+.aero-compact .fixed.inset-0:not([data-no-compact]) .space-y-5 > :not(:first-child) {
+  margin-top: 0.4rem;
+}
+.aero-compact main .space-y-4 > :not(:first-child),
+.aero-compact .fixed.inset-0:not([data-no-compact]) .space-y-4 > :not(:first-child) {
+  margin-top: 0.35rem;
+}
+.aero-compact main .space-y-3 > :not(:first-child),
+.aero-compact .fixed.inset-0:not([data-no-compact]) .space-y-3 > :not(:first-child) {
+  margin-top: 0.25rem;
+}
+
+.aero-compact main .p-8:not(.leaflet-container):not([data-no-compact]),
+.aero-compact .fixed.inset-0:not([data-no-compact]) .p-8:not(.leaflet-container):not([data-no-compact]),
+.aero-compact main .p-6:not(.leaflet-container):not([data-no-compact]),
+.aero-compact .fixed.inset-0:not([data-no-compact]) .p-6:not(.leaflet-container):not([data-no-compact]) {
+  padding: 0.55rem;
+}
+.aero-compact main .p-5:not(.leaflet-container):not([data-no-compact]),
+.aero-compact .fixed.inset-0:not([data-no-compact]) .p-5:not(.leaflet-container):not([data-no-compact]) {
+  padding: 0.45rem;
+}
+.aero-compact main .p-4:not(.leaflet-container):not([data-no-compact]),
+.aero-compact .fixed.inset-0:not([data-no-compact]) .p-4:not(.leaflet-container):not([data-no-compact]) {
+  padding: 0.4rem;
+}
+.aero-compact main .px-6:not([data-no-compact]),
+.aero-compact main .px-5:not([data-no-compact]) {
+  padding-inline: 0.6rem;
+}
+.aero-compact main .py-20:not([data-no-compact]),
+.aero-compact main .py-16:not([data-no-compact]),
+.aero-compact main .py-12:not([data-no-compact]),
+.aero-compact main .py-10:not([data-no-compact]) {
+  padding-block: 1.25rem;
+}
+.aero-compact main .py-8:not([data-no-compact]),
+.aero-compact main .py-6:not([data-no-compact]),
+.aero-compact main .py-5:not([data-no-compact]) {
+  padding-block: 0.75rem;
+}
+.aero-compact main .py-4:not([data-no-compact]) {
+  padding-block: 0.4rem;
+}
+
+.aero-compact main .gap-6,
+.aero-compact .fixed.inset-0:not([data-no-compact]) .gap-6 {
+  gap: 0.45rem;
+}
+.aero-compact main .gap-5,
+.aero-compact .fixed.inset-0:not([data-no-compact]) .gap-5 {
+  gap: 0.4rem;
+}
+.aero-compact main .gap-4,
+.aero-compact .fixed.inset-0:not([data-no-compact]) .gap-4 {
+  gap: 0.35rem;
+}
+.aero-compact main .gap-3,
+.aero-compact .fixed.inset-0:not([data-no-compact]) .gap-3 {
+  gap: 0.3rem;
+}
+
+.aero-compact main .mb-6:not([data-no-compact]),
+.aero-compact main .mt-6:not([data-no-compact]) {
+  margin-bottom: 0.45rem;
+}
+.aero-compact main .mb-5:not([data-no-compact]) {
+  margin-bottom: 0.4rem;
+}
+.aero-compact main .mb-4:not([data-no-compact]) {
+  margin-bottom: 0.32rem;
+}
+
+/* Compact oversized headings, radius & controls inside workspace & modals */
+.aero-compact main .text-3xl:not([data-no-compact]),
+.aero-compact .fixed.inset-0:not([data-no-compact]) .text-3xl:not([data-no-compact]) {
+  font-size: 1.35rem;
+  line-height: 1.65rem;
+}
+.aero-compact main .text-2xl:not([data-no-compact]),
+.aero-compact .fixed.inset-0:not([data-no-compact]) .text-2xl:not([data-no-compact]) {
+  font-size: 1.15rem;
+  line-height: 1.45rem;
+}
+.aero-compact main .text-xl:not([data-no-compact]),
+.aero-compact .fixed.inset-0:not([data-no-compact]) .text-xl:not([data-no-compact]) {
+  font-size: 1rem;
+  line-height: 1.35rem;
+}
+.aero-compact main .rounded-3xl:not([data-no-compact]),
+.aero-compact main .rounded-2xl:not([data-no-compact]),
+.aero-compact .fixed.inset-0:not([data-no-compact]) .rounded-3xl:not([data-no-compact]),
+.aero-compact .fixed.inset-0:not([data-no-compact]) .rounded-2xl:not([data-no-compact]) {
+  border-radius: 0.55rem;
+}
+.aero-compact main .h-11:not([data-no-compact]),
+.aero-compact main .h-12:not([data-no-compact]) {
+  height: 2.25rem;
+}
+
+/* Compact table rows & headers across all operational tables */
+.aero-compact main table th,
+.aero-compact .fixed.inset-0:not([data-no-compact]) table th {
+  padding-top: 0.3rem;
+  padding-bottom: 0.3rem;
+}
+.aero-compact main table td,
+.aero-compact .fixed.inset-0:not([data-no-compact]) table td {
+  padding-top: 0.28rem;
+  padding-bottom: 0.28rem;
+}
+
+/* Remove cramped centered page caps inside main content so full screen width is utilized on one page */
+.aero-compact main .max-w-3xl.mx-auto:not([data-no-compact]),
+.aero-compact main .max-w-4xl.mx-auto:not([data-no-compact]),
+.aero-compact main .max-w-5xl.mx-auto:not([data-no-compact]),
+.aero-compact main .max-w-6xl.mx-auto:not([data-no-compact]),
+.aero-compact main .max-w-7xl.mx-auto:not([data-no-compact]) {
+  max-width: 100% !important;
+}
+
+@keyframes calSlideFromRight {
+  0% {
+    opacity: 0.45;
+    transform: translate3d(38px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes calSlideFromLeft {
+  0% {
+    opacity: 0.45;
+    transform: translate3d(-38px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.cal-slide-next {
+  animation: calSlideFromRight 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+}
+
+.cal-slide-prev {
+  animation: calSlideFromLeft 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
 }

@@ -28,6 +28,7 @@ import {
   Stamp,
   FileX,
   Lock,
+  Plus,
 } from "lucide-react";
 import { Field } from "./ui/Field";
 import { Input } from "./ui/Input";
@@ -46,28 +47,35 @@ import {
   fillHtmlTemplate,
   buildPrintableHtmlDocument,
 } from "../utils/htmlTemplateEngine";
+import {
+  getSpareAircraftCatalog,
+  addCustomSpareAircraft,
+  getLocalizedFormName,
+} from "../utils/operationalFormsService";
 import { listEmailAccounts, getDefaultEmailAccount } from "../utils/emailAccounts";
 import { sendEmail, toPreviewFileUrl, toDisplayImageUrl } from "../api";
 import { PDFFieldMapper } from "./PDFFieldMapper";
 import { PermitHTMLPreview } from "./PermitHTMLPreview";
 import { showToast, printHTMLContent, openPreviewModal } from "../utils/dialog";
+import { useBiText, useLangMode } from "../contexts";
+import { localizeBiLabel } from "../utils/langMode";
 
 const CORE_REQUEST_FIELDS = [
-  { key: "flightNo", label: "رقم الرحلة / Call Sign" },
-  { key: "date", label: "تاريخ الرحلة / Date of Flight" },
-  { key: "aircraft", label: "تسجيل الطائرة / Aircraft Reg" },
-  { key: "aircraftType", label: "طراز الطائرة / Aircraft Type" },
-  { key: "route", label: "خط السير والقطاعات / Route & Sectors" },
-  { key: "std", label: "وقت الإقلاع / STD (UTC)" },
-  { key: "sta", label: "وقت الوصول / STA (UTC)" },
-  { key: "purpose", label: "الغرض من الرحلة / Purpose of Flight" },
-  { key: "coaExpiry", label: "انتهاء شهادة الصلاحية / C of A Expiry" },
-  { key: "insuranceExpiry", label: "انتهاء التأمين / Insurance Expiry" },
-  { key: "picName", label: "اسم الكابتن / Captain (PIC)" },
-  { key: "pax", label: "عدد الركاب / PAX" },
-  { key: "handlingAgent", label: "وكيل المناولة / Handling Agent" },
-  { key: "entryPoint", label: "نقطة الدخول الجوي / FIR Entry Point" },
-  { key: "exitPoint", label: "نقطة الخروج الجوي / FIR Exit Point" },
+  { key: "flightNo", ar: "رقم الرحلة", en: "Call Sign" },
+  { key: "date", ar: "تاريخ الرحلة", en: "Date of Flight" },
+  { key: "aircraft", ar: "تسجيل الطائرة", en: "Aircraft Reg" },
+  { key: "aircraftType", ar: "طراز الطائرة", en: "Aircraft Type" },
+  { key: "route", ar: "خط السير والقطاعات", en: "Route & Sectors" },
+  { key: "std", ar: "وقت الإقلاع (UTC)", en: "STD (UTC)" },
+  { key: "sta", ar: "وقت الوصول (UTC)", en: "STA (UTC)" },
+  { key: "purpose", ar: "الغرض من الرحلة", en: "Purpose of Flight" },
+  { key: "coaExpiry", ar: "انتهاء شهادة الصلاحية", en: "C of A Expiry" },
+  { key: "insuranceExpiry", ar: "انتهاء التأمين", en: "Insurance Expiry" },
+  { key: "picName", ar: "اسم الكابتن", en: "Captain (PIC)" },
+  { key: "pax", ar: "عدد الركاب", en: "PAX" },
+  { key: "handlingAgent", ar: "وكيل المناولة", en: "Handling Agent" },
+  { key: "entryPoint", ar: "نقطة الدخول الجوي", en: "FIR Entry Point" },
+  { key: "exitPoint", ar: "نقطة الخروج الجوي", en: "FIR Exit Point" },
 ];
 
 export function PermitGenerateModal({
@@ -84,8 +92,15 @@ export function PermitGenerateModal({
   onClose,
   onSave,
 }) {
+  const lbl = useBiText();
+  const langMode = useLangMode();
   const [template, setTemplate] = useState(initialTemplate);
-  const effectiveStampUrl = "";
+  const localizedTemplateName =
+    getLocalizedFormName(template, langMode) || lbl("نموذج تصريح", "Permit Form");
+  const effectiveStampUrl =
+    settings?.stampEnabled !== false && settings?.stamp
+      ? toDisplayImageUrl(settings.stamp)
+      : "";
 
   // 1. Build rich auto-filled values from Flight + Legs + Fleet/CAMO + Crew + Settings
   const initialAutoData = useMemo(
@@ -141,12 +156,94 @@ export function PermitGenerateModal({
   const [recipientEmail, setRecipientEmail] = useState("");
   const [sendingPermitEmail, setSendingPermitEmail] = useState(false);
 
+  // Multi Spare Aircraft catalog + manual input state
+  const [spareCatalogTick, setSpareCatalogTick] = useState(0);
+  const [newSpareReg, setNewSpareReg] = useState("");
+  const [newSpareType, setNewSpareType] = useState("");
+
   useEffect(() => {
     const syncAccounts = () => setEmailAccounts(listEmailAccounts());
+    const syncSpares = () => setSpareCatalogTick((v) => v + 1);
     window.addEventListener("aeroops:email-accounts-updated", syncAccounts);
-    return () =>
+    window.addEventListener("aeroops:spare-acft-updated", syncSpares);
+    return () => {
       window.removeEventListener("aeroops:email-accounts-updated", syncAccounts);
+      window.removeEventListener("aeroops:spare-acft-updated", syncSpares);
+    };
   }, []);
+
+  const spareAircraftCatalog = useMemo(
+    () => getSpareAircraftCatalog(fleet, settings),
+    [fleet, settings, spareCatalogTick]
+  );
+
+  const selectedSpareAcfts = useMemo(() => {
+    const raw = formData.rqstSpareAcft || formData.spareAircraft || "";
+    const str = String(raw).trim();
+    if (!str || str.toUpperCase() === "NONE") return [];
+    const seen = new Set();
+    return str
+      .split(/[,/;\n]+/)
+      .map((s) => s.trim().toUpperCase())
+      .filter((s) => {
+        if (!s || s === "NONE" || seen.has(s)) return false;
+        seen.add(s);
+        return true;
+      });
+  }, [formData.rqstSpareAcft, formData.spareAircraft]);
+
+  const applySelectedSpareAcfts = useCallback((nextList) => {
+    const normalized = Array.from(
+      new Set(
+        (nextList || [])
+          .map((s) => String(s || "").trim().toUpperCase())
+          .filter((s) => s && s !== "NONE")
+      )
+    );
+    const val = normalized.length > 0 ? normalized.join(" / ") : "NONE";
+    setFormData((prev) => ({
+      ...prev,
+      rqstSpareAcft: val,
+      spareAircraft: val,
+    }));
+  }, []);
+
+  const toggleSpareAcftSelection = (reg) => {
+    const norm = String(reg || "").trim().toUpperCase();
+    if (!norm || norm === "NONE") return;
+    if (selectedSpareAcfts.includes(norm)) {
+      applySelectedSpareAcfts(selectedSpareAcfts.filter((r) => r !== norm));
+    } else {
+      applySelectedSpareAcfts([...selectedSpareAcfts, norm]);
+    }
+  };
+
+  const handleAddManualSpareAcft = () => {
+    const regs = newSpareReg
+      .split(/[,/;\n]+/)
+      .map((s) => s.trim().toUpperCase())
+      .filter((s) => s && s !== "NONE");
+    if (regs.length === 0) {
+      showToast(
+        lbl("يرجى إدخال تسجيل الطائرة البديلة", "Please enter spare aircraft registration"),
+        "warning"
+      );
+      return;
+    }
+    const typeClean = newSpareType.trim().toUpperCase();
+    regs.forEach((r) => addCustomSpareAircraft(r, typeClean));
+    applySelectedSpareAcfts([...selectedSpareAcfts, ...regs]);
+    setNewSpareReg("");
+    setNewSpareType("");
+    setSpareCatalogTick((v) => v + 1);
+    showToast(
+      lbl(
+        `تم إضافة الطائرة البديلة: ${regs.join(" / ")}`,
+        `Added spare aircraft: ${regs.join(" / ")}`
+      ),
+      "success"
+    );
+  };
 
   // Detect attached HTML, PDF, or Image in template
   const htmlAttachment = useMemo(
@@ -350,6 +447,9 @@ export function PermitGenerateModal({
 
     // First: fields explicitly mapped or recognized on the template
     activeFields.forEach((f) => {
+      if (f?.isStaticText || (f?.staticText !== undefined && String(f.staticText).trim() !== "")) {
+        return; // Permanent static text stamps automatically
+      }
       const effectiveKey = f?.systemKey || f?.key;
       if (!effectiveKey) return;
       if (f?.systemKey === "crewTableHtml" || f?.systemKey === "sectorsTableHtml") {
@@ -359,7 +459,7 @@ export function PermitGenerateModal({
       if (!map.has(effectiveKey)) {
         map.set(effectiveKey, {
           key: effectiveKey,
-          label: f.label || cat?.label || effectiveKey,
+          label: localizeBiLabel(f.label || cat?.label || effectiveKey, langMode),
           initiallyAuto:
             f.auto !== false && Boolean(initialAutoData[effectiveKey]),
         });
@@ -371,7 +471,7 @@ export function PermitGenerateModal({
       if (!map.has(af.key)) {
         map.set(af.key, {
           key: af.key,
-          label: af.label || af.acroName,
+          label: localizeBiLabel(af.label || af.acroName, langMode),
           initiallyAuto: Boolean(initialAutoData[af.key]),
         });
       }
@@ -383,7 +483,7 @@ export function PermitGenerateModal({
         if (!map.has(cf.key)) {
           map.set(cf.key, {
             key: cf.key,
-            label: cf.label,
+            label: lbl(cf.ar, cf.en),
             initiallyAuto: Boolean(initialAutoData[cf.key]),
           });
         }
@@ -397,6 +497,8 @@ export function PermitGenerateModal({
     template?.fields,
     acroFields,
     initialAutoData,
+    langMode,
+    lbl,
   ]);
 
   // Partition into Missing/Manual fields (needs user attention) vs Auto-filled fields
@@ -413,6 +515,8 @@ export function PermitGenerateModal({
           "issuedBy",
           "status",
           "notes",
+          "rqstSpareAcft",
+          "spareAircraft",
         ].includes(f.key)
       ) {
         return;
@@ -462,7 +566,7 @@ export function PermitGenerateModal({
       });
     } catch (err) {
       console.error("Live PDF fill error:", err);
-      setPdfError(err.message || "تعذر توليد معاينة PDF");
+      setPdfError(err.message || lbl("تعذر توليد معاينة PDF", "Failed to generate PDF preview"));
     } finally {
       setGeneratingPdf(false);
     }
@@ -472,6 +576,7 @@ export function PermitGenerateModal({
     formData,
     acroFields,
     effectiveStampUrl,
+    lbl,
   ]);
 
   useEffect(() => {
@@ -508,9 +613,12 @@ export function PermitGenerateModal({
         formData.flightNo || "Flight"
       }_${formData.date || "request"}.pdf`;
       downloadPDF(bytes, fileName);
-      showToast("✅ تم تحميل نموذج التصريح المعبأ بنجاح", "success");
+      showToast(
+        lbl("تم تحميل نموذج التصريح المعبأ بنجاح", "Filled permit PDF downloaded successfully"),
+        "success"
+      );
     } catch (err) {
-      showToast("❌ فشل تحميل PDF: " + err.message, "error");
+      showToast(lbl("فشل تحميل PDF: ", "PDF download failed: ") + err.message, "error");
     } finally {
       setGeneratingPdf(false);
     }
@@ -529,12 +637,12 @@ export function PermitGenerateModal({
         ));
       openPDF(
         bytes,
-        `${template?.country || ""} — ${template?.name || "Permit"} (${
+        `${template?.country || ""} — ${localizedTemplateName} (${
           formData.flightNo || ""
         })`
       );
     } catch (err) {
-      showToast("❌ فشل فتح PDF: " + err.message, "error");
+      showToast(lbl("فشل فتح PDF: ", "Failed to open PDF: ") + err.message, "error");
     }
   };
 
@@ -561,7 +669,10 @@ export function PermitGenerateModal({
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast("✅ تم تحميل نموذج HTML المعبأ بنجاح", "success");
+    showToast(
+      lbl("تم تحميل نموذج HTML المعبأ بنجاح", "Filled HTML form downloaded successfully"),
+      "success"
+    );
   };
 
   const handleSendPermitEmail = async () => {
@@ -570,7 +681,10 @@ export function PermitGenerateModal({
       .map((s) => s.trim())
       .filter((s) => s.includes("@"));
     if (toList.length === 0) {
-      return showToast("⚠️ أدخل البريد الإلكتروني للجهة المستلمة أولاً", "warning");
+      return showToast(
+        lbl("أدخل البريد الإلكتروني للجهة المستلمة أولاً", "Enter recipient email address first"),
+        "warning"
+      );
     }
 
     setSendingPermitEmail(true);
@@ -631,10 +745,16 @@ export function PermitGenerateModal({
         attachments,
       });
 
-      showToast(`✅ تم إرسال طلب التصريح إلى ${toList.join(", ")}`, "success");
+      showToast(
+        lbl(
+          `تم إرسال طلب التصريح إلى ${toList.join(", ")}`,
+          `Permit request sent to ${toList.join(", ")}`
+        ),
+        "success"
+      );
       setShowEmailPanel(false);
     } catch (err) {
-      showToast("❌ فشل إرسال البريد: " + err.message, "error");
+      showToast(lbl("فشل إرسال البريد: ", "Email send failed: ") + err.message, "error");
     } finally {
       setSendingPermitEmail(false);
     }
@@ -648,7 +768,10 @@ export function PermitGenerateModal({
       await onUpdateTemplate(updatedTpl);
     }
     showToast(
-      `✅ تم حفظ ربط ${mappedFields.length} حقل وتعبئة النموذج تلقائياً!`,
+      lbl(
+        `تم حفظ ربط ${mappedFields.length} حقل وتعبئة النموذج تلقائياً`,
+        `Saved ${mappedFields.length} mapped fields and auto-filled the form`
+      ),
       "success"
     );
   };
@@ -669,7 +792,7 @@ export function PermitGenerateModal({
         notes: formData.notes || "",
         customFields: { ...formData },
       });
-      showToast("✅ تم حفظ تصريح الرحلة بنجاح", "success");
+      showToast(lbl("تم حفظ تصريح الرحلة بنجاح", "Flight permit saved successfully"), "success");
     } finally {
       setSaving(false);
     }
@@ -717,6 +840,7 @@ export function PermitGenerateModal({
         onClick={onClose}
       >
         <div
+          dir={langMode === "en" ? "ltr" : "rtl"}
           className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-7xl h-[94vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200 dark:border-slate-700"
           onClick={(e) => e.stopPropagation()}
         >
@@ -742,14 +866,14 @@ export function PermitGenerateModal({
                     className="text-base md:text-lg font-bold"
                     style={{ color: "var(--text-primary)" }}
                   >
-                    نموذج تصريح {template?.country}
+                    {lbl(`نموذج تصريح ${template?.country || ""}`, `${template?.country || ""} Permit Form`)}
                   </h2>
                   <span className="text-xs font-mono font-semibold text-sky-600 dark:text-sky-400">
                     · {template?.permitType || "PERMIT"}
                   </span>
                   {htmlAttachment && (
                     <span className="text-xs font-mono font-semibold text-emerald-600 dark:text-emerald-400">
-                      · HTML معبأ تلقائياً
+                      · {lbl("HTML معبأ تلقائياً", "Auto-filled HTML")}
                     </span>
                   )}
                 </div>
@@ -757,12 +881,12 @@ export function PermitGenerateModal({
                   className="text-xs truncate"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  {template?.name} · الرحلة:{" "}
+                  {localizedTemplateName} · {lbl("الرحلة:", "Flight:")}{" "}
                   <b className="font-mono tabular-nums">
                     {formData.flightNo || "—"}
                   </b>{" "}
-                  ({formData.departure || "—"} → {formData.arrival || "—"}) ·
-                  الطائرة:{" "}
+                  ({formData.departure || "—"} → {formData.arrival || "—"}) ·{" "}
+                  {lbl("الطائرة:", "A/C:")}{" "}
                   <b className="font-mono">{formData.aircraft || "—"}</b>
                 </p>
               </div>
@@ -782,7 +906,7 @@ export function PermitGenerateModal({
                 >
                   {availableTemplates.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {t.name} ({t.permitType})
+                      {getLocalizedFormName(t, langMode)} ({t.permitType})
                     </option>
                   ))}
                 </Select>
@@ -793,10 +917,10 @@ export function PermitGenerateModal({
                   type="button"
                   onClick={() => setShowMapper(true)}
                   className="px-3 py-1.5 rounded-lg text-xs font-bold bg-purple-500/15 text-purple-600 dark:text-purple-400 hover:bg-purple-500/25 flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                  title="تحديد أو تعديل مواقع الحقول على ملف PDF"
+                  title={lbl("تحديد أو تعديل مواقع الحقول على ملف PDF", "Map or adjust fields on PDF")}
                 >
                   <MousePointer2 className="w-3.5 h-3.5" />
-                  ضبط الحقول ({(template?.fields || []).length})
+                  {lbl("ضبط الحقول", "Map Fields")} ({(template?.fields || []).length})
                 </button>
               )}
 
@@ -806,7 +930,7 @@ export function PermitGenerateModal({
                 className="px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-500/15 text-blue-600 dark:text-blue-400 hover:bg-blue-500/25 flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Mail className="w-3.5 h-3.5" />
-                إرسال بالبريد
+                {lbl("إرسال بالبريد", "Send Email")}
               </button>
 
               <button
@@ -819,7 +943,9 @@ export function PermitGenerateModal({
                 className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25 flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Printer className="w-3.5 h-3.5" />
-                {htmlAttachment ? "طباعة نموذج HTML" : "طباعة النموذج الرسمي"}
+                {htmlAttachment
+                  ? lbl("طباعة نموذج HTML", "Print HTML Form")
+                  : lbl("طباعة النموذج الرسمي", "Print Official Form")}
               </button>
 
               <button
@@ -840,7 +966,7 @@ export function PermitGenerateModal({
             >
               <div className="flex-1 min-w-[200px]">
                 <label className="block text-[11px] font-bold mb-1 text-slate-600 dark:text-slate-300">
-                  الإرسال من حساب (Sender Email)
+                  {lbl("الإرسال من حساب", "Sender Email")}
                 </label>
                 <Select
                   value={selectedAccountId}
@@ -848,7 +974,7 @@ export function PermitGenerateModal({
                 >
                   {emailAccounts.length === 0 ? (
                     <option value="">
-                      الافتراضي ({settings?.email || "System Relay"})
+                      {lbl("الافتراضي", "Default")} ({settings?.email || "System Relay"})
                     </option>
                   ) : (
                     emailAccounts.map((acc) => (
@@ -862,7 +988,7 @@ export function PermitGenerateModal({
               </div>
               <div className="flex-1 min-w-[240px]">
                 <label className="block text-[11px] font-bold mb-1 text-slate-600 dark:text-slate-300">
-                  إلى البريد المستلم (CAA / Agent Email)
+                  {lbl("إلى البريد المستلم", "Recipient Email (CAA / Agent)")}
                 </label>
                 <Input
                   type="email"
@@ -883,7 +1009,9 @@ export function PermitGenerateModal({
                 ) : (
                   <Send className="w-3.5 h-3.5" />
                 )}
-                {sendingPermitEmail ? "جاري الإرسال..." : "إرسال الطلب الآن"}
+                {sendingPermitEmail
+                  ? lbl("جاري الإرسال...", "Sending...")
+                  : lbl("إرسال الطلب الآن", "Send Request Now")}
               </button>
             </div>
           )}
@@ -903,22 +1031,28 @@ export function PermitGenerateModal({
                     style={{ color: "var(--text-primary)" }}
                   >
                     <AlertTriangle className="w-4 h-4 text-amber-500" />
-                    <span>المعلومات الناقصة / الإدخال اليدوي</span>
+                    <span>{lbl("المعلومات الناقصة / الإدخال اليدوي", "Missing / Manual Inputs")}</span>
                   </h3>
                   <span className="text-xs font-mono font-bold text-amber-600 dark:text-amber-400">
                     {uncompletedCount > 0
-                      ? `${uncompletedCount} حقول تحتاج تعبئة`
-                      : "مكتملة"}
+                      ? lbl(`${uncompletedCount} حقول تحتاج تعبئة`, `${uncompletedCount} fields needed`)
+                      : lbl("مكتملة", "Complete")}
                   </span>
                 </div>
                 <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                  الحقول التالية لم تتوفر تلقائياً في بيانات الرحلة أو تتطلب إدخالاً يدوياً لإكمال نموذج {template?.country}:
+                  {lbl(
+                    `الحقول التالية لم تتوفر تلقائياً في بيانات الرحلة أو تتطلب إدخالاً يدوياً لإكمال نموذج ${template?.country || ""}:`,
+                    `Fields below were not auto-populated or require manual entry for ${template?.country || ""} permit:`
+                  )}
                 </p>
 
                 {missingOrManualFields.length === 0 ? (
                   <div className="p-3 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-bold flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4" />
-                    جميع حقول النموذج تم التعرف عليها وتعبئتها تلقائياً من النظام!
+                    {lbl(
+                      "جميع حقول النموذج تم التعرف عليها وتعبئتها تلقائياً من النظام!",
+                      "All form fields were automatically recognized and populated!"
+                    )}
                   </div>
                 ) : (
                   <div className="grid sm:grid-cols-2 gap-3">
@@ -928,12 +1062,12 @@ export function PermitGenerateModal({
                       return (
                         <Field
                           key={f.key}
-                          label={`${isFilled ? "✓ " : "⚠️ "}${f.label}`}
+                          label={`${isFilled ? "✓ " : "• "}${f.label}`}
                         >
                           <Input
                             value={val}
                             onChange={(e) => updateField(f.key, e.target.value)}
-                            placeholder={`أدخل ${f.label}...`}
+                            placeholder={lbl(`أدخل ${f.label}...`, `Enter ${f.label}...`)}
                             className={
                               !isFilled
                                 ? "border-amber-400 dark:border-amber-600"
@@ -954,49 +1088,179 @@ export function PermitGenerateModal({
                   style={{ color: "var(--text-primary)" }}
                 >
                   <FileText className="w-4 h-4 text-sky-500" />
-                  بيانات متابعة التصريح (اختياري عند تقديم الطلب)
+                  {lbl("بيانات متابعة التصريح (اختياري عند تقديم الطلب)", "Permit Tracking Metadata (Optional)")}
                 </h3>
                 <div className="grid sm:grid-cols-2 gap-3">
-                  <Field label="رقم التصريح / Permit No">
+                  <Field label={lbl("رقم التصريح", "Permit No")}>
                     <Input
                       value={formData.permitNo || ""}
                       onChange={(e) => updateField("permitNo", e.target.value)}
-                      placeholder="PENDING أو رقم التصريح"
+                      placeholder={lbl("PENDING أو رقم التصريح", "PENDING or Permit Number")}
                       className="font-mono"
                     />
                   </Field>
-                  <Field label="حالة التصريح / Status">
+                  <Field label={lbl("حالة التصريح", "Status")}>
                     <Select
                       value={formData.status || "PENDING"}
                       onChange={(e) => updateField("status", e.target.value)}
                     >
-                      <option value="DRAFT">DRAFT — مسودة طلب</option>
-                      <option value="PENDING">PENDING — قيد الطلب</option>
-                      <option value="APPROVED">FINAL / APPROVED — معتمد</option>
-                      <option value="ACTIVE">ACTIVE — ساري</option>
+                      <option value="DRAFT">{lbl("مسودة طلب", "DRAFT")}</option>
+                      <option value="PENDING">{lbl("قيد الطلب", "PENDING")}</option>
+                      <option value="APPROVED">{lbl("معتمد", "FINAL / APPROVED")}</option>
+                      <option value="ACTIVE">{lbl("ساري", "ACTIVE")}</option>
                     </Select>
                   </Field>
-                  <Field label="تاريخ الطلب / الإصدار">
+                  <Field label={lbl("تاريخ الطلب / الإصدار", "Request / Issue Date")}>
                     <Input
                       type="date"
                       value={formData.issuedDate || ""}
                       onChange={(e) => updateField("issuedDate", e.target.value)}
                     />
                   </Field>
-                  <Field label="تاريخ الصلاحية / الانتهاء">
+                  <Field label={lbl("تاريخ الصلاحية / الانتهاء", "Validity / Expiry Date")}>
                     <Input
                       type="date"
                       value={formData.expiryDate || ""}
                       onChange={(e) => updateField("expiryDate", e.target.value)}
                     />
                   </Field>
-                  <Field label="الجهة المصدرة / CAA Authority" span>
+                  <Field label={lbl("الجهة المصدرة", "CAA Authority")} span>
                     <Input
                       value={formData.issuedBy || ""}
                       onChange={(e) => updateField("issuedBy", e.target.value)}
                       placeholder={`${template?.country || ""} Civil Aviation Authority`}
                     />
                   </Field>
+                </div>
+
+                {/* Multi Spare Aircraft Selector + Manual Entry */}
+                <div
+                  className="pt-2.5 border-t space-y-2"
+                  style={{ borderColor: "var(--border-default)" }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      className="text-[11px] font-bold"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      {lbl("الطائرات البديلة (متعددة أو يدوية)", "Spare Aircraft (Multi or Manual)")}
+                    </label>
+                    {selectedSpareAcfts.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => applySelectedSpareAcfts([])}
+                        className="text-[10.5px] font-bold text-rose-500 hover:underline cursor-pointer"
+                      >
+                        {lbl("مسح الكل (NONE)", "Clear All (NONE)")}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Active Spare Chips */}
+                  <div
+                    className="min-h-[32px] p-1.5 rounded-lg border flex flex-wrap items-center gap-1.5"
+                    style={{
+                      backgroundColor: "var(--bg-card)",
+                      borderColor: "var(--border-default)",
+                    }}
+                  >
+                    {selectedSpareAcfts.length === 0 ? (
+                      <span
+                        className="text-[11px] font-mono"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {lbl("NONE — اختر من القائمة أو أضف تسجيلاً يدوياً", "NONE — Pick from list or add manually")}
+                      </span>
+                    ) : (
+                      selectedSpareAcfts.map((reg) => (
+                        <span
+                          key={reg}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30 font-mono font-bold text-xs"
+                        >
+                          <span>{reg}</span>
+                          <button
+                            type="button"
+                            onClick={() => toggleSpareAcftSelection(reg)}
+                            className="hover:text-rose-500 cursor-pointer"
+                            title={lbl("إزالة", "Remove")}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))
+                    )}
+                  </div>
+
+                  {/* Existing Fleet & Catalog Checkboxes */}
+                  {spareAircraftCatalog.length > 0 && (
+                    <div
+                      className="max-h-28 overflow-y-auto rounded-lg border p-1.5 grid grid-cols-2 sm:grid-cols-3 gap-1"
+                      style={{
+                        backgroundColor: "var(--bg-card)",
+                        borderColor: "var(--border-default)",
+                      }}
+                    >
+                      {spareAircraftCatalog.map((ac) => {
+                        const regUp = String(ac.reg || "").toUpperCase();
+                        const isChecked = selectedSpareAcfts.includes(regUp);
+                        return (
+                          <label
+                            key={regUp}
+                            className={`flex items-center gap-1.5 px-2 py-1 rounded text-[11px] cursor-pointer transition border ${
+                              isChecked
+                                ? "bg-sky-500/12 border-sky-500/40 font-bold"
+                                : "border-transparent hover:bg-slate-100 dark:hover:bg-slate-800/60"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleSpareAcftSelection(regUp)}
+                              className="w-3.5 h-3.5 rounded accent-sky-600 cursor-pointer shrink-0"
+                            />
+                            <span className="font-mono truncate" style={{ color: "var(--text-primary)" }}>
+                              {regUp}
+                            </span>
+                            {ac.type && (
+                              <span className="text-[10px] font-mono truncate" style={{ color: "var(--text-muted)" }}>
+                                ({ac.type})
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Inline Manual Add */}
+                  <div className="grid grid-cols-12 gap-1.5">
+                    <Input
+                      value={newSpareReg}
+                      onChange={(e) => setNewSpareReg(e.target.value.toUpperCase())}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleAddManualSpareAcft();
+                        }
+                      }}
+                      placeholder={lbl("إضافة يدوية (مثال: 5A-ONE, 5A-TWO)", "Manual add (e.g. 5A-ONE, 5A-TWO)")}
+                      className="col-span-6 h-8 font-mono text-xs"
+                    />
+                    <Input
+                      value={newSpareType}
+                      onChange={(e) => setNewSpareType(e.target.value.toUpperCase())}
+                      placeholder={lbl("الطراز (اختياري)", "Type (Optional)")}
+                      className="col-span-3 h-8 font-mono text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddManualSpareAcft}
+                      className="col-span-3 h-8 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{lbl("إضافة", "Add")}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -1008,16 +1272,16 @@ export function PermitGenerateModal({
                     style={{ color: "var(--text-primary)" }}
                   >
                     <Plane className="w-4 h-4 text-emerald-500" />
-                    البيانات المعبأة تلقائياً (قابلة للتعديل)
+                    {lbl("البيانات المعبأة تلقائياً (قابلة للتعديل)", "Auto-Filled Data (Editable)")}
                   </h3>
                   <span className="text-xs font-mono text-emerald-600 dark:text-emerald-400 font-bold">
-                    {autoPopulatedFields.length} حقل تلقائي
+                    {lbl(`${autoPopulatedFields.length} حقل تلقائي`, `${autoPopulatedFields.length} auto fields`)}
                   </span>
                 </div>
 
                 <div className="grid sm:grid-cols-2 gap-3">
                   {autoPopulatedFields.map((f) => (
-                    <Field key={f.key} label={`⚡ ${f.label}`}>
+                    <Field key={f.key} label={f.label}>
                       <Input
                         value={formData[f.key] ?? ""}
                         onChange={(e) => updateField(f.key, e.target.value)}
@@ -1028,7 +1292,7 @@ export function PermitGenerateModal({
               </div>
 
               {/* 4. ADDITIONAL NOTES */}
-              <Field label="ملاحظات إضافية / Additional Remarks">
+              <Field label={lbl("ملاحظات إضافية", "Additional Remarks")}>
                 <textarea
                   value={formData.notes || ""}
                   onChange={(e) => updateField("notes", e.target.value)}
@@ -1039,7 +1303,7 @@ export function PermitGenerateModal({
                     color: "var(--text-primary)",
                     backgroundColor: "var(--bg-app)",
                   }}
-                  placeholder="أي ملاحظات إضافية ترفق مع طلب التصريح..."
+                  placeholder={lbl("أي ملاحظات إضافية ترفق مع طلب التصريح...", "Any additional remarks to include with the permit request...")}
                 />
               </Field>
             </div>
@@ -1064,12 +1328,15 @@ export function PermitGenerateModal({
                   />
                   <span style={{ color: "var(--text-primary)" }}>
                     {htmlAttachment
-                      ? `معاينة حية لنموذج HTML المرفق (${htmlAttachment.name}) — ${recognizedHtmlBundle.fields.length} حقل متعرف عليه`
+                      ? lbl(
+                          `معاينة حية لنموذج HTML المرفق (${htmlAttachment.name}) — ${recognizedHtmlBundle.fields.length} حقل متعرف عليه`,
+                          `Live HTML Preview (${htmlAttachment.name}) — ${recognizedHtmlBundle.fields.length} fields detected`
+                        )
                       : pdfAttachment
-                      ? `معاينة النموذج المرفق (${pdfAttachment.name})`
+                      ? lbl(`معاينة النموذج المرفق (${pdfAttachment.name})`, `PDF Preview (${pdfAttachment.name})`)
                       : imageAttachment
-                      ? `صورة النموذج المرفق (${imageAttachment.name})`
-                      : `معاينة النموذج الرسمي لـ ${template?.country}`}
+                      ? lbl(`صورة النموذج المرفق (${imageAttachment.name})`, `Image Preview (${imageAttachment.name})`)
+                      : lbl(`معاينة النموذج الرسمي لـ ${template?.country || ""}`, `Official Form Preview (${template?.country || ""})`)}
                   </span>
                 </div>
 
@@ -1079,9 +1346,7 @@ export function PermitGenerateModal({
                       type="button"
                       onClick={() =>
                         openPreviewModal({
-                          title: `${template?.country || ""} — ${
-                            template?.name || "Permit"
-                          }`,
+                          title: `${template?.country || ""} — ${localizedTemplateName}`,
                           html: getCleanFilledHtmlDoc(),
                           fileName: htmlAttachment.name,
                         })
@@ -1089,7 +1354,7 @@ export function PermitGenerateModal({
                       className="px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/25 flex items-center gap-1 whitespace-nowrap shrink-0"
                     >
                       <Eye className="w-3.5 h-3.5" />
-                      تكبير
+                      {lbl("تكبير", "Zoom")}
                     </button>
                     <button
                       type="button"
@@ -1097,7 +1362,7 @@ export function PermitGenerateModal({
                       className="px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1 whitespace-nowrap shrink-0"
                     >
                       <Printer className="w-3.5 h-3.5" />
-                      طباعة / PDF
+                      {lbl("طباعة / PDF", "Print / PDF")}
                     </button>
                     <button
                       type="button"
@@ -1105,7 +1370,7 @@ export function PermitGenerateModal({
                       className="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-800 dark:bg-slate-700 hover:opacity-90 text-white flex items-center gap-1 whitespace-nowrap shrink-0"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      تحميل HTML
+                      {lbl("تحميل HTML", "Download HTML")}
                     </button>
                   </div>
                 )}
@@ -1124,7 +1389,7 @@ export function PermitGenerateModal({
                           generatingPdf ? "animate-spin" : ""
                         }`}
                       />
-                      تحديث التعبئة
+                      {lbl("تحديث التعبئة", "Refresh Fill")}
                     </button>
                     <button
                       type="button"
@@ -1133,7 +1398,7 @@ export function PermitGenerateModal({
                       className="px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/25 disabled:opacity-50 flex items-center gap-1 whitespace-nowrap shrink-0"
                     >
                       <Eye className="w-3.5 h-3.5" />
-                      تكبير
+                      {lbl("تكبير", "Zoom")}
                     </button>
                     <button
                       type="button"
@@ -1146,7 +1411,7 @@ export function PermitGenerateModal({
                       ) : (
                         <Download className="w-3.5 h-3.5" />
                       )}
-                      تحميل PDF المعبأ
+                      {lbl("تحميل PDF المعبأ", "Download Filled PDF")}
                     </button>
                   </div>
                 )}
@@ -1156,7 +1421,10 @@ export function PermitGenerateModal({
               {pdfAttachment && !hasMappingOrAcro && (
                 <div className="mx-4 mt-3 p-3 rounded-xl bg-purple-500/15 border border-purple-500/40 flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs" style={{ color: "var(--text-primary)" }}>
-                    <b>خطوة سريعة لمرة واحدة:</b> هذا الملف ثابت (غير تفاعلي) ولم تُحدد مواضع الكتابة عليه بعد. اضغط الزر لتحديد أماكن الحقول على النموذج ليتم تعبئته تلقائياً دائماً.
+                    {lbl(
+                      "خطوة سريعة لمرة واحدة: هذا الملف ثابت (غير تفاعلي) ولم تُحدد مواضع الكتابة عليه بعد. اضغط الزر لتحديد أماكن الحقول على النموذج ليتم تعبئته تلقائياً دائماً.",
+                      "Quick one-time setup: This PDF has no mapped coordinates yet. Click to map fields so it auto-fills automatically."
+                    )}
                   </div>
                   <button
                     type="button"
@@ -1164,7 +1432,7 @@ export function PermitGenerateModal({
                     className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <MousePointer2 className="w-3.5 h-3.5" />
-                    تحديد مواضع الحقول على PDF
+                    {lbl("تحديد مواضع الحقول على PDF", "Map Fields on PDF")}
                   </button>
                 </div>
               )}
@@ -1179,7 +1447,7 @@ export function PermitGenerateModal({
                         style={{ color: "var(--brand-primary)" }}
                       />
                       <span className="text-xs" style={{ color: "var(--text-muted)" }}>
-                        جاري قراءة نموذج HTML وتعبئة بيانات الرحلة...
+                        {lbl("جاري قراءة نموذج HTML وتعبئة بيانات الرحلة...", "Reading HTML form and filling flight data...")}
                       </span>
                     </div>
                   ) : filledHtmlPreviewDoc ? (
@@ -1191,7 +1459,7 @@ export function PermitGenerateModal({
                     />
                   ) : (
                     <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                      محتوى نموذج HTML فارغ
+                      {lbl("محتوى نموذج HTML فارغ", "HTML form content is empty")}
                     </div>
                   )
                 ) : pdfAttachment ? (
@@ -1199,7 +1467,7 @@ export function PermitGenerateModal({
                     <div className="h-full flex flex-col items-center justify-center text-center p-6 rounded-xl border border-dashed border-rose-400 bg-rose-500/5">
                       <AlertTriangle className="w-10 h-10 text-rose-500 mb-2" />
                       <div className="text-sm font-bold text-rose-500 mb-1">
-                        تعذر تحميل معاينة ملف PDF المرفق
+                        {lbl("تعذر تحميل معاينة ملف PDF المرفق", "Failed to load attached PDF preview")}
                       </div>
                       <p className="text-xs mb-3" style={{ color: "var(--text-muted)" }}>
                         {pdfError}
@@ -1209,7 +1477,7 @@ export function PermitGenerateModal({
                         onClick={() => setShowHtmlModal(true)}
                         className="px-4 py-2 rounded-lg text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700"
                       >
-                        فتح النموذج الرسمي البديل الجاهز للطباعة
+                        {lbl("فتح النموذج الرسمي البديل الجاهز للطباعة", "Open Printable Official Fallback Form")}
                       </button>
                     </div>
                   ) : filledPdfUrl || filledPdfBytes ? (
@@ -1227,7 +1495,7 @@ export function PermitGenerateModal({
                         style={{ color: "var(--brand-primary)" }}
                       />
                       <span className="text-xs" style={{ color: "var(--text-muted)" }}>
-                        جاري تعبئة نموذج {template?.country} ببيانات الرحلة...
+                        {lbl(`جاري تعبئة نموذج ${template?.country || ""} ببيانات الرحلة...`, `Populating ${template?.country || ""} form with flight data...`)}
                       </span>
                     </div>
                   )
@@ -1264,30 +1532,30 @@ export function PermitGenerateModal({
                       <tbody>
                         {[
                           [
-                            "Operator / المشغل",
+                            lbl("المشغل", "Operator"),
                             `${formData.operatorName} (${formData.operatorCode})`,
                           ],
-                          ["Date of Flight / تاريخ الرحلة", formData.date || "—"],
+                          [lbl("تاريخ الرحلة", "Date of Flight"), formData.date || "—"],
                           [
-                            "Flight Call Sign / رقم الرحلة",
+                            lbl("رقم الرحلة", "Flight Call Sign"),
                             formData.flightNo || "—",
                           ],
                           [
-                            "Aircraft Reg & Type / الطائرة والطراز",
+                            lbl("الطائرة والطراز", "Aircraft Reg & Type"),
                             `${formData.aircraft || "—"} (${
                               formData.aircraftType || "—"
                             })`,
                           ],
-                          ["Route & Sectors / خط السير", formData.route || "—"],
+                          [lbl("خط السير", "Route & Sectors"), formData.route || "—"],
                           [
-                            "Schedule (UTC) / التوقيت",
+                            lbl("التوقيت (UTC)", "Schedule (UTC)"),
                             `STD: ${formData.std || "—"}  |  STA: ${
                               formData.sta || "—"
                             }`,
                           ],
-                          ["Purpose of Flight / الغرض", formData.purpose || "—"],
+                          [lbl("الغرض من الرحلة", "Purpose of Flight"), formData.purpose || "—"],
                           [
-                            "Captain (PIC) / قائد الطائرة",
+                            lbl("قائد الطائرة", "Captain (PIC)"),
                             `${formData.picName || "—"} ${
                               formData.picLicense
                                 ? `(Lic: ${formData.picLicense})`
@@ -1295,31 +1563,31 @@ export function PermitGenerateModal({
                             }`,
                           ],
                           [
-                            "PAX / Crew",
-                            `PAX: ${formData.pax || "0"}  |  Crew: ${
+                            lbl("الركاب / الطاقم", "PAX / Crew"),
+                            `PAX: ${formData.pax || "0"}  |  ${lbl("طاقم", "Crew")}: ${
                               formData.crewCount || "0"
                             }`,
                           ],
                           [
-                            "C of A / Insurance Expiry",
+                            lbl("انتهاء الصلاحية / التأمين", "C of A / Insurance Expiry"),
                             `COA: ${formData.coaExpiry || "—"}  |  Ins: ${
                               formData.insuranceExpiry || "—"
                             }`,
                           ],
                           [
-                            "FIR Entry / Exit",
+                            lbl("الدخول / الخروج الجوي", "FIR Entry / Exit"),
                             `Entry: ${formData.entryPoint || "—"}  |  Exit: ${
                               formData.exitPoint || "—"
                             }`,
                           ],
                           [
-                            "Handling Agent / المناولة",
+                            lbl("وكيل المناولة", "Handling Agent"),
                             formData.handlingAgent || "—",
                           ],
-                        ].map(([lbl, val], i) => (
+                        ].map(([rowLabel, val], i) => (
                           <tr key={i}>
                             <td className="border border-slate-400 bg-slate-100 px-2.5 py-1.5 font-bold w-2/5">
-                              {lbl}
+                              {rowLabel}
                             </td>
                             <td className="border border-slate-400 px-2.5 py-1.5 font-mono">
                               {val}
@@ -1335,7 +1603,7 @@ export function PermitGenerateModal({
                         onClick={() => setShowHtmlModal(true)}
                         className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5"
                       >
-                        <Printer className="w-4 h-4" /> فتح للطباعة الرسمية الكاملة
+                        <Printer className="w-4 h-4" /> {lbl("فتح للطباعة الرسمية الكاملة", "Open Full Official Print")}
                       </button>
                     </div>
                   </div>
@@ -1351,8 +1619,14 @@ export function PermitGenerateModal({
           >
             <div className="text-xs" style={{ color: "var(--text-muted)" }}>
               {uncompletedCount > 0
-                ? `يتبقى ${uncompletedCount} حقل يدوي يمكنك تعبئته أعلاه قبل التحميل أو الطباعة`
-                : "جميع الحقول مكتملة وجاهزة للطباعة أو الإرسال أو الحفظ"}
+                ? lbl(
+                    `يتبقى ${uncompletedCount} حقل يدوي يمكنك تعبئته أعلاه قبل التحميل أو الطباعة`,
+                    `${uncompletedCount} manual field(s) remaining above before download or print`
+                  )
+                : lbl(
+                    "جميع الحقول مكتملة وجاهزة للطباعة أو الإرسال أو الحفظ",
+                    "All fields complete and ready to print, email, or save"
+                  )}
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -1364,7 +1638,7 @@ export function PermitGenerateModal({
                   color: "var(--text-muted)",
                 }}
               >
-                إغلاق
+                {lbl("إغلاق", "Close")}
               </button>
               {htmlAttachment && (
                 <button
@@ -1373,7 +1647,7 @@ export function PermitGenerateModal({
                   className="px-4 py-2 rounded-lg text-sm font-bold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-2 whitespace-nowrap shrink-0"
                 >
                   <Download className="w-4 h-4" />
-                  تحميل HTML المعبأ
+                  {lbl("تحميل HTML المعبأ", "Download Filled HTML")}
                 </button>
               )}
               {pdfAttachment && (
@@ -1384,7 +1658,7 @@ export function PermitGenerateModal({
                   className="px-4 py-2 rounded-lg text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-2 disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   <Download className="w-4 h-4" />
-                  تحميل PDF المعبأ
+                  {lbl("تحميل PDF المعبأ", "Download Filled PDF")}
                 </button>
               )}
               <button
@@ -1395,7 +1669,7 @@ export function PermitGenerateModal({
                 style={{ background: "var(--brand-gradient)" }}
               >
                 <Save className="w-4 h-4" />
-                {saving ? "جاري الحفظ..." : "حفظ تصريح الرحلة"}
+                {saving ? lbl("جاري الحفظ...", "Saving...") : lbl("حفظ تصريح الرحلة", "Save Flight Permit")}
               </button>
             </div>
           </div>

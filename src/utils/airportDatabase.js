@@ -316,6 +316,9 @@ export function saveCustomAirport(airport) {
         ? [String(airport.runways)]
         : [],
       timezone: airport.timezone || "UTC",
+      openTimeUtc: airport.openTimeUtc ? String(airport.openTimeUtc).trim() : "",
+      closeTimeUtc: airport.closeTimeUtc ? String(airport.closeTimeUtc).trim() : "",
+      noNightOps: Boolean(airport.noNightOps),
       isCustom: true,
       updatedAt: new Date().toISOString(),
     };
@@ -478,6 +481,133 @@ export function calcAirportSunTimes(lat, lon, dateInput = null, timezoneStr = "U
     dayLength: `${String(durH).padStart(2, "0")}:${String(durM).padStart(2, "0")}`,
     isDaytimeNow,
   };
+}
+
+function parseClockMinutesUtc(val) {
+  if (!val) return null;
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) {
+    if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+      const d = new Date(s);
+      if (!Number.isNaN(d.getTime())) {
+        return d.getUTCHours() * 60 + d.getUTCMinutes();
+      }
+    }
+    const hh = parseInt(s.slice(11, 13), 10);
+    const mm = parseInt(s.slice(14, 16), 10);
+    if (!Number.isNaN(hh) && !Number.isNaN(mm)) {
+      return Math.min(23, Math.max(0, hh)) * 60 + Math.min(59, Math.max(0, mm));
+    }
+  }
+  const m = s.match(/^(\d{1,2}):(\d{2})$/);
+  if (m) {
+    const hh = parseInt(m[1], 10);
+    const mm = parseInt(m[2], 10);
+    if (!Number.isNaN(hh) && !Number.isNaN(mm) && hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+      return hh * 60 + mm;
+    }
+  }
+  return null;
+}
+
+/**
+ * Evaluates whether an airport should be highlighted for a scheduled flight sector time.
+ * Highlights ONLY when:
+ *  - Closed via NOTAM
+ *  - Outside configured operating hours (openTimeUtc..closeTimeUtc) at scheduled time
+ *  - Night operations prohibited (noNightOps) and scheduled time is during night
+ */
+export function evaluateAirportFlightAlert(airportInfo, timeIsoOrHHMM, flightDateIso = null) {
+  const result = {
+    hasAlert: false,
+    notamClosed: false,
+    closedAtTime: false,
+    noNightOpsAtTime: false,
+    tags: [],
+    reasonsAr: [],
+    reasonsEn: [],
+  };
+  if (!airportInfo) return result;
+
+  if (airportInfo.notamClosed) {
+    result.notamClosed = true;
+    result.tags.push("NOTAM");
+    result.reasonsAr.push(
+      `إغلاق نوتام: ${airportInfo.notamNote || "المطار مغلق بنوتام"}`
+    );
+    result.reasonsEn.push(
+      `NOTAM CLOSED: ${airportInfo.notamNote || "Airport closed by NOTAM"}`
+    );
+  }
+
+  const timeMin = parseClockMinutesUtc(timeIsoOrHHMM);
+  const openMin = parseClockMinutesUtc(airportInfo.openTimeUtc);
+  const closeMin = parseClockMinutesUtc(airportInfo.closeTimeUtc);
+
+  if (timeMin !== null && openMin !== null && closeMin !== null && openMin !== closeMin) {
+    const isOpen =
+      openMin < closeMin
+        ? timeMin >= openMin && timeMin <= closeMin
+        : timeMin >= openMin || timeMin <= closeMin;
+    if (!isOpen) {
+      result.closedAtTime = true;
+      result.tags.push("CLOSED");
+      const timeStr = formatMinutesAsHHMM(timeMin);
+      result.reasonsAr.push(
+        `المطار مغلق عند التوقيت المجدول (${timeStr}Z) — ساعات العمل ${airportInfo.openTimeUtc}Z إلى ${airportInfo.closeTimeUtc}Z`
+      );
+      result.reasonsEn.push(
+        `Airport closed at ${timeStr}Z (Operating hours: ${airportInfo.openTimeUtc}Z–${airportInfo.closeTimeUtc}Z)`
+      );
+    }
+  }
+
+  if (airportInfo.noNightOps && timeMin !== null) {
+    const sun = calcAirportSunTimes(
+      airportInfo.lat,
+      airportInfo.lon,
+      flightDateIso || timeIsoOrHHMM,
+      airportInfo.timezone || "UTC"
+    );
+    let isNight = false;
+    let sunDetailAr = "";
+    let sunDetailEn = "";
+    if (sun?.polarNight) {
+      isNight = true;
+      sunDetailAr = "ليل قطبي";
+      sunDetailEn = "polar night";
+    } else if (!sun?.polarDay && sun?.sunriseUtc && sun?.sunsetUtc) {
+      const srMin = parseClockMinutesUtc(sun.sunriseUtc);
+      const ssMin = parseClockMinutesUtc(sun.sunsetUtc);
+      if (srMin !== null && ssMin !== null) {
+        isNight =
+          srMin <= ssMin
+            ? timeMin < srMin || timeMin > ssMin
+            : timeMin < srMin && timeMin > ssMin;
+        sunDetailAr = `الشروق ${sun.sunriseUtc}Z / الغروب ${sun.sunsetUtc}Z`;
+        sunDetailEn = `SR ${sun.sunriseUtc}Z / SS ${sun.sunsetUtc}Z`;
+      }
+    } else if (!sun) {
+      isNight = timeMin < 6 * 60 || timeMin >= 18 * 60;
+      sunDetailAr = "تقدير 06:00Z–18:00Z";
+      sunDetailEn = "approx 06:00Z–18:00Z";
+    }
+    if (isNight) {
+      result.noNightOpsAtTime = true;
+      result.tags.push("NIGHT");
+      const timeStr = formatMinutesAsHHMM(timeMin);
+      result.reasonsAr.push(
+        `لا يعمل ليلاً عند التوقيت (${timeStr}Z) — ${sunDetailAr}`
+      );
+      result.reasonsEn.push(
+        `No night operations at ${timeStr}Z (${sunDetailEn})`
+      );
+    }
+  }
+
+  result.hasAlert =
+    result.notamClosed || result.closedAtTime || result.noNightOpsAtTime;
+  return result;
 }
 
 /* ═══════════════════════════════════════════════════════════

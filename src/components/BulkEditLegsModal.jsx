@@ -5,10 +5,11 @@
 import { showToast, confirmAction } from "../utils/dialog";
 import React, { useState, useMemo } from "react";
 import { X, Save, Calendar, Clock, Plane } from "lucide-react";
+import { useBiText, useLangMode } from "../contexts";
 
 export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
-  const lang = document.documentElement.lang || "en";
-  const isRTL = lang === "ar";
+  const lbl = useBiText();
+  const langMode = useLangMode();
 
   const [scope, setScope] = useState("all"); // "all" | "legs" | "main"
   const [flightNature, setFlightNature] = useState(""); // "" | "PAX" | "FERRY"
@@ -38,36 +39,30 @@ export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
 
   const handleSave = async () => {
     if (!hasAnyChange) {
-      showToast(isRTL ? "⚠️ لم تقم بتعديل أي حقل" : "⚠️ No fields modified");
+      showToast(lbl("⚠️ لم تقم بتعديل أي حقل", "⚠️ No fields modified"));
       return;
     }
     if (scope === "legs" && legsInfo.totalLegs === 0) {
       showToast(
-        isRTL
-          ? "⚠️ الرحلات المحددة لا تحتوي على قطاعات إضافية"
-          : "⚠️ Selected flights have no additional legs"
+        lbl(
+          "⚠️ الرحلات المحددة لا تحتوي على قطاعات إضافية",
+          "⚠️ Selected flights have no additional legs"
+        )
       );
       return;
     }
 
     const scopeLabel =
       scope === "all"
-        ? isRTL ? "كافة القطاعات (الأساسية والإضافية)" : "All Sectors (Main & Legs)"
+        ? lbl("كافة القطاعات (الأساسية والإضافية)", "All Sectors (Main & Legs)")
         : scope === "legs"
-        ? isRTL ? "القطاعات الإضافية فقط (Legs Only)" : "Additional Legs Only"
-        : isRTL ? "القطاع الأساسي فقط (Main Sector Only)" : "Main Sector Only";
+        ? lbl("القطاعات الإضافية فقط", "Additional Legs Only")
+        : lbl("القطاع الأساسي فقط", "Main Sector Only");
 
-    const confirmMsg = isRTL
-      ? `✏️ تعديل جماعي على ${flights.length} رحلة:\n\n` +
-        `🎯 النطاق: ${scopeLabel}\n` +
-        `${flightNature ? `🏷️ طبيعة الرحلة: ${flightNature}\n` : ""}` +
-        `${pax !== "" ? `👥 عدد الركاب: ${pax}\n` : ""}` +
-        `${date ? `📅 التاريخ: ${date}\n` : ""}` +
-        `${std ? `🕐 STD: ${std}\n` : ""}` +
-        `${sta ? `🕐 STA: ${sta}\n` : ""}` +
-        `${acft ? `✈️ الطائرة: ${acft}\n` : ""}` +
-        `\nهل تريد المتابعة وتطبيق التعديل؟`
-      : `✏️ Apply bulk changes to ${flights.length} flights (${scopeLabel})?`;
+    const confirmMsg = lbl(
+      `✏️ تعديل جماعي على ${flights.length} رحلة (${scopeLabel}) — هل تريد المتابعة؟`,
+      `✏️ Apply bulk changes to ${flights.length} flights (${scopeLabel})?`
+    );
 
     if (!(await confirmAction(confirmMsg))) return;
 
@@ -84,7 +79,7 @@ export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
       onClose();
     } catch (e) {
       console.error(e);
-      showToast((isRTL ? "فشل: " : "Failed: ") + e.message);
+      showToast(lbl("فشل: ", "Failed: ") + e.message);
     } finally {
       setSaving(false);
     }
@@ -96,18 +91,20 @@ export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
       onClick={onClose}
     >
       <div
+        dir={langMode === "en" ? "ltr" : "rtl"}
         className="bg-white dark:bg-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-700"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex justify-between items-start mb-4">
           <div>
             <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-              <span>{isRTL ? "تعديل القطاعات والرحلات" : "Bulk Edit Flights & Legs"}</span>
+              <span>{lbl("تعديل القطاعات والرحلات", "Bulk Edit Flights & Legs")}</span>
             </h2>
             <p className="text-sm text-slate-500">
-              {isRTL
-                ? `${flights.length} رحلة محددة (${legsInfo.totalLegs} قطاع إضافي)`
-                : `${flights.length} flight(s) (${legsInfo.totalLegs} legs)`}
+              {lbl(
+                `${flights.length} رحلة محددة (${legsInfo.totalLegs} قطاع إضافي)`,
+                `${flights.length} flight(s) (${legsInfo.totalLegs} legs)`
+              )}
             </p>
           </div>
           <button
@@ -121,7 +118,7 @@ export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
         {/* Scope Selector: All Sectors vs Legs Only vs Main Only */}
         <div className="mb-4 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-1.5">
           <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-            {isRTL ? "نطاق التطبيق (Target Scope):" : "Target Scope:"}
+            {lbl("نطاق التطبيق:", "Target Scope:")}
           </label>
           <div className="grid grid-cols-3 gap-1.5">
             <button
@@ -133,7 +130,7 @@ export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
                   : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"
               }`}
             >
-              {isRTL ? "كافة القطاعات" : "All Sectors"}
+              {lbl("كافة القطاعات", "All Sectors")}
             </button>
             <button
               type="button"
@@ -144,7 +141,7 @@ export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
                   : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"
               }`}
             >
-              {isRTL ? "الإضافية (Legs)" : "Legs Only"}
+              {lbl("الإضافية", "Legs Only")}
             </button>
             <button
               type="button"
@@ -155,7 +152,7 @@ export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
                   : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"
               }`}
             >
-              {isRTL ? "الأساسي (Main)" : "Main Only"}
+              {lbl("الأساسي", "Main Only")}
             </button>
           </div>
         </div>
@@ -163,7 +160,7 @@ export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
         {/* Flight Nature (PAX vs FERRY) */}
         <div className="mb-4 p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 space-y-2">
           <label className="text-xs font-bold text-cyan-800 dark:text-cyan-300 block">
-            {isRTL ? "طبيعة الرحلة (Flight Nature):" : "Flight Nature:"}
+            {lbl("طبيعة الرحلة:", "Flight Nature:")}
           </label>
           <div className="grid grid-cols-3 gap-1.5">
             <button
@@ -175,7 +172,7 @@ export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
                   : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"
               }`}
             >
-              {isRTL ? "بدون تغيير" : "No Change"}
+              {lbl("بدون تغيير", "No Change")}
             </button>
             <button
               type="button"
@@ -186,7 +183,7 @@ export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
                   : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"
               }`}
             >
-              👥 PAX (ركاب)
+              {lbl("👥 ركاب (PAX)", "👥 PAX")}
             </button>
             <button
               type="button"
@@ -200,21 +197,21 @@ export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
                   : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"
               }`}
             >
-              ✈️ FERRY (فيري)
+              {lbl("✈️ فيري (FERRY)", "✈️ FERRY")}
             </button>
           </div>
 
           {flightNature === "PAX" && (
             <div className="pt-1.5 flex items-center gap-2">
               <span className="text-xs font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                {isRTL ? "عدد الركاب (PAX):" : "PAX Count:"}
+                {lbl("عدد الركاب:", "PAX Count:")}
               </span>
               <input
                 type="number"
                 min="0"
                 value={pax}
                 onChange={(e) => setPax(e.target.value)}
-                placeholder={isRTL ? "اتركه فارغاً للإبقاء" : "Empty = keep current"}
+                placeholder={lbl("اتركه فارغاً للإبقاء", "Empty = keep current")}
                 className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 outline-none"
               />
             </div>
@@ -225,7 +222,7 @@ export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
           <div>
             <label className="flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-200 mb-1">
               <Calendar className="w-4 h-4" />
-              {isRTL ? "التاريخ" : "Date"}
+              {lbl("التاريخ", "Date")}
             </label>
             <input
               type="date"
@@ -234,9 +231,7 @@ export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
               className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-sky-400"
             />
             <p className="text-[10px] text-slate-500 mt-1">
-              {isRTL
-                ? "اتركه فارغاً للإبقاء على التاريخ الحالي"
-                : "Leave empty to keep current date"}
+              {lbl("اتركه فارغاً للإبقاء على التاريخ الحالي", "Leave empty to keep current date")}
             </p>
           </div>
 
@@ -270,7 +265,7 @@ export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
           <div>
             <label className="flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-200 mb-1">
               <Plane className="w-4 h-4" />
-              {isRTL ? "الطائرة" : "Aircraft"}
+              {lbl("الطائرة", "Aircraft")}
             </label>
             <select
               value={acft}
@@ -278,7 +273,7 @@ export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
               className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-sky-400"
             >
               <option value="">
-                {isRTL ? "— بدون تغيير —" : "— No change —"}
+                {lbl("— بدون تغيير —", "— No change —")}
               </option>
               {fleet.map((a) => (
                 <option key={a.id} value={a.reg}>
@@ -295,7 +290,7 @@ export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
             disabled={saving}
             className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-600 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition disabled:opacity-50"
           >
-            {isRTL ? "إلغاء" : "Cancel"}
+            {lbl("إلغاء", "Cancel")}
           </button>
           <button
             onClick={handleSave}
@@ -304,12 +299,8 @@ export function BulkEditLegsModal({ flights, fleet = [], onClose, onSave }) {
           >
             <Save className="w-4 h-4" />
             {saving
-              ? isRTL
-                ? "جاري التطبيق..."
-                : "Applying..."
-              : isRTL
-              ? "تطبيق جماعي"
-              : "Apply to All"}
+              ? lbl("جاري التطبيق...", "Applying...")
+              : lbl("تطبيق جماعي", "Apply to All")}
           </button>
         </div>
       </div>

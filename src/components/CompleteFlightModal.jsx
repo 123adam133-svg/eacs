@@ -4,15 +4,17 @@
  * - Auto Night Time computed from Sunset while Airborne (T/O → LDG) with quick-pick menu
  * - Live searchable IATA Delay Code dropdown & minutes input
  * ═══════════════════════════════════════════════════════════ */
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   X,
   Save,
   Trash2,
   ClipboardCheck,
   RefreshCw,
+  FileText,
+  AlertTriangle,
 } from "lucide-react";
-import { useT } from "../contexts";
+import { useT, useBiText, useLangMode } from "../contexts";
 import { Time24Input } from "./ui/Time24Input";
 import { DelayCodeInput } from "./DelayCodeInput";
 import { NightTimeInput } from "./NightTimeInput";
@@ -20,26 +22,37 @@ import { showToast, confirmAction } from "../utils/dialog";
 import {
   calcDuration24,
   calcAirborneNightMinutes,
+  calcBlockNightMinutes,
   minutesToHHMM,
   hhmmToMinutes,
+  validateJourneyLogTimings,
 } from "../utils/flightTiming";
+import { alertError } from "../utils/sounds";
+import { useFlightStatuses } from "../utils/flightSettings";
 
 export function CompleteFlightModal({
   flight,
   onClose,
   onSave,
   onDelete,
+  onOpenJourneyLogForm,
   fleet = [],
   crew = [],
   initialLegIdx = -1,
 }) {
   const t = useT();
-  const isAr = true;
+  const lbl = useBiText();
+  const langMode = useLangMode();
+  const flightStatuses = useFlightStatuses();
   const [saving, setSaving] = useState(false);
   const [activeLegIdx, setActiveLegIdx] = useState(initialLegIdx);
+  const jlTouchedRef = useRef(false);
+  const lastJlErrSigRef = useRef("");
 
   useEffect(() => {
     setActiveLegIdx(typeof initialLegIdx === "number" ? initialLegIdx : -1);
+    jlTouchedRef.current = false;
+    lastJlErrSigRef.current = "";
   }, [flight?.id, initialLegIdx]);
 
   const legs = Array.isArray(flight?.legs) ? flight.legs : [];
@@ -82,8 +95,8 @@ export function CompleteFlightModal({
   );
   const sectorActual = isMainSector ? flight?.actual || {} : activeLeg.actual || {};
   const sectorStatus = isMainSector
-    ? flight?.status || "ARRIVED"
-    : activeLeg.status || "ARRIVED";
+    ? flight?.status || "CONFIRMED"
+    : activeLeg.status || "CONFIRMED";
   const sectorCrewSlots = isMainSector
     ? Array.isArray(flight?.crewSlots)
       ? flight.crewSlots
@@ -138,9 +151,13 @@ export function CompleteFlightModal({
       setArrDate(aDate);
 
       const existing = sectorActual || {};
+      const rawMode = existing.nightMode;
       const initMode =
-        existing.nightMode ||
-        (Number(existing.night) > 0 ? "manual" : "auto");
+        rawMode === "auto" || rawMode === "block_sunset" || rawMode === "manual"
+          ? rawMode
+          : Number(existing.night) > 0
+          ? "manual"
+          : "auto";
       setDraft({
         actual: {
           std: existing.std || sectorStdIso || "",
@@ -180,11 +197,9 @@ export function CompleteFlightModal({
           notes: existing.notes || "",
         },
         status:
-          sectorStatus &&
-          sectorStatus !== "SCHEDULED" &&
-          sectorStatus !== "DEPARTED"
-            ? sectorStatus
-            : "ARRIVED",
+          sectorStatus === "CANCELLED"
+            ? "CANCELLED"
+            : "CONFIRMED",
       });
     }
   }, [flight, activeLegIdx, resolvedCrewDefaults]);
@@ -207,6 +222,7 @@ export function CompleteFlightModal({
   };
 
   const updTimeField = (field, dateStr, hhmm) => {
+    jlTouchedRef.current = true;
     if (!hhmm) {
       upd(field, "");
       return;
@@ -235,37 +251,6 @@ export function CompleteFlightModal({
     });
   };
 
-  const copyFromFW = () => {
-    const dDate = sectorStdIso ? String(sectorStdIso).slice(0, 10) : depDate;
-    const aDate = sectorStaIso ? String(sectorStaIso).slice(0, 10) : arrDate;
-    setDepDate(dDate);
-    setArrDate(aDate);
-
-    const stdHH = sectorStdIso ? String(sectorStdIso).slice(11, 16) : "12:00";
-    const staHH = sectorStaIso ? String(sectorStaIso).slice(11, 16) : "13:30";
-    const [sh, sm] = stdHH.split(":").map(Number);
-    const [eh, em] = staHH.split(":").map(Number);
-    let toMin = (sh || 0) * 60 + (sm || 0) + 10;
-    let ldgMin = (eh || 0) * 60 + (em || 0) - 6;
-    if (ldgMin < toMin) ldgMin = toMin + 30;
-    const toHH = minutesToHHMM(toMin % 1440);
-    const ldgHH = minutesToHHMM(ldgMin % 1440);
-
-    setDraft((d) => ({
-      ...d,
-      actual: {
-        ...(d.actual || {}),
-        std: sectorStdIso || `${dDate}T${stdHH}:00Z`,
-        sta: sectorStaIso || `${aDate}T${staHH}:00Z`,
-        takeoff: d.actual?.takeoff || `${dDate}T${toHH}:00Z`,
-        landing: d.actual?.landing || `${aDate}T${ldgHH}:00Z`,
-        pic: d.actual?.pic || resolvedCrewDefaults.pic || "",
-        sic: d.actual?.sic || resolvedCrewDefaults.sic || "",
-      },
-    }));
-    showToast("تم نسخ بيانات الرحلة المجدولة (UTC)", "success");
-  };
-
   const bloffHHMM = draft.actual?.std ? String(draft.actual.std).slice(11, 16) : "";
   const toHHMM = draft.actual?.takeoff ? String(draft.actual.takeoff).slice(11, 16) : "";
   const ldgHHMM = draft.actual?.landing ? String(draft.actual.landing).slice(11, 16) : "";
@@ -273,6 +258,35 @@ export function CompleteFlightModal({
 
   const blockDur = calcDuration24(bloffHHMM, blonHHMM);
   const flightDur = calcDuration24(toHHMM, ldgHHMM);
+  const schedStdHHMM = sectorStdIso ? String(sectorStdIso).slice(11, 16) : "";
+  const schedStaHHMM = sectorStaIso ? String(sectorStaIso).slice(11, 16) : "";
+  const schedDur = calcDuration24(schedStdHHMM, schedStaHHMM);
+  const jlValidation = useMemo(
+    () =>
+      validateJourneyLogTimings({
+        bloffHHMM,
+        toHHMM,
+        ldgHHMM,
+        blonHHMM,
+        schedStdHHMM,
+        schedStaHHMM,
+      }),
+    [bloffHHMM, toHHMM, ldgHHMM, blonHHMM, schedStdHHMM, schedStaHHMM]
+  );
+  useEffect(() => {
+    jlTouchedRef.current = false;
+    lastJlErrSigRef.current = "";
+  }, [flight?.id, activeLegIdx]);
+  useEffect(() => {
+    if (!jlValidation.hasError) {
+      lastJlErrSigRef.current = "";
+      return;
+    }
+    if (jlTouchedRef.current && jlValidation.signature !== lastJlErrSigRef.current) {
+      lastJlErrSigRef.current = jlValidation.signature;
+      alertError();
+    }
+  }, [jlValidation.hasError, jlValidation.signature]);
   const acftObj = (fleet || []).find((a) => a.reg === sectorAcft);
 
   const autoNightCalc = useMemo(
@@ -289,14 +303,28 @@ export function CompleteFlightModal({
     [sectorDep, sectorArr, depDate, sectorBaseDate, toHHMM, ldgHHMM, bloffHHMM, blonHHMM]
   );
 
-  const nightMode = draft.actual?.nightMode || "auto";
+  const blockNightCalc = useMemo(
+    () =>
+      calcBlockNightMinutes({
+        depCode: sectorDep,
+        arrCode: sectorArr,
+        dateStr: depDate || sectorBaseDate,
+        bloffHHMM,
+        blonHHMM,
+      }),
+    [sectorDep, sectorArr, depDate, sectorBaseDate, bloffHHMM, blonHHMM]
+  );
+
+  const rawNightMode = draft.actual?.nightMode || "auto";
+  const nightMode =
+    rawNightMode === "auto" || rawNightMode === "block_sunset" || rawNightMode === "manual"
+      ? rawNightMode
+      : "manual";
   const effectiveNightMin =
     nightMode === "auto"
       ? autoNightCalc.minutes
-      : nightMode === "flight_time"
-      ? flightDur.minutes
-      : nightMode === "full_block"
-      ? blockDur.minutes
+      : nightMode === "block_sunset"
+      ? blockNightCalc.minutes
       : Number(draft.actual?.night ?? 0);
   const effectiveNightHHMM = minutesToHHMM(effectiveNightMin);
 
@@ -318,11 +346,11 @@ export function CompleteFlightModal({
           },
         };
       });
-    } else if (nightMode === "flight_time") {
+    } else if (nightMode === "block_sunset") {
       setDraft((d) => {
         if (
-          d.actual?.night === flightDur.minutes &&
-          d.actual?.nightTime === flightDur.hhmm
+          d.actual?.night === blockNightCalc.minutes &&
+          d.actual?.nightTime === blockNightCalc.hhmm
         ) {
           return d;
         }
@@ -330,25 +358,8 @@ export function CompleteFlightModal({
           ...d,
           actual: {
             ...(d.actual || {}),
-            night: flightDur.minutes,
-            nightTime: flightDur.hhmm,
-          },
-        };
-      });
-    } else if (nightMode === "full_block") {
-      setDraft((d) => {
-        if (
-          d.actual?.night === blockDur.minutes &&
-          d.actual?.nightTime === blockDur.hhmm
-        ) {
-          return d;
-        }
-        return {
-          ...d,
-          actual: {
-            ...(d.actual || {}),
-            night: blockDur.minutes,
-            nightTime: blockDur.hhmm,
+            night: blockNightCalc.minutes,
+            nightTime: blockNightCalc.hhmm,
           },
         };
       });
@@ -357,15 +368,14 @@ export function CompleteFlightModal({
     nightMode,
     autoNightCalc.minutes,
     autoNightCalc.hhmm,
-    flightDur.minutes,
-    flightDur.hhmm,
-    blockDur.minutes,
-    blockDur.hhmm,
+    blockNightCalc.minutes,
+    blockNightCalc.hhmm,
   ]);
 
+  const activeNightCalc = nightMode === "block_sunset" ? blockNightCalc : autoNightCalc;
   const sunsetHint =
-    autoNightCalc?.source === "solar" && autoNightCalc?.depSun?.sunsetUtc
-      ? `Sunset ${sectorDep || ""}: ${autoNightCalc.depSun.sunsetUtc}z`
+    activeNightCalc?.source === "solar" && activeNightCalc?.depSun?.sunsetUtc
+      ? `Sunset ${sectorDep || ""}: ${activeNightCalc.depSun.sunsetUtc}z`
       : "";
 
   const handleSave = async () => {
@@ -383,7 +393,7 @@ export function CompleteFlightModal({
       std: stdValue,
       sta: staValue,
     };
-    const savedStatus = draft.status || "ARRIVED";
+    const savedStatus = draft.status || "CONFIRMED";
 
     setSaving(true);
     try {
@@ -408,7 +418,7 @@ export function CompleteFlightModal({
       onClose();
     } catch (e) {
       console.error("Save JL error:", e);
-      showToast("فشل الحفظ: " + (e?.message || e), "error");
+      showToast(lbl("فشل الحفظ: ", "Save failed: ") + (e?.message || e), "error");
     } finally {
       setSaving(false);
     }
@@ -423,6 +433,7 @@ export function CompleteFlightModal({
       onClick={onClose}
     >
       <div
+        dir={langMode === "en" ? "ltr" : "rtl"}
         className="w-full max-w-xl max-h-[92vh] rounded-xl border shadow-2xl flex flex-col overflow-hidden"
         style={{
           backgroundColor: "var(--bg-card)",
@@ -443,7 +454,7 @@ export function CompleteFlightModal({
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-xs sm:text-sm font-bold truncate">
-                  الرحلة المكتملة · Journey Log
+                  {lbl("الرحلة المكتملة · سجل الرحلة (JL)", "Completed Flight · Journey Log")}
                 </h2>
                 <span className="text-xs font-mono font-bold text-sky-600 dark:text-sky-400">
                   {sectorFlightNo} · {sectorDep} → {sectorArr}
@@ -468,7 +479,7 @@ export function CompleteFlightModal({
               borderColor: "var(--border-default)",
               color: "var(--text-muted)",
             }}
-            title="إغلاق (ESC)"
+            title={lbl("إغلاق (ESC)", "Close (ESC)")}
           >
             <X className="w-4 h-4" />
           </button>
@@ -481,7 +492,7 @@ export function CompleteFlightModal({
             style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
           >
             <span className="text-[10px] font-bold shrink-0" style={{ color: "var(--text-muted)" }}>
-              السكتر:
+              {lbl("السكتر:", "Sector:")}
             </span>
             <button
               type="button"
@@ -513,55 +524,80 @@ export function CompleteFlightModal({
 
         {/* ═══ SIMPLE FORM BODY (MATCHING SCREENSHOTS) ═══ */}
         <main className="flex-1 overflow-y-auto text-xs" dir="ltr">
-          {/* 1. COPY DATA FROM FW + BLOFF* / T/O* / LDG* / BLON* */}
+          {/* 1. BLOFF* / T/O* / LDG* / BLON* */}
           <div className="p-3 border-b space-y-2" style={{ borderColor: "var(--border-default)" }}>
             <div className="flex flex-wrap items-end gap-2">
-              <button
-                type="button"
-                onClick={copyFromFW}
-                className="px-2.5 py-1.5 rounded text-[11px] font-bold text-white uppercase tracking-tight leading-tight shrink-0 transition hover:opacity-90 active:scale-95 shadow-2xs"
-                style={{ backgroundColor: "#0ea5e9" }}
-              >
-                COPY DATA
-                <br />
-                FROM FW
-              </button>
-
-              <div className="grid grid-cols-4 gap-1.5 flex-1 min-w-[240px]">
+              <div className="grid grid-cols-4 gap-2 flex-1 min-w-[240px]">
                 <div>
-                  <label className="block text-[10.5px] font-bold mb-0.5">BLOFF*:</label>
+                  <label
+                    className={`block text-[10.5px] font-bold mb-0.5 ${
+                      jlValidation.invalidFields.bloff
+                        ? "text-red-600 dark:text-red-400"
+                        : ""
+                    }`}
+                  >
+                    BLOFF*:
+                  </label>
                   <Time24Input
                     value={bloffHHMM}
                     onChange={(hhmm) => updTimeField("std", depDate, hhmm)}
                     compact={true}
                     showNowButton={false}
+                    invalid={jlValidation.invalidFields.bloff}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10.5px] font-bold mb-0.5">T/O*:</label>
+                  <label
+                    className={`block text-[10.5px] font-bold mb-0.5 ${
+                      jlValidation.invalidFields.to
+                        ? "text-red-600 dark:text-red-400"
+                        : ""
+                    }`}
+                  >
+                    T/O*:
+                  </label>
                   <Time24Input
                     value={toHHMM}
                     onChange={(hhmm) => updTimeField("takeoff", depDate, hhmm)}
                     compact={true}
                     showNowButton={false}
+                    invalid={jlValidation.invalidFields.to}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10.5px] font-bold mb-0.5">LDG*:</label>
+                  <label
+                    className={`block text-[10.5px] font-bold mb-0.5 ${
+                      jlValidation.invalidFields.ldg
+                        ? "text-red-600 dark:text-red-400"
+                        : ""
+                    }`}
+                  >
+                    LDG*:
+                  </label>
                   <Time24Input
                     value={ldgHHMM}
                     onChange={(hhmm) => updTimeField("landing", arrDate, hhmm)}
                     compact={true}
                     showNowButton={false}
+                    invalid={jlValidation.invalidFields.ldg}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10.5px] font-bold mb-0.5">BLON*:</label>
+                  <label
+                    className={`block text-[10.5px] font-bold mb-0.5 ${
+                      jlValidation.invalidFields.blon
+                        ? "text-red-600 dark:text-red-400"
+                        : ""
+                    }`}
+                  >
+                    BLON*:
+                  </label>
                   <Time24Input
                     value={blonHHMM}
                     onChange={(hhmm) => updTimeField("sta", arrDate, hhmm)}
                     compact={true}
                     showNowButton={false}
+                    invalid={jlValidation.invalidFields.blon}
                   />
                 </div>
               </div>
@@ -571,57 +607,89 @@ export function CompleteFlightModal({
               className="flex items-center justify-between text-[11px] font-mono tabular-nums pt-0.5"
               style={{ color: "var(--text-muted)" }}
             >
-              <span>All times in UTC</span>
+              <span>
+                All times in UTC
+                {schedDur.minutes > 0 ? ` · Sched: ${schedDur.hhmm}` : ""}
+              </span>
               <div className="flex items-center gap-6 font-bold" style={{ color: "var(--text-primary)" }}>
-                <span>Σ {toHHMM && ldgHHMM ? flightDur.hhmm : "00:00"}</span>
-                <span>Σ {bloffHHMM && blonHHMM ? blockDur.hhmm : "00:00"}</span>
+                <span
+                  className={
+                    jlValidation.invalidFields.to || jlValidation.invalidFields.ldg
+                      ? "text-red-600 dark:text-red-400"
+                      : ""
+                  }
+                >
+                  Σ {toHHMM && ldgHHMM ? flightDur.hhmm : "00:00"}
+                </span>
+                <span
+                  className={
+                    jlValidation.invalidFields.bloff || jlValidation.invalidFields.blon
+                      ? "text-red-600 dark:text-red-400"
+                      : ""
+                  }
+                >
+                  Σ {bloffHHMM && blonHHMM ? blockDur.hhmm : "00:00"}
+                </span>
               </div>
             </div>
 
-            {/* Fuel Block (Simple 2-column label/input rows) */}
-            <div className="space-y-1.5 pt-1.5">
-              <div className="grid grid-cols-[140px_1fr] items-center gap-2">
-                <label className="text-[11px] font-medium">Block fuel*:</label>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    value={draft.actual?.blockFuel ?? ""}
-                    onChange={(e) => handleFuelChange("blockFuel", e.target.value)}
-                    placeholder="7500"
-                    className="w-28 h-7 px-2 text-xs font-mono tabular-nums rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none focus:border-sky-500"
-                  />
-                  <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>{fuelUnit}</span>
+            {jlValidation.hasError && (
+              <div
+                dir={langMode !== "en" ? "rtl" : "ltr"}
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-red-400/70 bg-red-50 dark:bg-red-950/40 px-2.5 py-1.5 text-[11px] font-semibold text-red-700 dark:text-red-300"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
+                <div className="space-y-0.5 leading-snug">
+                  {jlValidation.issues.map((issue) => (
+                    <div key={issue.code}>{lbl(issue.ar, issue.en)}</div>
+                  ))}
                 </div>
               </div>
+            )}
 
-              <div className="grid grid-cols-[140px_1fr] items-center gap-2">
-                <label className="text-[11px] font-medium">Fuel used*:</label>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    value={draft.actual?.fuelUsed ?? ""}
-                    onChange={(e) => handleFuelChange("fuelUsed", e.target.value)}
-                    placeholder="3850"
-                    className="w-28 h-7 px-2 text-xs font-mono tabular-nums rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none focus:border-sky-500"
-                  />
-                  <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>{fuelUnit}</span>
-                </div>
+            {/* Fuel Block (Compact 3-up row) */}
+            <div className="grid grid-cols-3 gap-2 pt-1.5">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                  Block fuel* ({fuelUnit})
+                </label>
+                <input
+                  type="number"
+                  value={draft.actual?.blockFuel ?? ""}
+                  onChange={(e) => handleFuelChange("blockFuel", e.target.value)}
+                  placeholder="7500"
+                  className="w-full h-7 px-2 text-xs font-mono tabular-nums rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none focus:border-sky-500"
+                />
               </div>
-
-              <div className="grid grid-cols-[140px_1fr] items-center gap-2">
-                <label className="text-[11px] font-medium">Fuel remaining*:</label>
-                <div className="flex items-center gap-1.5">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                  Fuel used* ({fuelUnit})
+                </label>
+                <input
+                  type="number"
+                  value={draft.actual?.fuelUsed ?? ""}
+                  onChange={(e) => handleFuelChange("fuelUsed", e.target.value)}
+                  placeholder="3850"
+                  className="w-full h-7 px-2 text-xs font-mono tabular-nums rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none focus:border-sky-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-0.5">
+                  Remaining*
+                </label>
+                <div className="flex items-center gap-1">
                   <input
                     type="number"
                     value={draft.actual?.fuelRemaining ?? ""}
                     onChange={(e) => handleFuelChange("fuelRemaining", e.target.value)}
                     placeholder="3650"
-                    className="w-28 h-7 px-2 text-xs font-mono tabular-nums font-bold rounded border bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-emerald-600 dark:text-emerald-400 outline-none"
+                    className="w-full h-7 px-2 text-xs font-mono tabular-nums font-bold rounded border bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-emerald-600 dark:text-emerald-400 outline-none"
                   />
                   <select
                     value={fuelUnit}
                     onChange={(e) => upd("fuelUnit", e.target.value)}
-                    className="h-7 px-1.5 text-[11px] rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
+                    className="h-7 px-1 text-[11px] rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none shrink-0"
                   >
                     <option value="lbs">lbs</option>
                     <option value="kg">kg</option>
@@ -632,224 +700,231 @@ export function CompleteFlightModal({
           </div>
 
           {/* 2. OPTIONAL JL FIELDS SECTION HEADER */}
-          <div className="px-3 py-1.5 bg-slate-200/75 dark:bg-slate-800/80 border-b text-[11px] font-bold uppercase tracking-wide text-slate-700 dark:text-slate-200" style={{ borderColor: "var(--border-default)" }}>
+          <div className="px-3 py-1 bg-slate-200/75 dark:bg-slate-800/80 border-b text-[10.5px] font-bold uppercase tracking-wide text-slate-700 dark:text-slate-200" style={{ borderColor: "var(--border-default)" }}>
             OPTIONAL JL FIELDS
           </div>
 
-          {/* 3. OPTIONAL JL FIELDS ROWS */}
-          <div className="p-3 space-y-2">
-            {/* In-flight Rest Facility */}
-            <div className="grid grid-cols-[140px_1fr] items-center gap-2">
-              <label className="text-[11px] font-medium">In-flight Rest Facility:</label>
-              <select
-                value={draft.actual?.restFacility || "Suitable"}
-                onChange={(e) => upd("restFacility", e.target.value)}
-                className="w-44 h-7 px-2 text-xs rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
-              >
-                <option value="Suitable">Suitable</option>
-                <option value="Not Suitable">Not Suitable</option>
-                <option value="Class 1">Class 1</option>
-                <option value="Class 2">Class 2</option>
-                <option value="Class 3">Class 3</option>
-              </select>
-            </div>
-
-            {/* Uplift */}
-            <div className="grid grid-cols-[140px_1fr] items-center gap-2">
-              <label className="text-[11px] font-medium">Uplift:</label>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="number"
-                  value={draft.actual?.uplift ?? ""}
-                  onChange={(e) =>
-                    upd("uplift", e.target.value === "" ? "" : Number(e.target.value))
-                  }
-                  placeholder="0"
-                  className="w-24 h-7 px-2 text-xs font-mono tabular-nums rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none focus:border-sky-500"
-                />
+          {/* 3. OPTIONAL JL FIELDS — COMPACT 2-COLUMN GRID */}
+          <div className="p-2.5 space-y-2">
+            <div className="grid grid-cols-2 gap-x-2.5 gap-y-1.5">
+              {/* In-flight Rest Facility */}
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">In-flight Rest Facility</label>
                 <select
-                  value={draft.actual?.upliftUnit || "lbs"}
-                  onChange={(e) => upd("upliftUnit", e.target.value)}
-                  className="h-7 px-1.5 text-xs rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
+                  value={draft.actual?.restFacility || "Suitable"}
+                  onChange={(e) => upd("restFacility", e.target.value)}
+                  className="w-full h-7 px-2 text-xs rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
                 >
-                  <option value="lbs">lbs</option>
-                  <option value="kg">kg</option>
+                  <option value="Suitable">Suitable</option>
+                  <option value="Not Suitable">Not Suitable</option>
+                  <option value="Class 1">Class 1</option>
+                  <option value="Class 2">Class 2</option>
+                  <option value="Class 3">Class 3</option>
                 </select>
+              </div>
+
+              {/* Pilot monitoring */}
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">Pilot monitoring</label>
+                <input
+                  type="text"
+                  value={draft.actual?.pilotMonitoring || ""}
+                  onChange={(e) => upd("pilotMonitoring", e.target.value)}
+                  placeholder="---"
+                  className="w-full h-7 px-2 text-xs rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none focus:border-sky-500"
+                />
+              </div>
+
+              {/* Uplift */}
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">Uplift</label>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    value={draft.actual?.uplift ?? ""}
+                    onChange={(e) =>
+                      upd("uplift", e.target.value === "" ? "" : Number(e.target.value))
+                    }
+                    placeholder="0"
+                    className="w-full h-7 px-2 text-xs font-mono tabular-nums rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none focus:border-sky-500"
+                  />
+                  <select
+                    value={draft.actual?.upliftUnit || "lbs"}
+                    onChange={(e) => upd("upliftUnit", e.target.value)}
+                    className="h-7 px-1 text-xs rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none shrink-0"
+                  >
+                    <option value="lbs">lbs</option>
+                    <option value="kg">kg</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Flight log */}
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">Flight log Ref</label>
+                <input
+                  type="text"
+                  value={draft.actual?.flightLogRef || ""}
+                  onChange={(e) => upd("flightLogRef", e.target.value)}
+                  placeholder="---"
+                  className="w-full h-7 px-2 text-xs font-mono rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
+                />
+              </div>
+
+              {/* Delay code */}
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">Delay code</label>
+                <DelayCodeInput
+                  code={draft.actual?.delayCode || ""}
+                  minutes={draft.actual?.delayMinutes ?? ""}
+                  onChangeCode={(c) => upd("delayCode", c)}
+                  onChangeMinutes={(m) => upd("delayMinutes", m)}
+                  className="w-full"
+                />
+              </div>
+
+              {/* Night time (Post-sunset Flight Time / Block Time only) */}
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">Night time (Sunset)</label>
+                <NightTimeInput
+                  valueHHMM={effectiveNightHHMM}
+                  nightMode={nightMode}
+                  sunsetInAirHHMM={autoNightCalc.hhmm}
+                  sunsetBlockHHMM={blockNightCalc.hhmm}
+                  sunsetInfoText={
+                    nightMode === "auto"
+                      ? `${sunsetHint ? `${sunsetHint} · ` : ""}${lbl("فلايت تيم بعد الغروب", "Airborne after sunset")}`
+                      : nightMode === "block_sunset"
+                      ? `${sunsetHint ? `${sunsetHint} · ` : ""}${lbl("بلوك تايم بعد الغروب", "Block after sunset")}`
+                      : ""
+                  }
+                  onSelectPreset={(modeId, hhmm, mins) => {
+                    setDraft((d) => ({
+                      ...d,
+                      actual: {
+                        ...(d.actual || {}),
+                        nightMode: modeId,
+                        nightTime: hhmm,
+                        night: mins,
+                      },
+                    }));
+                  }}
+                  onManualChange={(hhmm, mins) => {
+                    setDraft((d) => ({
+                      ...d,
+                      actual: {
+                        ...(d.actual || {}),
+                        nightMode: "manual",
+                        nightTime: hhmm,
+                        night: mins,
+                      },
+                    }));
+                  }}
+                  className="w-full"
+                />
               </div>
             </div>
 
-            {/* Pilot monitoring */}
-            <div className="grid grid-cols-[140px_1fr] items-center gap-2">
-              <label className="text-[11px] font-medium">Pilot monitoring:</label>
-              <input
-                type="text"
-                value={draft.actual?.pilotMonitoring || ""}
-                onChange={(e) => upd("pilotMonitoring", e.target.value)}
-                placeholder="---"
-                className="w-36 h-7 px-2 text-xs rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none focus:border-sky-500"
-              />
+            {/* PAX / Children / Infants / Bags / Cargo 5-up row */}
+            <div className="grid grid-cols-5 gap-1.5">
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">PAX</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={draft.actual?.paxCount ?? ""}
+                  onChange={(e) => upd("paxCount", e.target.value)}
+                  placeholder="0"
+                  className="w-full h-7 px-2 text-xs font-mono tabular-nums rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">Children</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={draft.actual?.childrenCount ?? ""}
+                  onChange={(e) => upd("childrenCount", e.target.value)}
+                  placeholder="0"
+                  className="w-full h-7 px-2 text-xs font-mono tabular-nums rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">Infants</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={draft.actual?.infantsCount ?? ""}
+                  onChange={(e) => upd("infantsCount", e.target.value)}
+                  placeholder="0"
+                  className="w-full h-7 px-2 text-xs font-mono tabular-nums rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">Bags</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={draft.actual?.bagsCount ?? ""}
+                  onChange={(e) => upd("bagsCount", e.target.value)}
+                  placeholder="0"
+                  className="w-full h-7 px-2 text-xs font-mono tabular-nums rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">Cargo</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={draft.actual?.cargoWeight ?? ""}
+                  onChange={(e) => upd("cargoWeight", e.target.value)}
+                  placeholder="0"
+                  className="w-full h-7 px-2 text-xs font-mono tabular-nums rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
+                />
+              </div>
             </div>
 
-            {/* Delay code (Live searchable dropdown matching screenshot) */}
-            <div className="grid grid-cols-[140px_1fr] items-start gap-2">
-              <label className="text-[11px] font-medium pt-1">Delay code:</label>
-              <DelayCodeInput
-                code={draft.actual?.delayCode || ""}
-                minutes={draft.actual?.delayMinutes ?? ""}
-                onChangeCode={(c) => upd("delayCode", c)}
-                onChangeMinutes={(m) => upd("delayMinutes", m)}
-                isAr={isAr}
-                className="w-52 max-w-full"
-              />
-            </div>
-
-            {/* Night time (Quick-pick dropdown + airborne sunset default) */}
-            <div className="grid grid-cols-[140px_1fr] items-start gap-2">
-              <label className="text-[11px] font-medium pt-1">Night time:</label>
-              <NightTimeInput
-                valueHHMM={effectiveNightHHMM}
-                nightMode={nightMode}
-                sunsetInAirHHMM={autoNightCalc.hhmm}
-                flightTimeHHMM={flightDur.hhmm}
-                blockTimeHHMM={blockDur.hhmm}
-                sunsetInfoText={
-                  nightMode === "auto"
-                    ? `${sunsetHint ? `${sunsetHint} · ` : ""}يُحتسب تلقائياً من الغروب في الجو`
-                    : ""
-                }
-                onSelectPreset={(modeId, hhmm, mins) => {
-                  setDraft((d) => ({
-                    ...d,
-                    actual: {
-                      ...(d.actual || {}),
-                      nightMode: modeId,
-                      nightTime: hhmm,
-                      night: mins,
-                    },
-                  }));
-                }}
-                onManualChange={(hhmm, mins) => {
-                  setDraft((d) => ({
-                    ...d,
-                    actual: {
-                      ...(d.actual || {}),
-                      nightMode: "manual",
-                      nightTime: hhmm,
-                      night: mins,
-                    },
-                  }));
-                }}
-                isAr={isAr}
-                className="w-32"
-              />
-            </div>
-
-            {/* PAX / Children / Infants / Bags / Cargo / Flight log */}
-            <div className="grid grid-cols-[140px_1fr] items-center gap-2">
-              <label className="text-[11px] font-medium">PAX:</label>
-              <input
-                type="number"
-                min={0}
-                value={draft.actual?.paxCount ?? ""}
-                onChange={(e) => upd("paxCount", e.target.value)}
-                placeholder="0"
-                className="w-24 h-7 px-2 text-xs font-mono tabular-nums rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
-              />
-            </div>
-
-            <div className="grid grid-cols-[140px_1fr] items-center gap-2">
-              <label className="text-[11px] font-medium">Children:</label>
-              <input
-                type="number"
-                min={0}
-                value={draft.actual?.childrenCount ?? ""}
-                onChange={(e) => upd("childrenCount", e.target.value)}
-                placeholder="0"
-                className="w-24 h-7 px-2 text-xs font-mono tabular-nums rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
-              />
-            </div>
-
-            <div className="grid grid-cols-[140px_1fr] items-center gap-2">
-              <label className="text-[11px] font-medium">Infants:</label>
-              <input
-                type="number"
-                min={0}
-                value={draft.actual?.infantsCount ?? ""}
-                onChange={(e) => upd("infantsCount", e.target.value)}
-                placeholder="0"
-                className="w-24 h-7 px-2 text-xs font-mono tabular-nums rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
-              />
-            </div>
-
-            <div className="grid grid-cols-[140px_1fr] items-center gap-2">
-              <label className="text-[11px] font-medium">Bags:</label>
-              <input
-                type="number"
-                min={0}
-                value={draft.actual?.bagsCount ?? ""}
-                onChange={(e) => upd("bagsCount", e.target.value)}
-                placeholder="0"
-                className="w-24 h-7 px-2 text-xs font-mono tabular-nums rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
-              />
-            </div>
-
-            <div className="grid grid-cols-[140px_1fr] items-center gap-2">
-              <label className="text-[11px] font-medium">Cargo:</label>
-              <input
-                type="number"
-                min={0}
-                value={draft.actual?.cargoWeight ?? ""}
-                onChange={(e) => upd("cargoWeight", e.target.value)}
-                placeholder="0"
-                className="w-24 h-7 px-2 text-xs font-mono tabular-nums rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
-              />
-            </div>
-
-            <div className="grid grid-cols-[140px_1fr] items-center gap-2">
-              <label className="text-[11px] font-medium">Flight log:</label>
-              <input
-                type="text"
-                value={draft.actual?.flightLogRef || ""}
-                onChange={(e) => upd("flightLogRef", e.target.value)}
-                placeholder="---"
-                className="w-32 h-7 px-2 text-xs font-mono rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
-              />
-            </div>
-
-            <div className="grid grid-cols-[140px_1fr] items-center gap-2">
-              <label className="text-[11px] font-medium">Discretion for extension:</label>
-              <input
-                type="checkbox"
-                checked={Boolean(draft.actual?.discretionExtension)}
-                onChange={(e) => upd("discretionExtension", e.target.checked)}
-                className="w-4 h-4 accent-sky-600 rounded cursor-pointer"
-              />
-            </div>
-
-            <div className="grid grid-cols-[140px_1fr] items-center gap-2 pt-1 border-t" style={{ borderColor: "var(--border-default)" }}>
-              <label className="text-[11px] font-medium">Status:</label>
-              <select
-                value={draft.status}
-                onChange={(e) => setDraft({ ...draft, status: e.target.value })}
-                className="w-44 h-7 px-2 text-xs font-bold rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
-              >
-                <option value="ARRIVED">ARRIVED — وصلت</option>
-                <option value="DEPARTED">DEPARTED — غادرت</option>
-                <option value="IN_FLIGHT">IN_FLIGHT — بالجو</option>
-                <option value="DELAYED">DELAYED — متأخرة</option>
-                <option value="CANCELLED">CANCELLED — ملغاة</option>
-              </select>
-            </div>
-
-            <div className="grid grid-cols-[140px_1fr] items-center gap-2">
-              <label className="text-[11px] font-medium">Remarks:</label>
-              <input
-                type="text"
-                value={draft.actual?.notes || ""}
-                onChange={(e) => upd("notes", e.target.value)}
-                placeholder="Notes..."
-                className="w-full max-w-xs h-7 px-2 text-xs rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
-              />
+            {/* Status + Discretion + Remarks compact bottom bar */}
+            <div className="grid grid-cols-[150px_1fr_auto] items-end gap-2 pt-1.5 border-t" style={{ borderColor: "var(--border-default)" }}>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">Status</label>
+                <select
+                  value={draft.status}
+                  onChange={(e) => setDraft({ ...draft, status: e.target.value })}
+                  className="w-full h-7 px-2 text-xs font-bold rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
+                >
+                  {draft.status &&
+                    !flightStatuses.some(
+                      (s) => String(s.key).toUpperCase() === String(draft.status).toUpperCase()
+                    ) && (
+                      <option value={draft.status}>{draft.status}</option>
+                    )}
+                  {flightStatuses.map((st) => (
+                    <option key={st.key} value={st.key}>
+                      {lbl(`${st.ar || st.key} (${st.key})`, st.en || st.key)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-0.5">Remarks</label>
+                <input
+                  type="text"
+                  value={draft.actual?.notes || ""}
+                  onChange={(e) => upd("notes", e.target.value)}
+                  placeholder="Notes..."
+                  className="w-full h-7 px-2 text-xs rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 outline-none"
+                />
+              </div>
+              <label className="flex items-center gap-1.5 h-7 px-2 rounded border border-slate-200 dark:border-slate-700 cursor-pointer text-[11px] font-medium whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.actual?.discretionExtension)}
+                  onChange={(e) => upd("discretionExtension", e.target.checked)}
+                  className="w-3.5 h-3.5 accent-sky-600 rounded cursor-pointer"
+                />
+                <span>Discretion</span>
+              </label>
             </div>
           </div>
         </main>
@@ -877,7 +952,10 @@ export function CompleteFlightModal({
                 disabled={saving}
                 onClick={async () => {
                   const ok = await confirmAction(
-                    `هل أنت متأكد من حذف هذه الرحلة (${sectorFlightNo}) نهائياً؟`
+                    lbl(
+                      `هل أنت متأكد من حذف هذه الرحلة (${sectorFlightNo}) نهائياً؟`,
+                      `Are you sure you want to permanently delete flight ${sectorFlightNo}?`
+                    )
                   );
                   if (ok) {
                     await onDelete(flight.id);
@@ -904,6 +982,31 @@ export function CompleteFlightModal({
             >
               CANCEL
             </button>
+
+            {typeof onOpenJourneyLogForm === "function" && flight?.id && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  const previewFlight = isMainSector
+                    ? { ...flight, actual: { ...draft.actual }, status: draft.status || flight.status }
+                    : {
+                        ...flight,
+                        legs: legs.map((lg, idx) =>
+                          idx === activeLegIdx
+                            ? { ...lg, actual: { ...draft.actual }, status: draft.status || lg.status }
+                            : lg
+                        ),
+                      };
+                  onOpenJourneyLogForm(previewFlight, activeLegIdx);
+                }}
+                className="px-3 py-1.5 rounded text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 transition flex items-center gap-1.5 cursor-pointer"
+                title={lbl("عرض نموذج سجل الرحلة الرسمي بالبيانات المدخلة", "Open official Journey Log form with entered data")}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>JL FORM</span>
+              </button>
+            )}
           </div>
 
           <span className="text-[10.5px] font-mono tabular-nums hidden sm:inline" style={{ color: "var(--text-muted)" }}>

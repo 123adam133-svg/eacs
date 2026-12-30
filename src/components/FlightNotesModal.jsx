@@ -5,14 +5,15 @@
  * ═══════════════════════════════════════════════════════════ */
 import React, { useState, useEffect } from "react";
 import { X, Save, Trash2 } from "lucide-react";
-import { useT } from "../contexts";
+import { useT, useBiText, useLangMode } from "../contexts";
 import { showToast, confirmAction } from "../utils/dialog";
 
 export function FlightNotesModal({ flight, onClose, onSave }) {
   const t = useT();
+  const lbl = useBiText();
+  const langMode = useLangMode();
 
   const [notes, setNotes] = useState("");
-  const [permits, setPermits] = useState("");
   const [handling, setHandling] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -20,7 +21,6 @@ export function FlightNotesModal({ flight, onClose, onSave }) {
   useEffect(() => {
     if (flight) {
       setNotes(flight.notes || "");
-      setPermits(flight.permits || "");
       setHandling(flight.services || flight.handling || "");
     }
   }, [flight]);
@@ -32,7 +32,6 @@ export function FlightNotesModal({ flight, onClose, onSave }) {
     try {
       await onSave(flight.id, {
         notes,
-        permits,
         handling,
         services: handling,
       });
@@ -42,17 +41,16 @@ export function FlightNotesModal({ flight, onClose, onSave }) {
         onClose();
       }, 900);
     } catch (e) {
-      showToast("Save failed: " + e.message, "error");
+      showToast(lbl("فشل الحفظ: ", "Save failed: ") + e.message, "error");
     } finally {
       setSaving(false);
     }
   };
 
   const handleClear = async () => {
-    const ok = await confirmAction(t.clearAllConfirm || "مسح كل الحقول؟");
+    const ok = await confirmAction(t.clearAllConfirm || lbl("مسح كل الحقول؟", "Clear all fields?"));
     if (!ok) return;
     setNotes("");
-    setPermits("");
     setHandling("");
   };
 
@@ -62,6 +60,7 @@ export function FlightNotesModal({ flight, onClose, onSave }) {
       onClick={onClose}
     >
       <div
+        dir={langMode === "en" ? "ltr" : "rtl"}
         className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-auto shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -99,24 +98,7 @@ export function FlightNotesModal({ flight, onClose, onSave }) {
             </div>
           </section>
 
-          {/* 2. Permits */}
-          <section>
-            <label className="block text-sm font-bold text-slate-700 dark:text-slate-200 mb-2">
-              🛡️ {t.permits || "Permits"}
-            </label>
-            <textarea
-              value={permits}
-              onChange={(e) => setPermits(e.target.value)}
-              rows="3"
-              placeholder={t.writePermit || "Write permit details here…"}
-              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500"
-            />
-            <div className="text-[10px] text-slate-400 mt-1 text-end">
-              {permits.length} {t.characters || "chars"}
-            </div>
-          </section>
-
-          {/* 3. Handling */}
+          {/* 2. Handling */}
           <section>
             <label className="block text-sm font-bold text-slate-700 dark:text-slate-200 mb-2">
               🛠️ {t.handling || "Handling"}

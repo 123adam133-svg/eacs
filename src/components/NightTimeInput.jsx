@@ -1,26 +1,27 @@
 /* ═══════════════════════════════════════════════════════════
  * NIGHT TIME INPUT WITH QUICK-PICK POPOVER
- * Shows HH:MM editable input with dropdown options below:
- *  - XX:XX - night in air (sunset)
- *  - XX:XX - flight time
- *  - XX:XX - block time
+ * Shows HH:MM editable input with dropdown options strictly
+ * calculated from sunset:
+ *  - XX:XX - flight time after sunset (T/O → LDG)
+ *  - XX:XX - block time after sunset (BLOFF → BLON)
  * ═══════════════════════════════════════════════════════════ */
 import React, { useState, useRef, useEffect } from "react";
 import { ChevronDown } from "lucide-react";
 import { minutesToHHMM, hhmmToMinutes } from "../utils/flightTiming";
+import { useLangMode } from "../contexts";
 
 export function NightTimeInput({
   valueHHMM = "00:00",
   nightMode = "auto",
   sunsetInAirHHMM = "00:00",
-  flightTimeHHMM = "00:00",
-  blockTimeHHMM = "00:00",
+  sunsetBlockHHMM = "00:00",
   sunsetInfoText = "",
   onSelectPreset,
   onManualChange,
-  isAr = true,
+  isAr: _isArProp = true,
   className = "",
 }) {
+  const langMode = useLangMode();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState(valueHHMM || "00:00");
   const containerRef = useRef(null);
@@ -79,20 +80,14 @@ export function NightTimeInput({
     {
       id: "auto",
       hhmm: sunsetInAirHHMM || "00:00",
-      labelEn: "sunset in air",
-      labelAr: "من الغروب في الجو",
+      labelEn: "Flight time (after sunset)",
+      labelAr: "فلايت تيم بعد الغروب",
     },
     {
-      id: "flight_time",
-      hhmm: flightTimeHHMM || "00:00",
-      labelEn: "flight time",
-      labelAr: "زمن الطيران",
-    },
-    {
-      id: "full_block",
-      hhmm: blockTimeHHMM || "00:00",
-      labelEn: "block time",
-      labelAr: "زمن البلوك",
+      id: "block_sunset",
+      hhmm: sunsetBlockHHMM || "00:00",
+      labelEn: "Block time (after sunset)",
+      labelAr: "بلوك تايم بعد الغروب",
     },
   ];
 
@@ -149,9 +144,9 @@ export function NightTimeInput({
                 }`}
               >
                 <span>
-                  {p.hhmm} - {p.labelEn}
+                  {p.hhmm} - {langMode === "ar" ? p.labelAr : p.labelEn}
                 </span>
-                {isAr && (
+                {langMode === "bi" && (
                   <span className="text-[10px] font-sans text-slate-500 dark:text-slate-400" dir="rtl">
                     {p.labelAr}
                   </span>

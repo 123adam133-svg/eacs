@@ -2,7 +2,7 @@
  * POSITIONS SETTINGS TAB — Theme-aware (CSS Variables)
  * v2.0 — إدارة الوظائف + يتبع الثيم
  * ═══════════════════════════════════════════════════════════ */
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   Plus,
   Trash2,
@@ -13,15 +13,27 @@ import {
   GripVertical,
   RotateCcw,
   Info,
+  ArrowUp,
+  ArrowDown,
+  Plane,
+  Copy,
+  DollarSign,
+  Coins,
+  CheckCircle2,
 } from "lucide-react";
 import { Field } from "../components/ui/Field";
 import { Input } from "../components/ui/Input";
 import {
   DEFAULT_POSITION_OPTIONS,
   getPositionOptions,
+  getCrewAllowanceRateForPosition,
+  moveArrayItem,
+  normalizeAircraftDefaultPositionsMap,
+  resolveCanonicalPosKey,
 } from "../config/constants";
 import { settingsAPI } from "../api";
 import { showToast, confirmAction } from "../utils/dialog";
+import { useBiText, useLangMode } from "../contexts";
 
 const EMPTY_POSITION = {
   key: "",
@@ -29,6 +41,7 @@ const EMPTY_POSITION = {
   short: "",
   ar: "",
   defaultPlace: "",
+  allowanceRate: 150,
   locked: false,
   custom: true,
 };
@@ -36,18 +49,115 @@ const EMPTY_POSITION = {
 export function PositionsSettingsTab({
   settings,
   setSettings,
+  fleet = [],
   t,
-  lang,
   setSyncStatus,
 }) {
+  const lbl = useBiText();
+  const langMode = useLangMode();
   const [positions, setPositions] = useState([]);
   const [editingIndex, setEditingIndex] = useState(null);
   const [draft, setDraft] = useState(EMPTY_POSITION);
   const [saving, setSaving] = useState(false);
+  const [currency, setCurrency] = useState(() => settings?.crewAllowanceCurrency || "$");
+  const [defaultNights, setDefaultNights] = useState(() => Number(settings?.crewDefaultNightStops) || 1);
+  const [aircraftDefaultsMap, setAircraftDefaultsMap] = useState(() =>
+    normalizeAircraftDefaultPositionsMap(settings?.aircraftDefaultPositions)
+  );
+  const [selectedAcftTarget, setSelectedAcftTarget] = useState("__default");
+  const [customAcftRegInput, setCustomAcftRegInput] = useState("");
 
   useEffect(() => {
     setPositions(getPositionOptions(settings));
+    const parsedMap = normalizeAircraftDefaultPositionsMap(settings?.aircraftDefaultPositions);
+    if (Object.keys(parsedMap).length > 0) {
+      setAircraftDefaultsMap(parsedMap);
+    }
   }, [settings]);
+
+  const fleetAircraftTargets = useMemo(() => {
+    const seen = new Set();
+    const list = [];
+    (fleet || []).forEach((a) => {
+      const reg = String(a?.reg || "").trim().toUpperCase();
+      if (!reg || seen.has(reg)) return;
+      seen.add(reg);
+      list.push({ reg, type: String(a?.type || "").trim() });
+    });
+    Object.keys(aircraftDefaultsMap || {}).forEach((k) => {
+      if (k === "__default" || k.startsWith("__TYPE:") || seen.has(k)) return;
+      seen.add(k);
+      list.push({ reg: k, type: "" });
+    });
+    return list;
+  }, [fleet, aircraftDefaultsMap]);
+
+  const activeDefaultKeys = useMemo(() => {
+    const fallback =
+      aircraftDefaultsMap.__default && aircraftDefaultsMap.__default.length > 0
+        ? aircraftDefaultsMap.__default
+        : ["captain", "firstOfficer"];
+    const targetList =
+      selectedAcftTarget === "__default"
+        ? fallback
+        : aircraftDefaultsMap[selectedAcftTarget] || fallback;
+    const validKeySet = new Set(positions.map((p) => String(p.key)));
+    const cleaned = [];
+    targetList.forEach((rawKey) => {
+      const canon = resolveCanonicalPosKey(rawKey, { positions });
+      if (validKeySet.has(canon) && !cleaned.includes(canon)) {
+        cleaned.push(canon);
+      }
+    });
+    return cleaned;
+  }, [aircraftDefaultsMap, selectedAcftTarget, positions]);
+
+  const setTargetDefaultKeys = (nextKeys) => {
+    setAircraftDefaultsMap((prev) => ({
+      ...prev,
+      [selectedAcftTarget]: nextKeys,
+    }));
+  };
+
+  const addPositionToTarget = (posKey) => {
+    if (!posKey || activeDefaultKeys.includes(posKey)) return;
+    setTargetDefaultKeys([...activeDefaultKeys, posKey]);
+  };
+
+  const removePositionFromTarget = (posKey) => {
+    if (activeDefaultKeys.length <= 1) {
+      showToast(
+        lbl("يجب إبقاء وظيفة واحدة على الأقل في القائمة الافتراضية", "At least one default position must remain"),
+        "warning"
+      );
+      return;
+    }
+    setTargetDefaultKeys(activeDefaultKeys.filter((k) => k !== posKey));
+  };
+
+  const moveTargetPosition = (idx, delta) => {
+    setTargetDefaultKeys(moveArrayItem(activeDefaultKeys, idx, delta));
+  };
+
+  const clearCustomTargetOverride = () => {
+    if (selectedAcftTarget === "__default") {
+      setTargetDefaultKeys(["captain", "firstOfficer"]);
+      return;
+    }
+    setAircraftDefaultsMap((prev) => {
+      const next = { ...prev };
+      delete next[selectedAcftTarget];
+      return next;
+    });
+    showToast(
+      lbl("تمت استعادة استخدام الافتراضي العام لهذه الطائرة", "Aircraft reset to inherit General Default"),
+      "info"
+    );
+  };
+
+  const handleMoveGlobalPosition = (idx, delta) => {
+    setPositions((prev) => moveArrayItem(prev, idx, delta));
+  };
 
   const startEdit = (idx) => {
     if (positions[idx].locked) return;
@@ -81,6 +191,7 @@ export function PositionsSettingsTab({
       short: draft.short.toUpperCase().trim(),
       en: draft.en || draft.short,
       ar: draft.ar || draft.short,
+      allowanceRate: Number(draft.allowanceRate) >= 0 ? Number(draft.allowanceRate) : 150,
     };
     setPositions(updated);
     cancelEdit();
@@ -109,6 +220,7 @@ export function PositionsSettingsTab({
       short: draft.short.toUpperCase().trim(),
       en: draft.en || `${draft.short} (${draft.short})`,
       ar: draft.ar || draft.short,
+      allowanceRate: Number(draft.allowanceRate) >= 0 ? Number(draft.allowanceRate) : 150,
       custom: true,
       locked: false,
     };
@@ -131,6 +243,37 @@ export function PositionsSettingsTab({
     setPositions(DEFAULT_POSITION_OPTIONS);
   };
 
+  const applyTemplatePresets = () => {
+    const next = positions.map((p) => {
+      const key = String(p.key || "").toLowerCase();
+      const s = String(p.short || "").toLowerCase();
+      let rate = 150;
+      if (key.includes("captain") || s === "cpt" || key.includes("tri")) rate = 200;
+      else if (key.includes("firstofficer") || s === "fo") rate = 200;
+      else if (key.includes("engineer") || s === "eng") rate = 200;
+      else if (key.includes("fa") || s.includes("fa") || s === "as" || s === "a/s") rate = 150;
+      else if (key.includes("security") || s === "sec" || s === "cc") rate = 150;
+      return { ...p, allowanceRate: rate };
+    });
+    setPositions(next);
+    setCurrency("$");
+    setDefaultNights(1);
+    showToast(
+      lbl(
+        "✅ تم تطبيق أسعار النموذج الرسمي (200$ للطيارين والمهندس، 150$ للضيافة والأمن)",
+        "Applied official template rates: $200 for Pilots/Engineer, $150 for Cabin/Security"
+      ),
+      "success"
+    );
+  };
+
+  const updatePositionRate = (idx, newRate) => {
+    const val = Number(newRate);
+    setPositions((prev) =>
+      prev.map((p, i) => (i === idx ? { ...p, allowanceRate: isNaN(val) ? 0 : val } : p))
+    );
+  };
+
   const saveAll = async () => {
     if (!setSettings) {
       showToast("⚠️ لا يمكن الحفظ — setSettings غير متاح", "warning");
@@ -139,15 +282,32 @@ export function PositionsSettingsTab({
     setSaving(true);
     try {
       setSyncStatus?.("syncing");
-      const payload = { positions: positions };
+      const ratesMap = {};
+      positions.forEach((p) => {
+        const rate = Number(p.allowanceRate) || 150;
+        if (p.key) ratesMap[p.key] = rate;
+        if (p.short) ratesMap[p.short] = rate;
+      });
+
+      const cleanedAircraftDefaults = normalizeAircraftDefaultPositionsMap(aircraftDefaultsMap);
+      const payload = {
+        positions: positions,
+        crewAllowanceRates: ratesMap,
+        crewAllowanceCurrency: currency,
+        crewDefaultNightStops: defaultNights,
+        aircraftDefaultPositions: cleanedAircraftDefaults,
+      };
       await settingsAPI.save(payload);
       const fresh = await settingsAPI.get();
       if (fresh) setSettings(fresh);
       else setSettings({ ...settings, ...payload });
       setSyncStatus?.("synced");
-      showToast("✅ تم حفظ الوظائف بنجاح", "success");
+      showToast(
+        lbl("✅ تم حفظ الوظائف وقيم العلاوة والوظائف الافتراضية للطائرات بنجاح", "✅ Positions, allowance rates & aircraft defaults saved"),
+        "success"
+      );
     } catch (e) {
-      showToast("❌ فشل الحفظ: " + e.message, "error");
+      showToast(lbl("❌ فشل الحفظ: ", "❌ Save failed: ") + e.message, "error");
       setSyncStatus?.("error");
     } finally {
       setSaving(false);
@@ -164,7 +324,10 @@ export function PositionsSettingsTab({
   };
 
   return (
-    <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-3 items-start fade-in">
+    <div
+      dir={langMode === "en" ? "ltr" : "rtl"}
+      className="w-full grid grid-cols-1 lg:grid-cols-12 gap-3 items-start fade-in"
+    >
       {/* ═══ Compact Header + Actions ═══ */}
       <div
         className="lg:col-span-12 p-3 rounded-xl text-white shadow-md-theme flex flex-wrap items-center justify-between gap-2.5"
@@ -176,12 +339,12 @@ export function PositionsSettingsTab({
           </div>
           <div>
             <h3 className="text-sm font-bold leading-tight">
-              {lang === "ar" ? "إدارة الوظائف" : "Positions Management"}
+              {lbl("إدارة الوظائف", "Positions Management")}
             </h3>
             <div className="text-[11px] opacity-85">
-              {positions.length} {lang === "ar" ? "وظيفة" : "positions"} ·{" "}
-              {customCount} {lang === "ar" ? "مخصصة" : "custom"} · {lockedCount}{" "}
-              {lang === "ar" ? "مقفلة" : "locked"}
+              {positions.length} {lbl("وظيفة", "positions")} ·{" "}
+              {customCount} {lbl("مخصصة", "custom")} · {lockedCount}{" "}
+              {lbl("مقفلة", "locked")}
             </div>
           </div>
         </div>
@@ -192,14 +355,14 @@ export function PositionsSettingsTab({
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white/15 hover:bg-white/25 text-white transition"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            {lang === "ar" ? "استعادة الافتراضي" : "Reset Defaults"}
+            {lbl("استعادة الافتراضي", "Reset Defaults")}
           </button>
           <button
             onClick={addNew}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-slate-900 hover:bg-slate-100 transition shadow-sm"
           >
             <Plus className="w-3.5 h-3.5" />
-            {lang === "ar" ? "إضافة وظيفة" : "Add Position"}
+            {lbl("إضافة وظيفة", "Add Position")}
           </button>
         </div>
       </div>
@@ -214,17 +377,23 @@ export function PositionsSettingsTab({
             }}
           >
             <tr style={{ color: "var(--text-primary)" }}>
+              <th className="px-2 py-2 text-center font-bold w-16">
+                {lbl("ترتيب", "Order")}
+              </th>
               <th className="px-3 py-2 text-start font-bold">Short</th>
               <th className="px-3 py-2 text-start font-bold">Key</th>
               <th className="px-3 py-2 text-start font-bold">
-                {lang === "ar" ? "الاسم (EN)" : "Name (EN)"}
+                {lbl("الاسم (EN)", "Name (EN)")}
               </th>
               <th className="px-3 py-2 text-start font-bold">
-                {lang === "ar" ? "الاسم (AR)" : "Name (AR)"}
+                {lbl("الاسم (AR)", "Name (AR)")}
               </th>
               <th className="px-3 py-2 text-center font-bold">GenDec</th>
+              <th className="px-3 py-2 text-center font-bold text-amber-600 dark:text-amber-400">
+                {lbl("العلاوة اليومية", "Per Diem")}
+              </th>
               <th className="px-3 py-2 text-center font-bold">
-                {lang === "ar" ? "إجراءات" : "Actions"}
+                {lbl("إجراءات", "Actions")}
               </th>
             </tr>
           </thead>
@@ -240,6 +409,9 @@ export function PositionsSettingsTab({
                       borderBottom: "1px solid var(--border-default)",
                     }}
                   >
+                    <td className="px-2 py-2 text-center text-[11px] font-mono text-slate-400">
+                      #{idx + 1}
+                    </td>
                     <td className="px-3 py-2">
                       <Input
                         value={draft.short || ""}
@@ -292,17 +464,32 @@ export function PositionsSettingsTab({
                       />
                     </td>
                     <td className="px-3 py-2">
+                      <div className="flex items-center gap-1 justify-center">
+                        <span className="text-xs font-bold text-amber-600 dark:text-amber-400">{currency}</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="10"
+                          value={draft.allowanceRate ?? 150}
+                          onChange={(e) =>
+                            setDraft({ ...draft, allowanceRate: Number(e.target.value) || 0 })
+                          }
+                          className="w-18 px-1.5 py-1 text-center text-xs font-mono font-bold rounded border border-amber-500/40 bg-amber-500/5 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                        />
+                      </div>
+                    </td>
+                    <td className="px-3 py-2">
                       <div className="flex items-center justify-center gap-1">
                         <button
                           onClick={saveEdit}
-                          className="p-1.5 rounded bg-emerald-500/15 text-emerald-500 hover:bg-emerald-500/25 transition"
+                          className="p-1.5 rounded bg-emerald-500/15 text-emerald-500 hover:bg-emerald-500/25 transition cursor-pointer"
                           title="حفظ"
                         >
                           <Save className="w-3.5 h-3.5" />
                         </button>
                         <button
                           onClick={cancelEdit}
-                          className="p-1.5 rounded bg-slate-500/15 text-slate-400 hover:bg-slate-500/25 transition"
+                          className="p-1.5 rounded bg-slate-500/15 text-slate-400 hover:bg-slate-500/25 transition cursor-pointer"
                           title="إلغاء"
                         >
                           <X className="w-3.5 h-3.5" />
@@ -325,6 +512,28 @@ export function PositionsSettingsTab({
                     e.currentTarget.style.backgroundColor = "transparent";
                   }}
                 >
+                  <td className="px-2 py-2 text-center">
+                    <div className="inline-flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleMoveGlobalPosition(idx, -1)}
+                        disabled={idx === 0}
+                        className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-25 text-slate-500 transition cursor-pointer"
+                        title={lbl("تحريك للأعلى", "Move Up")}
+                      >
+                        <ArrowUp className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleMoveGlobalPosition(idx, 1)}
+                        disabled={idx === positions.length - 1}
+                        className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-25 text-slate-500 transition cursor-pointer"
+                        title={lbl("تحريك للأسفل", "Move Down")}
+                      >
+                        <ArrowDown className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </td>
                   <td
                     className="px-3 py-2 font-mono font-bold"
                     style={{ color: "var(--text-primary)" }}
@@ -358,12 +567,26 @@ export function PositionsSettingsTab({
                   >
                     {p.defaultPlace || "—"}
                   </td>
+                  <td className="px-3 py-2 text-center">
+                    <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 font-mono font-bold text-xs">
+                      <span>{currency}</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="10"
+                        value={p.allowanceRate ?? 150}
+                        onChange={(e) => updatePositionRate(idx, e.target.value)}
+                        className="w-14 text-center bg-transparent border-0 focus:outline-none focus:ring-0 p-0 font-mono font-bold text-xs"
+                        title={lbl("تعديل قيمة العلاوة اليومية", "Edit Daily Per Diem")}
+                      />
+                    </div>
+                  </td>
                   <td className="px-3 py-2">
                     <div className="flex items-center justify-center gap-1">
                       <button
                         onClick={() => startEdit(idx)}
                         disabled={p.locked}
-                        className="p-1.5 rounded bg-sky-500/15 text-sky-500 hover:bg-sky-500/25 disabled:opacity-30 transition"
+                        className="p-1.5 rounded bg-sky-500/15 text-sky-500 hover:bg-sky-500/25 disabled:opacity-30 transition cursor-pointer"
                         title="تعديل"
                       >
                         <Edit className="w-3.5 h-3.5" />
@@ -371,7 +594,7 @@ export function PositionsSettingsTab({
                       <button
                         onClick={() => remove(idx)}
                         disabled={p.locked}
-                        className="p-1.5 rounded bg-rose-500/15 text-rose-500 hover:bg-rose-500/25 disabled:opacity-30 transition"
+                        className="p-1.5 rounded bg-rose-500/15 text-rose-500 hover:bg-rose-500/25 disabled:opacity-30 transition cursor-pointer"
                         title="حذف"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -389,6 +612,9 @@ export function PositionsSettingsTab({
                   borderBottom: "1px solid var(--border-default)",
                 }}
               >
+                <td className="px-2 py-2 text-center text-[11px] font-mono text-emerald-500">
+                  +
+                </td>
                 <td className="px-3 py-2">
                   <Input
                     value={draft.short || ""}
@@ -433,16 +659,31 @@ export function PositionsSettingsTab({
                   />
                 </td>
                 <td className="px-3 py-2">
+                  <div className="flex items-center gap-1 justify-center">
+                    <span className="text-xs font-bold text-amber-600 dark:text-amber-400">{currency}</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="10"
+                      value={draft.allowanceRate ?? 150}
+                      onChange={(e) =>
+                        setDraft({ ...draft, allowanceRate: Number(e.target.value) || 0 })
+                      }
+                      className="w-18 px-1.5 py-1 text-center text-xs font-mono font-bold rounded border border-amber-500/40 bg-amber-500/5 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    />
+                  </div>
+                </td>
+                <td className="px-3 py-2">
                   <div className="flex items-center justify-center gap-1">
                     <button
                       onClick={saveNew}
-                      className="p-1.5 rounded bg-emerald-500/15 text-emerald-500 hover:bg-emerald-500/25 transition"
+                      className="p-1.5 rounded bg-emerald-500/15 text-emerald-500 hover:bg-emerald-500/25 transition cursor-pointer"
                     >
                       <Save className="w-3.5 h-3.5" />
                     </button>
                     <button
                       onClick={cancelEdit}
-                      className="p-1.5 rounded bg-slate-500/15 text-slate-400 hover:bg-slate-500/25 transition"
+                      className="p-1.5 rounded bg-slate-500/15 text-slate-400 hover:bg-slate-500/25 transition cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -456,21 +697,79 @@ export function PositionsSettingsTab({
 
       {/* ═══ Side Save & Summary Column (3 cols) ═══ */}
       <div className="lg:col-span-3 space-y-3">
+        {/* ═══ Crew Allowance Receipt Per Diem Box ═══ */}
+        <div className="p-3.5 rounded-xl space-y-3" style={cardStyle}>
+          <div className="flex items-center gap-2 pb-2 border-b" style={{ borderColor: "var(--border-default)" }}>
+            <Coins className="w-4 h-4 text-amber-500" />
+            <div className="text-xs font-bold" style={{ color: "var(--text-primary)" }}>
+              {lbl("إعدادات علاوة السفر والمبيت", "Per Diem / Allowance Settings")}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div>
+              <label className="block text-[11px] font-bold mb-1" style={{ color: "var(--text-muted)" }}>
+                {lbl("العملة الافتراضية للعلاوة", "Default Currency")}
+              </label>
+              <div className="grid grid-cols-4 gap-1">
+                {["$", "USD", "EUR", "LYD"].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setCurrency(c)}
+                    className={`py-1 text-xs font-bold rounded border transition cursor-pointer text-center ${
+                      currency === c
+                        ? "bg-amber-500 text-slate-900 border-amber-600 shadow-2xs font-mono"
+                        : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                    }`}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold mb-1" style={{ color: "var(--text-muted)" }}>
+                {lbl("عدد الليالي الافتراضي", "Default Night Stops")}
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="30"
+                value={defaultNights}
+                onChange={(e) => setDefaultNights(Math.max(0, Number(e.target.value) || 0))}
+                className="w-full px-2.5 py-1 text-xs font-mono font-bold rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={applyTemplatePresets}
+              className="w-full mt-1 px-2.5 py-2 rounded-lg border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[11px] font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+              title={lbl("تطبيق أسعار نموذج الإيصال الرسمي: طيار 200$ · مهندس 200$ · مضيف 150$ · أمن 150$", "Apply official voucher preset: CPT/ENG $200, FA/SEC $150")}
+            >
+              <CheckCircle2 className="w-3.5 h-3.5 text-amber-500" />
+              <span>{lbl("تطبيق قيم النموذج المرفق", "Apply Voucher Presets")}</span>
+            </button>
+          </div>
+        </div>
+
         <div className="p-3.5 rounded-xl space-y-3" style={cardStyle}>
           <div className="text-xs font-bold" style={{ color: "var(--text-primary)" }}>
-            {lang === "ar" ? "حفظ واعتماد الوظائف" : "Publish Positions"}
+            {lbl("حفظ واعتماد الوظائف والعلاوات", "Publish Positions & Rates")}
           </div>
           <button
             onClick={saveAll}
             disabled={saving}
-            className="w-full px-4 py-2.5 disabled:opacity-50 text-white rounded-xl text-xs flex items-center justify-center gap-2 font-bold transition"
+            className="w-full px-4 py-2.5 disabled:opacity-50 text-white rounded-xl text-xs flex items-center justify-center gap-2 font-bold transition cursor-pointer"
             style={{
               background: "var(--brand-gradient)",
               boxShadow: "var(--shadow-md)",
             }}
           >
             <Save className="w-4 h-4" />
-            {saving ? "…" : lang === "ar" ? "حفظ الوظائف" : "Save Positions"}
+            {saving ? "…" : lbl("حفظ واعتماد التغييرات", "Save & Apply Changes")}
           </button>
         </div>
 
@@ -484,10 +783,248 @@ export function PositionsSettingsTab({
         >
           <Info className="w-4 h-4 shrink-0 mt-0.5" />
           <div>
-            <b>{lang === "ar" ? "ملاحظة:" : "Note:"}</b>{" "}
-            {lang === "ar"
-              ? "الوظائف المضافة ستظهر فوراً في قائمة Add Position عند تعديل رحلة، وستُضاف كعمود في Table View عند تعيين عضو."
-              : "New positions will appear immediately in the Add Position dropdown when editing a flight, and as a new column in Table View when assigned."}
+            <b>{lbl("ملاحظة:", "Note:")}</b>{" "}
+            {lbl(
+              "الوظائف المضافة ستظهر فوراً في قائمة Add Position عند تعديل رحلة، وستُضاف كعمود في Table View عند تعيين عضو.",
+              "New positions will appear immediately in the Add Position dropdown when editing a flight, and as a new column in Table View when assigned."
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ═══ Default Positions per Aircraft Section (12 cols) ═══ */}
+      <div className="lg:col-span-12 rounded-xl p-4 space-y-3" style={cardStyle}>
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b" style={{ borderColor: "var(--border-default)" }}>
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center">
+              <Plane className="w-4 h-4" />
+            </div>
+            <div>
+              <h4 className="text-xs font-extrabold" style={{ color: "var(--text-primary)" }}>
+                {lbl("الوظائف الافتراضية لكل طائرة (تلقائياً عند إنشاء الرحلة)", "Default Crew Positions per Aircraft")}
+              </h4>
+              <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                {lbl(
+                  "حدّد قائمة وترتيب الوظائف الافتراضية لكل طائرة. عند اختيار الطائرة في أي رحلة، ستظهر هذه الوظائف تلقائياً بالترتيب المحدد.",
+                  "Configure the default positions and order for each aircraft. Selecting an aircraft on a flight automatically loads these ordered slots."
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={customAcftRegInput}
+              onChange={(e) => setCustomAcftRegInput(e.target.value.toUpperCase())}
+              placeholder={lbl("تسجيل طائرة مخصص (مثل 5A-XYZ)", "Custom Reg (e.g. 5A-XYZ)")}
+              className="px-2.5 py-1 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 w-40 outline-none focus:border-sky-500"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const reg = customAcftRegInput.trim().toUpperCase();
+                if (!reg) return;
+                if (!aircraftDefaultsMap[reg]) {
+                  setAircraftDefaultsMap((prev) => ({
+                    ...prev,
+                    [reg]: [...activeDefaultKeys],
+                  }));
+                }
+                setSelectedAcftTarget(reg);
+                setCustomAcftRegInput("");
+              }}
+              className="px-2.5 py-1 rounded-lg text-xs font-bold bg-sky-600 text-white hover:bg-sky-700 transition cursor-pointer"
+            >
+              {lbl("+ إضافة", "+ Add")}
+            </button>
+          </div>
+        </div>
+
+        {/* Aircraft selector pills */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSelectedAcftTarget("__default")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 ${
+              selectedAcftTarget === "__default"
+                ? "bg-sky-600 text-white border-sky-700 shadow-xs"
+                : "border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 hover:border-sky-400"
+            }`}
+          >
+            <span>🌐</span>
+            <span>{lbl("الافتراضي العام", "General Default")}</span>
+            <span className="text-[10px] opacity-80 font-mono">
+              ({(aircraftDefaultsMap.__default || ["captain", "firstOfficer"]).length})
+            </span>
+          </button>
+
+          {fleetAircraftTargets.map((ac) => {
+            const hasCustom = Array.isArray(aircraftDefaultsMap[ac.reg]) && aircraftDefaultsMap[ac.reg].length > 0;
+            const active = selectedAcftTarget === ac.reg;
+            return (
+              <button
+                key={ac.reg}
+                type="button"
+                onClick={() => setSelectedAcftTarget(ac.reg)}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold border transition cursor-pointer flex items-center gap-1.5 ${
+                  active
+                    ? "bg-indigo-600 text-white border-indigo-700 shadow-xs"
+                    : hasCustom
+                    ? "border-emerald-400/70 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300"
+                    : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-indigo-400"
+                }`}
+              >
+                <span>✈️ {ac.reg}</span>
+                {ac.type && <span className="text-[10px] opacity-75">({ac.type})</span>}
+                {hasCustom && (
+                  <span className="px-1 rounded text-[9px] bg-emerald-600 text-white">
+                    {aircraftDefaultsMap[ac.reg].length}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+          {/* Active ordered default positions for selected aircraft */}
+          <div className="rounded-xl border p-3 space-y-2" style={{ borderColor: "var(--border-default)", backgroundColor: "var(--bg-app)" }}>
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-extrabold" style={{ color: "var(--text-primary)" }}>
+                {selectedAcftTarget === "__default"
+                  ? lbl("قائمة الوظائف الافتراضية العامة (بالترتيب)", "General Default Ordered Slots")
+                  : lbl(`الوظائف الافتراضية للطائرة ${selectedAcftTarget}`, `Default Slots for ${selectedAcftTarget}`)}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {selectedAcftTarget !== "__default" && !aircraftDefaultsMap[selectedAcftTarget] && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold">
+                    {lbl("يرث الافتراضي العام", "Inherits General")}
+                  </span>
+                )}
+                {selectedAcftTarget !== "__default" && aircraftDefaultsMap[selectedAcftTarget] && (
+                  <button
+                    type="button"
+                    onClick={clearCustomTargetOverride}
+                    className="text-[10px] px-2 py-0.5 rounded bg-rose-500/15 text-rose-600 hover:bg-rose-500/25 font-bold cursor-pointer"
+                  >
+                    {lbl("استخدام الافتراضي العام", "Reset to General")}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              {activeDefaultKeys.map((posKey, idx) => {
+                const posObj = positions.find((p) => String(p.key) === String(posKey));
+                if (!posObj) return null;
+                return (
+                  <div
+                    key={posKey}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 shadow-2xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-5 h-5 rounded-md bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[11px] font-mono font-extrabold flex items-center justify-center shrink-0">
+                        {idx + 1}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[11px] font-bold text-slate-700 dark:text-slate-200 shrink-0">
+                        {posObj.short}
+                      </span>
+                      <span className="text-xs font-bold truncate" style={{ color: "var(--text-primary)" }}>
+                        {lbl(posObj.ar || posObj.en, posObj.en || posObj.ar)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => moveTargetPosition(idx, -1)}
+                        disabled={idx === 0}
+                        className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-25 text-slate-600 dark:text-slate-300 cursor-pointer"
+                        title={lbl("تحريك للأعلى", "Move Up")}
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveTargetPosition(idx, 1)}
+                        disabled={idx === activeDefaultKeys.length - 1}
+                        className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-25 text-slate-600 dark:text-slate-300 cursor-pointer"
+                        title={lbl("تحريك للأسفل", "Move Down")}
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removePositionFromTarget(posKey)}
+                        className="p-1 rounded hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-500 cursor-pointer"
+                        title={lbl("إزالة من القائمة الافتراضية", "Remove")}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Add position chips */}
+          <div className="rounded-xl border p-3 flex flex-col justify-between gap-2.5" style={{ borderColor: "var(--border-default)", backgroundColor: "var(--bg-app)" }}>
+            <div className="space-y-2">
+              <div className="text-xs font-extrabold" style={{ color: "var(--text-primary)" }}>
+                {lbl("إضافة وظائف إلى هذه الطائرة:", "Add Positions to Selected Aircraft:")}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {positions.map((p) => {
+                  const alreadyAdded = activeDefaultKeys.includes(p.key);
+                  return (
+                    <button
+                      key={p.key}
+                      type="button"
+                      disabled={alreadyAdded}
+                      onClick={() => addPositionToTarget(p.key)}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition flex items-center gap-1.5 ${
+                        alreadyAdded
+                          ? "opacity-40 cursor-not-allowed bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-400"
+                          : "cursor-pointer bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 hover:border-sky-500 hover:bg-sky-50 dark:hover:bg-sky-950/30 text-slate-700 dark:text-slate-200"
+                      }`}
+                    >
+                      <Plus className="w-3 h-3 text-sky-500" />
+                      <span className="font-mono">{p.short}</span>
+                      <span>· {lbl(p.ar || p.en, p.en || p.ar)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: "var(--border-default)" }}>
+              {selectedAcftTarget !== "__default" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const base = aircraftDefaultsMap.__default || ["captain", "firstOfficer"];
+                    setTargetDefaultKeys([...base]);
+                    showToast(lbl("تم نسخ قائمة الافتراضي العام", "Copied General Default slots"), "info");
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-bold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5 text-sky-500" />
+                  <span>{lbl("نسخ من الافتراضي العام", "Copy from General")}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={saveAll}
+                disabled={saving}
+                className="ms-auto px-3.5 py-1.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                style={{ background: "var(--brand-gradient)" }}
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{saving ? "…" : lbl("حفظ إعدادات الطائرة", "Save Aircraft Defaults")}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

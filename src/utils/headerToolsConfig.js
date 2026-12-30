@@ -7,35 +7,35 @@ import { appConfigAPI } from "../api";
 
 export const DEFAULT_HEADER_TOOLS = [
   {
-    id: "airports",
-    label_ar: "دليل المطارات (Airport Directory)",
-    label_en: "Airport Directory",
-    icon: "Compass",
+    id: "ai_architect",
+    label_ar: "الذكاء الاصطناعي",
+    label_en: "AI Assistant",
+    icon: "Sparkles",
     enabled: true,
     showDirect: true,
     order: 1,
   },
   {
-    id: "settings",
-    label_ar: "الإعدادات (Settings)",
-    label_en: "Settings",
-    icon: "Settings",
+    id: "airports",
+    label_ar: "دليل المطارات",
+    label_en: "Airport Directory",
+    icon: "Compass",
     enabled: true,
     showDirect: true,
     order: 2,
   },
   {
-    id: "lang",
-    label_ar: "تغيير اللغة (Language Switcher)",
-    label_en: "Language Switcher",
-    icon: "Globe",
+    id: "settings",
+    label_ar: "الإعدادات",
+    label_en: "Settings",
+    icon: "Settings",
     enabled: true,
-    showDirect: false,
+    showDirect: true,
     order: 3,
   },
   {
     id: "notifications",
-    label_ar: "التنبيهات والإشعارات (Notifications)",
+    label_ar: "التنبيهات والإشعارات",
     label_en: "Notifications & Alerts",
     icon: "Bell",
     enabled: true,
@@ -43,8 +43,26 @@ export const DEFAULT_HEADER_TOOLS = [
     order: 4,
   },
   {
+    id: "messages",
+    label_ar: "الرسائل",
+    label_en: "Messages",
+    icon: "Mail",
+    enabled: true,
+    showDirect: true,
+    order: 5,
+  },
+  {
+    id: "incident_reports",
+    label_ar: "التبليغات",
+    label_en: "Reports",
+    icon: "Flag",
+    enabled: true,
+    showDirect: true,
+    order: 6,
+  },
+  {
     id: "directory",
-    label_ar: "دليل هواتف العمليات (Phone Directory)",
+    label_ar: "دليل هواتف العمليات",
     label_en: "Operational Directory",
     icon: "PhoneCall",
     enabled: true,
@@ -53,17 +71,19 @@ export const DEFAULT_HEADER_TOOLS = [
   },
   {
     id: "theme",
-    label_ar: "الوضع الليلي / النهاري (Theme Toggle)",
-    label_en: "Theme Toggle",
-    icon: "Sun",
+    label_ar: "المظهر والثيمات",
+    label_en: "Themes & Mode",
+    icon: "Palette",
     enabled: true,
-    showDirect: false,
+    showDirect: true,
     order: 6,
   },
 ];
 
 const STORAGE_KEY = "aeroops.headerToolsConfig";
 const NOTIF_DIRECT_MIGRATION_KEY = "aeroops.headerToolsNotifDirectV1";
+const AI_TOOL_MIGRATION_KEY = "aeroops.headerToolsAiV1";
+const THEME_DIRECT_MIGRATION_KEY = "aeroops.headerToolsThemeDirectV1";
 
 /**
  * Get current configured header tools list in order
@@ -77,13 +97,24 @@ export function getHeaderToolsConfig() {
     if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_HEADER_TOOLS;
 
     const needsNotifMigration = !localStorage.getItem(NOTIF_DIRECT_MIGRATION_KEY);
+    const needsAiMigration = !localStorage.getItem(AI_TOOL_MIGRATION_KEY);
+    const needsThemeDirectMigration = !localStorage.getItem(THEME_DIRECT_MIGRATION_KEY);
 
-    // Merge with defaults to ensure any missing item is present
-    const map = new Map(parsed.map((item, idx) => [item.id, { ...item, order: item.order ?? idx + 1 }]));
+    // Filter out deprecated "lang" tool (language is now strictly changed from Settings)
+    const filtered = parsed.filter((item) => item && item.id !== "lang");
+    const map = new Map(filtered.map((item, idx) => [item.id, { ...item, order: item.order ?? idx + 1 }]));
     const merged = DEFAULT_HEADER_TOOLS.map((defItem) => {
       const stored = map.get(defItem.id);
       if (!stored) return defItem;
       if (needsNotifMigration && defItem.id === "notifications") {
+        return {
+          ...defItem,
+          enabled: true,
+          showDirect: true,
+          order: stored.order ?? defItem.order,
+        };
+      }
+      if (needsThemeDirectMigration && defItem.id === "theme") {
         return {
           ...defItem,
           enabled: true,
@@ -99,9 +130,11 @@ export function getHeaderToolsConfig() {
       };
     });
 
-    if (needsNotifMigration) {
+    if (needsNotifMigration || needsAiMigration || needsThemeDirectMigration) {
       try {
         localStorage.setItem(NOTIF_DIRECT_MIGRATION_KEY, "1");
+        localStorage.setItem(AI_TOOL_MIGRATION_KEY, "1");
+        localStorage.setItem(THEME_DIRECT_MIGRATION_KEY, "1");
         localStorage.setItem(
           STORAGE_KEY,
           JSON.stringify(
@@ -129,12 +162,14 @@ export function getHeaderToolsConfig() {
 export function saveHeaderToolsConfig(toolsList) {
   if (typeof window === "undefined" || !Array.isArray(toolsList)) return false;
   try {
-    const normalized = toolsList.map((item, idx) => ({
-      id: item.id,
-      enabled: item.enabled !== false,
-      showDirect: item.showDirect !== false,
-      order: idx + 1,
-    }));
+    const normalized = toolsList
+      .filter((item) => item && item.id !== "lang")
+      .map((item, idx) => ({
+        id: item.id,
+        enabled: item.enabled !== false,
+        showDirect: item.showDirect !== false,
+        order: idx + 1,
+      }));
     localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
     window.dispatchEvent(new Event("aeroops:headerToolsConfigChanged"));
     appConfigAPI.set("headerToolsConfig", normalized).catch(() => {});
@@ -148,7 +183,8 @@ export function saveHeaderToolsConfig(toolsList) {
 export function applyHeaderToolsFromRemote(list) {
   if (typeof window === "undefined" || !Array.isArray(list) || list.length === 0) return false;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+    const cleaned = list.filter((item) => item && item.id !== "lang");
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(cleaned));
     window.dispatchEvent(new Event("aeroops:headerToolsConfigChanged"));
     return true;
   } catch {

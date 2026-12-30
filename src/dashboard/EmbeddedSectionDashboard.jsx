@@ -8,9 +8,6 @@
 import React, { useMemo, useCallback } from "react";
 import {
   Layers,
-  Cloud,
-  HardDrive,
-  RefreshCw,
   SlidersHorizontal,
 } from "lucide-react";
 
@@ -177,32 +174,6 @@ export function EmbeddedSectionDashboard({
             lang={lang}
           />
         </div>
-
-        <span
-          className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold font-mono tabular-nums whitespace-nowrap shrink-0 self-start xl:self-auto"
-          style={{
-            backgroundColor: "var(--bg-card)",
-            border: "1px solid var(--border-default)",
-            color: "var(--text-muted)",
-          }}
-        >
-          {syncState === "syncing" ? (
-            <span className="inline-flex items-center gap-1">
-              <RefreshCw className="w-3 h-3 animate-spin" />
-              {isAr ? "مزامنة..." : "Syncing..."}
-            </span>
-          ) : syncState === "synced" ? (
-            <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-              <Cloud className="w-3 h-3" />
-              {isAr ? "متزامن سحابياً" : "Synced"}
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1">
-              <HardDrive className="w-3 h-3" />
-              {isAr ? "محفوظ محلياً" : "Local"}
-            </span>
-          )}
-        </span>
       </div>
 
       {/* ═══ View-Only Widgets Grid ═══ */}

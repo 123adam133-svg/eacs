@@ -25,6 +25,8 @@ import {
   ChevronDown,
   Check,
   Download,
+  ShieldCheck,
+  Globe,
 } from "lucide-react";
 import { Field } from "./ui/Field";
 import { Input } from "./ui/Input";
@@ -43,8 +45,20 @@ import {
   openPDF,
   extractPDFFormFields,
 } from "../utils/pdfFiller";
+import {
+  getSpareAircraftCatalog,
+  addCustomSpareAircraft,
+  extractFlightRouteCountries,
+  parseTemplateCountries,
+  CREW_ALLOWANCE_RECEIPT_FORM_ID,
+  getLocalizedFormName,
+} from "../utils/operationalFormsService";
+import { getAvailableCountries } from "../config/airportCountries";
 import { toPreviewFileUrl } from "../api";
+import { FlightCrewAllowanceModal } from "./FlightCrewAllowanceModal";
 import { showToast, printHTMLContent, openPreviewModal } from "../utils/dialog";
+import { useBiText, useLangMode } from "../contexts";
+import { localizeBiLabel } from "../utils/langMode";
 
 const CATALOG_MAP = new Map(SYSTEM_DATA_CATALOG.map((c) => [c.key, c]));
 const NON_TEXT_SYSTEM_KEYS = new Set([
@@ -94,6 +108,7 @@ export function OperationalFormFillModal({
   form,
   flight: initialFlight,
   selectedFlights: initialSelectedFlights = [],
+  initialTargetCountry = "",
   flights = [],
   fleet = [],
   camoList = [],
@@ -102,6 +117,9 @@ export function OperationalFormFillModal({
   user = null,
   onClose,
 }) {
+  const lbl = useBiText();
+  const langMode = useLangMode();
+
   const [selectedFlightIds, setSelectedFlightIds] = useState(() => {
     if (Array.isArray(initialSelectedFlights) && initialSelectedFlights.length > 0) {
       return initialSelectedFlights.map((f) => f.id);
@@ -113,13 +131,16 @@ export function OperationalFormFillModal({
 
   const selectedFlights = useMemo(() => {
     if (!selectedFlightIds || selectedFlightIds.length === 0) {
-      return initialFlight ? [initialFlight] : [];
+      const liveInit = initialFlight?.id
+        ? (flights || []).find((f) => String(f.id) === String(initialFlight.id))
+        : null;
+      return liveInit ? [liveInit] : initialFlight ? [initialFlight] : [];
     }
     const resolved = selectedFlightIds
       .map(
         (id) =>
-          (flights || []).find((f) => f.id === id) ||
-          (initialFlight?.id === id ? initialFlight : null)
+          (flights || []).find((f) => String(f.id) === String(id)) ||
+          (initialFlight && String(initialFlight.id) === String(id) ? initialFlight : null)
       )
       .filter(Boolean);
     return resolved.length > 0
@@ -131,6 +152,148 @@ export function OperationalFormFillModal({
 
   const activeFlight = selectedFlights[0] || initialFlight || null;
   const pdfIframeRef = useRef(null);
+
+  if (form?.id === CREW_ALLOWANCE_RECEIPT_FORM_ID || form?.isBuiltInCrewAllowance) {
+    return (
+      <FlightCrewAllowanceModal
+        flight={activeFlight}
+        flights={flights}
+        fleet={fleet}
+        crew={crew}
+        settings={settings}
+        user={user}
+        onClose={onClose}
+      />
+    );
+  }
+
+  const isPermitMode = useMemo(
+    () =>
+      form?.docType === "permit" ||
+      Boolean(form?.isBuiltInPermitRqst) ||
+      Boolean(initialTargetCountry),
+    [form, initialTargetCountry]
+  );
+
+  const routeCountries = useMemo(
+    () => extractFlightRouteCountries(activeFlight, selectedFlights),
+    [activeFlight, selectedFlights]
+  );
+
+  const formLinkedCountries = useMemo(() => parseTemplateCountries(form), [form]);
+
+  const availablePermitCountries = useMemo(() => {
+    const merged = [
+      ...formLinkedCountries,
+      ...routeCountries.destinationCountries,
+      ...routeCountries.allCountries,
+      ...getAvailableCountries(),
+    ];
+    const seen = new Set();
+    return merged.filter((c) => {
+      const clean = String(c || "").trim();
+      if (!clean) return false;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [formLinkedCountries, routeCountries]);
+
+  const parseSpareAcftList = (raw) => {
+    const str = String(raw || "").trim();
+    if (!str || str.toUpperCase() === "NONE") return [];
+    const seen = new Set();
+    return str
+      .split(/[,/;\n]+/)
+      .map((s) => s.trim().toUpperCase())
+      .filter((s) => {
+        if (!s || s === "NONE" || seen.has(s)) return false;
+        seen.add(s);
+        return true;
+      });
+  };
+
+  const [permitTypeOverride, setPermitTypeOverride] = useState(() =>
+    form?.permitOperationType === "OVERFLIGHT" ? "OVERFLIGHT" : "LANDING"
+  );
+  const [targetStateOverride, setTargetStateOverride] = useState(
+    () =>
+      initialTargetCountry ||
+      routeCountries.destinationCountries[0] ||
+      formLinkedCountries[0] ||
+      ""
+  );
+  const [selectedSpareAcfts, setSelectedSpareAcfts] = useState(() =>
+    parseSpareAcftList(activeFlight?.spareAcft)
+  );
+  const [spareCatalogTick, setSpareCatalogTick] = useState(0);
+  const [newSpareReg, setNewSpareReg] = useState("");
+  const [newSpareType, setNewSpareType] = useState("");
+
+  useEffect(() => {
+    const onSpareUpdated = () => setSpareCatalogTick((v) => v + 1);
+    window.addEventListener("aeroops:spare-acft-updated", onSpareUpdated);
+    return () => window.removeEventListener("aeroops:spare-acft-updated", onSpareUpdated);
+  }, []);
+
+  const spareAircraftCatalog = useMemo(
+    () => getSpareAircraftCatalog(fleet, settings),
+    [fleet, settings, spareCatalogTick]
+  );
+
+  useEffect(() => {
+    setPermitTypeOverride(
+      form?.permitOperationType === "OVERFLIGHT" ? "OVERFLIGHT" : "LANDING"
+    );
+    setTargetStateOverride(
+      initialTargetCountry ||
+        routeCountries.destinationCountries[0] ||
+        formLinkedCountries[0] ||
+        ""
+    );
+    setSelectedSpareAcfts(parseSpareAcftList(activeFlight?.spareAcft));
+    setNewSpareReg("");
+    setNewSpareType("");
+  }, [form?.id, initialTargetCountry, activeFlight?.id]);
+
+  const toggleSpareAcftSelection = (reg) => {
+    const norm = String(reg || "").trim().toUpperCase();
+    if (!norm || norm === "NONE") return;
+    setSelectedSpareAcfts((prev) =>
+      prev.includes(norm) ? prev.filter((item) => item !== norm) : [...prev, norm]
+    );
+  };
+
+  const handleSaveInlineSpareAcft = () => {
+    const regs = newSpareReg
+      .split(/[,/;\n]+/)
+      .map((r) => r.trim().toUpperCase())
+      .filter((r) => r && r !== "NONE");
+    if (regs.length === 0) {
+      showToast(
+        lbl("يرجى إدخال تسجيل الطائرة البديلة", "Please enter spare aircraft registration"),
+        "warning"
+      );
+      return;
+    }
+    const typeClean = newSpareType.trim().toUpperCase();
+    regs.forEach((reg) => addCustomSpareAircraft(reg, typeClean));
+    setSelectedSpareAcfts((prev) => {
+      const next = [...prev];
+      regs.forEach((r) => {
+        if (!next.includes(r)) next.push(r);
+      });
+      return next;
+    });
+    setNewSpareReg("");
+    setNewSpareType("");
+    setSpareCatalogTick((v) => v + 1);
+    showToast(
+      lbl(`تم إضافة: ${regs.join(" / ")}`, `Added: ${regs.join(" / ")}`),
+      "success"
+    );
+  };
 
   const toggleFlightSelection = (flightToToggle) => {
     if (!flightToToggle?.id) return;
@@ -327,6 +490,9 @@ export function OperationalFormFillModal({
 
     (activeTemplateFields || []).forEach((f) => {
       if (!f) return;
+      if (f.isStaticText || (f.staticText !== undefined && String(f.staticText).trim() !== "")) {
+        return;
+      }
       const rawSysKey = f.systemKey || "";
       const rawKey = f.key || "";
       const candidateKey = rawSysKey || rawKey;
@@ -336,33 +502,48 @@ export function OperationalFormFillModal({
       const catByKey = !catBySys && rawKey ? CATALOG_MAP.get(rawKey) : null;
       const catalogItem = catBySys || catByKey || null;
 
-      const resolvedCatalogKey = catalogItem ? catalogItem.key : "";
-      const sysVal = resolvedCatalogKey
-        ? systemAutoData[resolvedCatalogKey]
-        : "";
+      const resolvedCatalogKey =
+        catalogItem?.key ||
+        (rawSysKey && Object.prototype.hasOwnProperty.call(systemAutoData, rawSysKey)
+          ? rawSysKey
+          : Object.prototype.hasOwnProperty.call(systemAutoData, rawKey)
+          ? rawKey
+          : "");
+      const sysVal = resolvedCatalogKey ? systemAutoData[resolvedCatalogKey] : "";
       const hasNonEmptySysVal =
         sysVal !== undefined &&
         sysVal !== null &&
         String(sysVal).trim() !== "" &&
         String(sysVal).trim() !== "—";
 
+      const isManualDesignated =
+        f.auto === false ||
+        catalogItem?.auto === false ||
+        !resolvedCatalogKey;
+
       const isExplicitlyUnlinked =
-        f.auto === false && (!rawSysKey || !catBySys);
+        !hasNonEmptySysVal &&
+        f.auto === false &&
+        (!rawSysKey || (!catBySys && !resolvedCatalogKey));
 
       if (isExplicitlyUnlinked) {
         if (rawKey) manualKeys.add(rawKey);
         if (rawSysKey && !catBySys) manualKeys.add(rawSysKey);
       }
 
-      const isPopulatedFromSystem =
-        !isExplicitlyUnlinked &&
-        Boolean(resolvedCatalogKey) &&
-        (f.auto !== false || hasNonEmptySysVal) &&
-        hasNonEmptySysVal;
-
-      if (isPopulatedFromSystem) return;
+      // Show ONLY user-designated manual fields (or empty editable fields without JL data)
+      if (!isManualDesignated || f.hideWhenEmpty || hasNonEmptySysVal) return;
 
       const targetKey = resolvedCatalogKey || rawSysKey || rawKey;
+      if (
+        isPermitMode &&
+        (targetKey === "rqstPermitType" ||
+          targetKey === "rqstTargetState" ||
+          targetKey === "rqstSpareAcft")
+      ) {
+        return;
+      }
+
       if (!seen.has(targetKey)) {
         const cleanLabel = String(
           f.label || f.rawLabel || catalogItem?.label || targetKey
@@ -374,7 +555,7 @@ export function OperationalFormFillModal({
           key: targetKey,
           rawKey,
           rawLabel: f.rawLabel || "",
-          label: cleanLabel || targetKey,
+          label: localizeBiLabel(cleanLabel || targetKey, langMode),
         });
       }
     });
@@ -383,18 +564,44 @@ export function OperationalFormFillModal({
       emptyFieldsToFill: Array.from(seen.values()),
       manualOnlyKeys: manualKeys,
     };
-  }, [activeTemplateFields, systemAutoData]);
+  }, [activeTemplateFields, systemAutoData, isPermitMode, langMode]);
 
   const formData = useMemo(() => {
     const merged = { ...systemAutoData };
     manualOnlyKeys.forEach((k) => {
-      merged[k] = "";
+      const v = merged[k];
+      if (v === undefined || v === null || String(v).trim() === "") {
+        merged[k] = "";
+      }
     });
+    if (isPermitMode) {
+      const spareValue =
+        selectedSpareAcfts.length > 0 ? selectedSpareAcfts.join(" / ") : "NONE";
+      merged.rqstPermitType = permitTypeOverride;
+      merged.permitType = permitTypeOverride;
+      merged.rqstTargetState = String(targetStateOverride || "").toUpperCase();
+      merged.targetCountry = targetStateOverride;
+      merged.rqstSpareAcft = spareValue;
+      merged.spareAircraft = spareValue;
+    }
     Object.entries(manualInputs).forEach(([k, v]) => {
       merged[k] = v;
     });
+    (activeTemplateFields || []).forEach((f) => {
+      if (f && (f.isStaticText || (f.staticText !== undefined && String(f.staticText) !== "")) && f.key) {
+        merged[f.key] = String(f.staticText ?? "");
+      }
+    });
     return merged;
-  }, [systemAutoData, manualOnlyKeys, manualInputs]);
+  }, [
+    systemAutoData,
+    manualOnlyKeys,
+    manualInputs,
+    isPermitMode,
+    permitTypeOverride,
+    targetStateOverride,
+    selectedSpareAcfts,
+  ]);
 
   const handleManualFieldChange = (item, value) => {
     setManualInputs((prev) => {
@@ -434,7 +641,9 @@ export function OperationalFormFillModal({
       });
     } catch (e) {
       console.warn("Operational form PDF preview warning:", e);
-      setPdfPreviewError(e.message || "فشل إعداد معاينة ملف PDF المعبأ");
+      setPdfPreviewError(
+        e.message || lbl("فشل إعداد معاينة ملف PDF المعبأ", "Failed to prepare filled PDF preview")
+      );
     } finally {
       setGeneratingPdf(false);
     }
@@ -444,6 +653,7 @@ export function OperationalFormFillModal({
     coordinatePdfFields,
     formData,
     effectiveAcroMappings,
+    lbl,
   ]);
 
   useEffect(() => {
@@ -490,10 +700,14 @@ export function OperationalFormFillModal({
     );
   }, [isPdfForm, htmlBundle, formData, form?.name]);
 
+  const localizedFormName =
+    getLocalizedFormName(form, langMode) ||
+    (isPermitMode
+      ? lbl("نموذج تصريح طيران", "Flight Permit Form")
+      : lbl("نموذج تشغيلي", "Operational Form"));
+
   const handleOpenFullPreview = async () => {
-    const docTitle = `${form?.name || "نموذج تشغيلي"} — ${
-      formData.flightNo || ""
-    }`;
+    const docTitle = `${localizedFormName} — ${formData.flightNo || ""}`;
     if (isPdfForm && pdfAttachment?.url) {
       try {
         const bytes =
@@ -507,7 +721,10 @@ export function OperationalFormFillModal({
           ));
         openPDF(bytes, docTitle);
       } catch (err) {
-        showToast("❌ تعذر فتح معاينة ملف PDF: " + err.message, "error");
+        showToast(
+          lbl("تعذر فتح معاينة ملف PDF: ", "Failed to open PDF preview: ") + err.message,
+          "error"
+        );
       }
       return;
     }
@@ -522,7 +739,7 @@ export function OperationalFormFillModal({
   };
 
   const handlePrint = async () => {
-    const docTitle = `${form?.name || "Form"} — ${formData.flightNo || ""}`;
+    const docTitle = `${localizedFormName} — ${formData.flightNo || ""}`;
     if (isPdfForm && pdfAttachment?.url) {
       try {
         if (
@@ -549,7 +766,10 @@ export function OperationalFormFillModal({
           ));
         printPdfBytesIframeSafe(bytes, docTitle);
       } catch (err) {
-        showToast("❌ تعذر طباعة ملف PDF: " + err.message, "error");
+        showToast(
+          lbl("تعذر طباعة ملف PDF: ", "Failed to print PDF: ") + err.message,
+          "error"
+        );
       }
       return;
     }
@@ -558,7 +778,7 @@ export function OperationalFormFillModal({
     if (cleanDoc) {
       printHTMLContent(
         cleanDoc,
-        `${form?.name || "Form"}_${formData.flightNo || "Flight"}`
+        `${localizedFormName}_${formData.flightNo || "Flight"}`
       );
     }
   };
@@ -566,7 +786,7 @@ export function OperationalFormFillModal({
   const [downloading, setDownloading] = useState(false);
 
   const handleDownload = async () => {
-    const safeName = `${String(form?.name || "Form").replace(/[^\w\u0600-\u06FF-]+/g, "_")}_${
+    const safeName = `${String(localizedFormName || "Form").replace(/[^\w\u0600-\u06FF-]+/g, "_")}_${
       formData.flightNo || "Flight"
     }`;
     setDownloading(true);
@@ -582,7 +802,7 @@ export function OperationalFormFillModal({
             { stampUrl: "" }
           ));
         downloadPDF(bytes, `${safeName}.pdf`);
-        showToast("✅ تم تحميل ملف PDF بنجاح", "success");
+        showToast(lbl("تم تحميل ملف PDF بنجاح", "PDF downloaded successfully"), "success");
         return;
       }
 
@@ -628,9 +848,12 @@ export function OperationalFormFillModal({
         remaining -= pdfH;
       }
       pdf.save(`${safeName}.pdf`);
-      showToast("✅ تم تحميل النموذج بصيغة PDF", "success");
+      showToast(lbl("تم تحميل النموذج بصيغة PDF", "Form downloaded as PDF"), "success");
     } catch (err) {
-      showToast("❌ تعذر تحميل النموذج: " + (err?.message || err), "error");
+      showToast(
+        lbl("تعذر تحميل النموذج: ", "Failed to download form: ") + (err?.message || err),
+        "error"
+      );
     } finally {
       setDownloading(false);
     }
@@ -644,41 +867,57 @@ export function OperationalFormFillModal({
     [emptyFieldsToFill, formData]
   );
 
+  const showSidebar = isPermitMode || hasEmptyFields;
+
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center p-2 md:p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[120] flex items-center justify-center p-2 md:p-3 backdrop-blur-xs"
       style={{ backgroundColor: "rgba(0,0,0,0.75)" }}
       onClick={onClose}
     >
       <div
-        className={`rounded-2xl w-full ${
-          hasEmptyFields ? "max-w-6xl" : "max-w-5xl"
-        } h-[92vh] flex flex-col overflow-hidden shadow-2xl border`}
+        dir={langMode === "en" ? "ltr" : "rtl"}
+        className="rounded-2xl w-[96vw] max-w-[1680px] h-[95vh] flex flex-col overflow-hidden shadow-2xl border"
         style={{
           backgroundColor: "var(--bg-card)",
           borderColor: "var(--border-default)",
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* ═══ HEADER: Title + Flight Summary + ONLY Preview & Print ═══ */}
+        {/* ═══ CLEAN HEADER ═══ */}
         <div
-          className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-3"
+          className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
           style={{ borderColor: "var(--border-default)" }}
         >
           <div className="flex items-center gap-3 min-w-0">
             <div
-              className="w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0"
-              style={{ background: "var(--brand-gradient)" }}
+              className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0"
+              style={{
+                background: isPermitMode
+                  ? "linear-gradient(135deg, #4f46e5 0%, #0ea5e9 100%)"
+                  : "var(--brand-gradient)",
+              }}
             >
-              <FileText className="w-5 h-5" />
+              {isPermitMode ? (
+                <ShieldCheck className="w-5 h-5" />
+              ) : (
+                <FileText className="w-5 h-5" />
+              )}
             </div>
             <div className="min-w-0">
-              <h2
-                className="text-base md:text-lg font-bold truncate"
-                style={{ color: "var(--text-primary)" }}
-              >
-                {form?.name || "نموذج تشغيلي"}
-              </h2>
+              <div className="flex items-center gap-2 min-w-0">
+                <h2
+                  className="text-sm md:text-base font-bold truncate"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  {localizedFormName}
+                </h2>
+                {isPermitMode && targetStateOverride && (
+                  <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 border border-indigo-500/30 shrink-0">
+                    {targetStateOverride}
+                  </span>
+                )}
+              </div>
               <div
                 className="text-xs font-mono tabular-nums truncate"
                 style={{ color: "var(--text-muted)" }}
@@ -690,68 +929,92 @@ export function OperationalFormFillModal({
                     {formData.arrival || activeFlight.arr || "—"}
                     {formData.aircraft ? ` · ${formData.aircraft}` : ""}
                     {formData.date ? ` · ${formData.date}` : ""}
+                    {(formData.actualStd || formData.sec1_offBk || formData.tflNo) && (
+                      <span className="ms-2 text-emerald-600 dark:text-emerald-400 font-bold">
+                        · {lbl("مربوط بالسجل", "JL SYNCED")}{formData.tflNo ? ` (#${formData.tflNo})` : ""}
+                      </span>
+                    )}
                   </>
                 ) : (
-                  "معاينة النموذج التشغيلي"
+                  lbl("معاينة المستند", "Document Preview")
                 )}
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-
-            <button
-              type="button"
-              onClick={handleOpenFullPreview}
-              disabled={isPdfForm && generatingPdf && !filledPdfUrl}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold border flex items-center gap-1.5 whitespace-nowrap shrink-0 transition hover:opacity-90 disabled:opacity-50"
-              style={{
-                backgroundColor: "var(--bg-app)",
-                borderColor: "var(--border-default)",
-                color: "var(--text-primary)",
-              }}
-            >
-              <Eye className="w-4 h-4 text-sky-500" />
-              المعاينة
-            </button>
+            {isPermitMode && (
+              <button
+                type="button"
+                onClick={handleOpenFullPreview}
+                disabled={isPdfForm && generatingPdf && !filledPdfUrl}
+                className="px-3 py-2 rounded-xl text-xs font-bold border flex items-center gap-1.5 whitespace-nowrap shrink-0 transition hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-app)",
+                  borderColor: "var(--border-default)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <Eye className="w-4 h-4 text-sky-500" />
+                {lbl("معاينة مستقلة", "Full Preview")}
+              </button>
+            )}
 
             <button
               type="button"
               onClick={handleDownload}
               disabled={downloading || (isPdfForm && generatingPdf && !filledPdfBytes)}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm transition disabled:opacity-50"
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm transition disabled:opacity-50 cursor-pointer ${
+                !hasEmptyFields
+                  ? "bg-sky-600 hover:bg-sky-700 ring-2 ring-sky-400/40"
+                  : "bg-sky-600 hover:bg-sky-700"
+              }`}
+              title={
+                !hasEmptyFields
+                  ? lbl("تحميل مباشر للنموذج المكتمل آلياً بدون إدخال يدوي", "Direct PDF download (auto-filled)")
+                  : lbl("تحميل ملف PDF", "Download PDF")
+              }
             >
               {downloading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-              تحميل PDF
+              <span>
+                {!hasEmptyFields
+                  ? lbl("تحميل مباشر (PDF)", "Direct PDF")
+                  : lbl("تحميل PDF", "Download PDF")}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={handlePrint}
               disabled={isPdfForm && generatingPdf && !filledPdfBytes}
-              className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm transition disabled:opacity-50"
+              className={`px-4 py-2 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm transition disabled:opacity-50 cursor-pointer ${
+                !hasEmptyFields
+                  ? "bg-emerald-600 hover:bg-emerald-700 ring-2 ring-emerald-400/40"
+                  : "bg-emerald-600 hover:bg-emerald-700"
+              }`}
+              title={!hasEmptyFields ? lbl("طباعة مباشرة فورية", "Direct Print") : lbl("طباعة النموذج", "Print Form")}
             >
               <Printer className="w-4 h-4" />
-              طباعة
+              <span>{!hasEmptyFields ? lbl("طباعة مباشرة", "Direct Print") : lbl("طباعة", "Print")}</span>
             </button>
 
             <button
               type="button"
               onClick={onClose}
-              className="p-2 rounded-xl border transition hover:opacity-80"
+              className="p-2 rounded-xl border transition hover:opacity-80 cursor-pointer"
               style={{
                 borderColor: "var(--border-default)",
                 color: "var(--text-muted)",
               }}
-              title="إغلاق"
+              title={lbl("إغلاق", "Close")}
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* ═══ MULTI-FLIGHT SELECTOR BAR ═══ */}
-        {flights && flights.length > 0 && (
+        {/* ═══ MULTI-FLIGHT BAR (Permit mode only when multiple flights available) ═══ */}
+        {isPermitMode && flights && flights.length > 1 && (
           <div
             className="px-4 py-2 border-b flex items-center justify-between flex-wrap gap-2 text-xs shrink-0"
             style={{
@@ -765,7 +1028,7 @@ export function OperationalFormFillModal({
                 style={{ color: "var(--text-primary)" }}
               >
                 <Plane className="w-3.5 h-3.5 text-sky-500" />
-                الرحلات المرتبطة بالنموذج:
+                {lbl("الرحلات المدرجة بالتصريح:", "Included Flights:")}
               </span>
 
               {selectedFlights.map((flt, idx) => (
@@ -778,9 +1041,6 @@ export function OperationalFormFillModal({
                     color: "var(--text-primary)",
                   }}
                 >
-                  <span className="w-4 h-4 rounded-full bg-sky-500/20 text-sky-600 dark:text-sky-400 text-[10px] flex items-center justify-center font-bold">
-                    {idx + 1}
-                  </span>
                   <span>{flt.flightNo}</span>
                   <span className="text-slate-400 font-normal">
                     ({flt.dep} → {flt.arr})
@@ -789,8 +1049,7 @@ export function OperationalFormFillModal({
                     <button
                       type="button"
                       onClick={() => toggleFlightSelection(flt)}
-                      className="p-0.5 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-500 transition"
-                      title="إزالة هذه الرحلة من النموذج"
+                      className="p-0.5 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-500 transition cursor-pointer"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -798,12 +1057,11 @@ export function OperationalFormFillModal({
                 </span>
               ))}
 
-              {/* Add Flight Dropdown */}
               <div className="relative">
                 <button
                   type="button"
                   onClick={() => setFlightPickerOpen((v) => !v)}
-                  className="px-2.5 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 transition hover:opacity-90 shadow-xs"
+                  className="px-2.5 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 transition hover:opacity-90 cursor-pointer"
                   style={{
                     backgroundColor: "var(--bg-card)",
                     borderColor: "var(--border-default)",
@@ -811,21 +1069,18 @@ export function OperationalFormFillModal({
                   }}
                 >
                   <Plus className="w-3.5 h-3.5 text-emerald-500" />
-                  <span>تحديد / إضافة رحلة أخرى</span>
+                  <span>{lbl("إضافة رحلة", "Add Flight")}</span>
                   <ChevronDown className="w-3 h-3 text-slate-400" />
                 </button>
 
                 {flightPickerOpen && (
                   <div
-                    className="absolute z-50 top-full mt-1 start-0 min-w-[280px] max-h-64 overflow-y-auto rounded-xl border shadow-2xl p-1.5 space-y-1"
+                    className="absolute z-50 top-full mt-1 start-0 min-w-[260px] max-h-60 overflow-y-auto rounded-xl border shadow-2xl p-1.5 space-y-1"
                     style={{
                       backgroundColor: "var(--bg-card)",
                       borderColor: "var(--border-default)",
                     }}
                   >
-                    <div className="px-2 py-1 text-[11px] font-bold text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
-                      اختر الرحلات لعرض بياناتها على النموذج:
-                    </div>
                     {flights.map((f) => {
                       const isSelected = selectedFlightIds.includes(f.id);
                       return (
@@ -833,7 +1088,7 @@ export function OperationalFormFillModal({
                           key={f.id}
                           type="button"
                           onClick={() => toggleFlightSelection(f)}
-                          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium text-start transition ${
+                          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium text-start transition cursor-pointer ${
                             isSelected
                               ? "bg-sky-500/15 text-sky-600 dark:text-sky-300 font-bold"
                               : "hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
@@ -842,7 +1097,7 @@ export function OperationalFormFillModal({
                           <div className="flex items-center gap-2 min-w-0">
                             <span className="font-mono font-bold">{f.flightNo}</span>
                             <span className="text-[11px] text-slate-400 truncate">
-                              {f.dep} → {f.arr} · {f.acft || ""}
+                              {f.dep} → {f.arr}
                             </span>
                           </div>
                           {isSelected && <Check className="w-4 h-4 text-sky-500 shrink-0" />}
@@ -853,144 +1108,341 @@ export function OperationalFormFillModal({
                 )}
               </div>
             </div>
-
-            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-              {selectedFlights.length === 1
-                ? "رحلة واحدة معينة"
-                : `${selectedFlights.length} رحلات معينة على النموذج`}
-            </span>
           </div>
         )}
 
-        {/* ═══ BODY: Conditional Empty Fields + Live Preview ═══ */}
+        {/* ═══ BODY: Preview-only for ready forms, Sidebar + Preview for manual/permit forms ═══ */}
         <div
           className={`flex-1 overflow-hidden ${
-            hasEmptyFields
-              ? "grid grid-cols-1 lg:grid-cols-12"
-              : "flex flex-col"
+            showSidebar ? "grid grid-cols-1 lg:grid-cols-12" : "flex flex-col"
           }`}
         >
-          {/* EMPTY FIELDS PANEL — Rendered ONLY when emptyFieldsToFill.length > 0 */}
-          {hasEmptyFields && (
+          {showSidebar && (
             <div
-              className="lg:col-span-4 overflow-y-auto p-4 space-y-3 border-b lg:border-b-0 lg:border-e"
+              className="lg:col-span-3 overflow-y-auto p-3.5 space-y-3 border-b lg:border-b-0 lg:border-e"
               style={{
                 backgroundColor: "var(--bg-card)",
                 borderColor: "var(--border-default)",
               }}
             >
-              <div
-                className="flex items-center justify-between gap-2 pb-2.5 border-b"
-                style={{ borderColor: "var(--border-default)" }}
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <PenLine className="w-4 h-4 text-amber-500 shrink-0" />
-                  <h3
-                    className="text-sm font-bold truncate"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    الخانات المطلوب تعبئتها
-                  </h3>
-                </div>
-                <span
-                  className="text-xs font-mono font-bold tabular-nums px-2 py-0.5 rounded-md border shrink-0"
+              {/* Permit Constants Panel (Only in Permit Mode) */}
+              {isPermitMode && (
+                <div
+                  className="p-3 rounded-xl border space-y-3"
                   style={{
                     backgroundColor: "var(--bg-app)",
                     borderColor: "var(--border-default)",
-                    color:
-                      filledEmptyCount === emptyFieldsToFill.length
-                        ? "#16a34a"
-                        : "#d97706",
                   }}
                 >
-                  {filledEmptyCount}/{emptyFieldsToFill.length}
-                </span>
-              </div>
+                  <div className="flex items-center gap-2 pb-2 border-b" style={{ borderColor: "var(--border-default)" }}>
+                    <ShieldCheck className="w-4 h-4 text-indigo-500 shrink-0" />
+                    <span className="text-xs font-bold" style={{ color: "var(--text-primary)" }}>
+                      {lbl("ثوابت التصريح", "Permit Constants")}
+                    </span>
+                  </div>
 
-              <div className="space-y-3">
-                {emptyFieldsToFill.map((f) => {
-                  const val = formData[f.key] ?? "";
-                  const isFilled = Boolean(String(val).trim());
-                  return (
-                    <Field
-                      key={f.key}
-                      label={
-                        <span className="inline-flex items-center gap-1.5">
-                          {isFilled ? (
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                          ) : (
-                            <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
-                          )}
-                          <span>{f.label}</span>
-                        </span>
-                      }
+                  {/* 1. Operation Type: Landing / Overflight */}
+                  <div>
+                    <label className="block text-[11px] font-bold mb-1" style={{ color: "var(--text-muted)" }}>
+                      {lbl("نوع التصريح (هبوط / عبور)", "Permit Type (Landing / Overflight)")}
+                    </label>
+                    <div className="grid grid-cols-3 gap-1">
+                      {[
+                        { id: "LANDING", label: lbl("هبوط", "Landing") },
+                        { id: "OVERFLIGHT", label: lbl("عبور", "Overflight") },
+                        { id: "LND / PPR", label: "LND / PPR" },
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setPermitTypeOverride(opt.id)}
+                          className={`px-2 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                            permitTypeOverride === opt.id
+                              ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                              : "hover:opacity-90"
+                          }`}
+                          style={
+                            permitTypeOverride === opt.id
+                              ? undefined
+                              : {
+                                  backgroundColor: "var(--bg-card)",
+                                  borderColor: "var(--border-default)",
+                                  color: "var(--text-primary)",
+                                }
+                          }
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* 2. Target Country */}
+                  <div>
+                    <label className="flex items-center gap-1 text-[11px] font-bold mb-1" style={{ color: "var(--text-muted)" }}>
+                      <Globe className="w-3 h-3 text-sky-500" />
+                      <span>{lbl("الدولة المخاطبة بالتصريح", "Target CAA State")}</span>
+                    </label>
+                    <Select
+                      value={targetStateOverride}
+                      onChange={(e) => setTargetStateOverride(e.target.value)}
                     >
-                      <Input
-                        value={val}
-                        onChange={(e) =>
-                          handleManualFieldChange(f, e.target.value)
-                        }
-                        placeholder={`أدخل ${f.label}...`}
-                      />
-                    </Field>
-                  );
-                })}
-              </div>
+                      <option value="">{lbl("— اختر الدولة —", "— Select State —")}</option>
+                      {availablePermitCountries.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+
+                  {/* 3. Multi Spare Aircraft Selection + Inline Manual Add */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <label className="text-[11px] font-bold" style={{ color: "var(--text-muted)" }}>
+                        {lbl("الطائرات البديلة (متعدد)", "Spare Aircraft (Multi)")}
+                      </label>
+                      {selectedSpareAcfts.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedSpareAcfts([])}
+                          className="text-[10px] font-bold text-rose-500 hover:underline cursor-pointer"
+                        >
+                          {lbl("تعيين NONE", "Set NONE")} ({selectedSpareAcfts.length})
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Selected Spare Chips */}
+                    <div
+                      className="min-h-[30px] p-1.5 rounded-lg border flex flex-wrap items-center gap-1"
+                      style={{
+                        backgroundColor: "var(--bg-card)",
+                        borderColor: "var(--border-default)",
+                      }}
+                    >
+                      {selectedSpareAcfts.length === 0 ? (
+                        <span className="text-[11px] font-mono" style={{ color: "var(--text-muted)" }}>
+                          {lbl(
+                            "NONE — لا توجد طائرة بديلة (اختر من القائمة أو أضف يدوياً)",
+                            "NONE — Pick from list or add manually"
+                          )}
+                        </span>
+                      ) : (
+                        selectedSpareAcfts.map((reg) => (
+                          <span
+                            key={reg}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 font-mono font-bold text-[10.5px]"
+                          >
+                            <span>{reg}</span>
+                            <button
+                              type="button"
+                              onClick={() => toggleSpareAcftSelection(reg)}
+                              className="hover:text-rose-500 cursor-pointer"
+                              title={lbl("إزالة", "Remove")}
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))
+                      )}
+                    </div>
+
+                    {/* Existing Fleet & Catalog Checkboxes */}
+                    {spareAircraftCatalog.length > 0 && (
+                      <div
+                        className="max-h-28 overflow-y-auto rounded-lg border p-1 grid grid-cols-1 gap-1"
+                        style={{
+                          backgroundColor: "var(--bg-card)",
+                          borderColor: "var(--border-default)",
+                        }}
+                      >
+                        {spareAircraftCatalog.map((a) => {
+                          const regUp = String(a.reg || "").toUpperCase();
+                          const isChecked = selectedSpareAcfts.includes(regUp);
+                          return (
+                            <label
+                              key={regUp}
+                              className={`flex items-center justify-between gap-2 px-2 py-1 rounded text-[11px] cursor-pointer transition border ${
+                                isChecked
+                                  ? "bg-indigo-500/12 border-indigo-500/40 font-bold"
+                                  : "border-transparent hover:bg-slate-100 dark:hover:bg-slate-800/70"
+                              }`}
+                            >
+                              <span className="flex items-center gap-1.5 min-w-0 font-mono">
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={() => toggleSpareAcftSelection(regUp)}
+                                  className="w-3.5 h-3.5 rounded accent-indigo-600 cursor-pointer shrink-0"
+                                />
+                                <span style={{ color: "var(--text-primary)" }}>{regUp}</span>
+                                {a.type && (
+                                  <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>
+                                    ({a.type})
+                                  </span>
+                                )}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Manual Add (Supports single or comma/slash separated regs) */}
+                    <div
+                      className="p-1.5 rounded-lg border space-y-1.5"
+                      style={{
+                        backgroundColor: "var(--bg-card)",
+                        borderColor: "var(--border-default)",
+                      }}
+                    >
+                      <div className="grid grid-cols-12 gap-1">
+                        <Input
+                          value={newSpareReg}
+                          onChange={(e) => setNewSpareReg(e.target.value.toUpperCase())}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              handleSaveInlineSpareAcft();
+                            }
+                          }}
+                          placeholder={lbl("إضافة يدوية: 5A-ONE, 5A-TWO", "Manual add: 5A-ONE, 5A-TWO")}
+                          className="col-span-7 h-7 font-mono text-[11px]"
+                        />
+                        <Input
+                          value={newSpareType}
+                          onChange={(e) => setNewSpareType(e.target.value.toUpperCase())}
+                          placeholder={lbl("الطراز", "Type")}
+                          className="col-span-3 h-7 font-mono text-[11px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleSaveInlineSpareAcft}
+                          className="col-span-2 h-7 rounded bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold flex items-center justify-center cursor-pointer"
+                          title={lbl("إضافة وتحديد", "Add & Select")}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Manual Inputs ONLY for empty fields */}
+              {hasEmptyFields && (
+                <>
+                  <div
+                    className="flex items-center justify-between gap-2 pb-2 border-b"
+                    style={{ borderColor: "var(--border-default)" }}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <PenLine className="w-4 h-4 text-amber-500 shrink-0" />
+                      <h3
+                        className="text-xs font-bold truncate"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {lbl("الإدخال اليدوي للحقول", "Manual Field Input")}
+                      </h3>
+                    </div>
+                    <span
+                      className="text-xs font-mono font-bold tabular-nums px-2 py-0.5 rounded-md border shrink-0"
+                      style={{
+                        backgroundColor: "var(--bg-app)",
+                        borderColor: "var(--border-default)",
+                        color:
+                          filledEmptyCount === emptyFieldsToFill.length
+                            ? "#16a34a"
+                            : "#d97706",
+                      }}
+                    >
+                      {filledEmptyCount}/{emptyFieldsToFill.length}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {emptyFieldsToFill.map((f) => {
+                      const val = formData[f.key] ?? "";
+                      const isFilled = Boolean(String(val).trim());
+                      return (
+                        <Field
+                          key={f.key}
+                          label={
+                            <span className="inline-flex items-center gap-1.5">
+                              {isFilled ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                              ) : (
+                                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                              )}
+                              <span>{f.label}</span>
+                            </span>
+                          }
+                        >
+                          <Input
+                            value={val}
+                            onChange={(e) =>
+                              handleManualFieldChange(f, e.target.value)
+                            }
+                            placeholder={lbl(`أدخل ${f.label}...`, `Enter ${f.label}...`)}
+                          />
+                        </Field>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
             </div>
           )}
 
-          {/* LIVE PREVIEW AREA — Full width when no empty fields exist */}
+          {/* LIVE PREVIEW AREA */}
           <div
             className={`${
-              hasEmptyFields ? "lg:col-span-8" : "w-full flex-1"
+              showSidebar ? "lg:col-span-9" : "w-full flex-1"
             } flex flex-col overflow-hidden`}
             style={{ backgroundColor: "var(--bg-app)" }}
           >
-            <div
-              className="px-4 py-2 border-b flex items-center justify-between gap-2"
-              style={{
-                backgroundColor: "var(--bg-card)",
-                borderColor: "var(--border-default)",
-              }}
-            >
-              <span
-                className="text-xs font-bold flex items-center gap-1.5"
-                style={{ color: "var(--text-primary)" }}
-              >
-                <Eye className="w-3.5 h-3.5 text-sky-500" />
-                المعاينة
-              </span>
-
-              {isPdfForm && (
-                <button
-                  type="button"
-                  onClick={refreshPdfPreview}
-                  disabled={generatingPdf}
-                  className="px-2.5 py-1 rounded-lg text-xs font-semibold border flex items-center gap-1 whitespace-nowrap shrink-0 transition hover:opacity-90 disabled:opacity-50"
-                  style={{
-                    backgroundColor: "var(--bg-app)",
-                    borderColor: "var(--border-default)",
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  <RefreshCw
-                    className={`w-3 h-3 ${generatingPdf ? "animate-spin" : ""}`}
-                  />
-                  تحديث المعاينة
-                </button>
-              )}
-            </div>
-
             <div className="flex-1 overflow-hidden p-2 flex flex-col min-h-0">
+              {!hasEmptyFields && !isPermitMode && (
+                <div className="px-3.5 py-2 mb-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-2 text-xs font-bold">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                    <span>
+                      {lbl(
+                        "النموذج مكتمل 100% — كافة الحقول مستوفاة آلياً من المنظومة، جاهز للتحميل المباشر أو الطباعة الفورية",
+                        "100% Complete — All fields auto-filled from system, ready for direct PDF download or print"
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleDownload}
+                      disabled={downloading || (isPdfForm && generatingPdf && !filledPdfBytes)}
+                      className="px-3 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold flex items-center gap-1 shadow-xs cursor-pointer disabled:opacity-50"
+                    >
+                      <Download className="w-3.5 h-3.5" /> {lbl("تحميل مباشر", "Direct Download")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePrint}
+                      disabled={isPdfForm && generatingPdf && !filledPdfBytes}
+                      className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 shadow-xs cursor-pointer disabled:opacity-50"
+                    >
+                      <Printer className="w-3.5 h-3.5" /> {lbl("طباعة مباشرة", "Direct Print")}
+                    </button>
+                  </div>
+                </div>
+              )}
               {isPdfForm ? (
                 filledPdfUrl || filledPdfBytes ? (
                   <PdfCanvasViewer
                     pdfData={filledPdfUrl || filledPdfBytes}
-                    title={`${form?.name || "معاينة النموذج"} — ${formData.flightNo || ""}`}
-                    fileName={`${form?.name || "Form"}_${formData.flightNo || "Flight"}.pdf`}
+                    title={`${localizedFormName} — ${formData.flightNo || ""}`}
+                    fileName={`${localizedFormName}_${formData.flightNo || "Flight"}.pdf`}
                     onPrint={handlePrint}
                     maxHeight="100%"
-                    className="w-full h-full min-h-[500px]"
+                    className="w-full h-full min-h-[520px]"
                   />
                 ) : pdfPreviewError ? (
                   <div className="h-full min-h-[360px] flex flex-col items-center justify-center gap-3 p-6 text-center bg-rose-500/10 rounded-xl border border-rose-500/30">
@@ -1001,9 +1453,9 @@ export function OperationalFormFillModal({
                     <button
                       type="button"
                       onClick={refreshPdfPreview}
-                      className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      <RefreshCw className="w-3.5 h-3.5" /> إعادة إعداد المعاينة
+                      <RefreshCw className="w-3.5 h-3.5" /> {lbl("إعادة إعداد المعاينة", "Retry Preview")}
                     </button>
                   </div>
                 ) : (
@@ -1016,7 +1468,7 @@ export function OperationalFormFillModal({
                       className="text-xs"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      جاري تجهيز المعاينة...
+                      {lbl("جاري تجهيز المعاينة...", "Preparing preview...")}
                     </span>
                   </div>
                 )
@@ -1024,7 +1476,7 @@ export function OperationalFormFillModal({
                 <iframe
                   title="Operational HTML Form Preview"
                   srcDoc={filledHtmlPreviewDoc}
-                  className="w-full h-full min-h-[520px] rounded-xl border bg-white shadow-sm"
+                  className="w-full h-full min-h-[540px] rounded-xl border bg-white shadow-sm"
                   style={{ borderColor: "var(--border-default)" }}
                 />
               ) : (
@@ -1032,7 +1484,7 @@ export function OperationalFormFillModal({
                   className="h-full flex items-center justify-center text-xs"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  لا يوجد محتوى للمعاينة
+                  {lbl("لا يوجد محتوى للمعاينة", "No preview content available")}
                 </div>
               )}
             </div>

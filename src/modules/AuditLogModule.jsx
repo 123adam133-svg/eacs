@@ -5,7 +5,7 @@
 import { showToast, confirmAction } from "../utils/dialog";
 import React, { useState, useMemo } from "react";
 import { Search, FileText, FileDown, X, Calendar, Trash2, Activity } from "lucide-react";
-import { useT } from "../contexts";
+import { useT, useBiText } from "../contexts";
 import { Modal } from "../components/ui/Modal";
 import { auditAPI } from "../api";
 import { fmtDateTime } from "../utils/helpers";
@@ -53,7 +53,7 @@ const presetRange = (presetId) => {
 
 export function AuditLogModule({ auditLogs = [], setAuditLogs }) {
   const t = useT();
-  const lang = document.documentElement.lang || "ar";
+  const lbl = useBiText();
 
   const [search, setSearch] = useState("");
   const [actionFilter, setActionFilter] = useState("");
@@ -210,7 +210,7 @@ export function AuditLogModule({ auditLogs = [], setAuditLogs }) {
               </h2>
               <div className="text-[11px] text-indigo-200">
                 {stats.total} {t.totalAudit || "total"} · {stats.filtered}{" "}
-                {lang === "ar" ? "معروض" : "shown"}
+                {lbl("معروض", "shown")}
               </div>
             </div>
           </div>
@@ -281,7 +281,7 @@ export function AuditLogModule({ auditLogs = [], setAuditLogs }) {
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2 text-sm font-bold text-indigo-800 dark:text-indigo-200">
             <Calendar className="w-4 h-4" />
-            {lang === "ar" ? "البحث بالتاريخ" : "Date Range Search"}
+            {lbl("البحث بالتاريخ", "Date Range Search")}
           </div>
           <button
             onClick={() => setShowDateFilter(!showDateFilter)}
@@ -304,7 +304,7 @@ export function AuditLogModule({ auditLogs = [], setAuditLogs }) {
                       : "bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600"
                   }`}
                 >
-                  {lang === "ar" ? p.label_ar : p.label_en}
+                  {lbl(p.label_ar, p.label_en)}
                 </button>
               ))}
             </div>
@@ -312,7 +312,7 @@ export function AuditLogModule({ auditLogs = [], setAuditLogs }) {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
               <div>
                 <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
-                  {lang === "ar" ? "من تاريخ" : "From"}
+                  {lbl("من تاريخ", "From")}
                 </label>
                 <input
                   type="date"
@@ -327,7 +327,7 @@ export function AuditLogModule({ auditLogs = [], setAuditLogs }) {
 
               <div>
                 <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
-                  {lang === "ar" ? "إلى تاريخ" : "To"}
+                  {lbl("إلى تاريخ", "To")}
                 </label>
                 <input
                   type="date"
@@ -345,7 +345,7 @@ export function AuditLogModule({ auditLogs = [], setAuditLogs }) {
                   onClick={clearDates}
                   className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-rose-100 dark:bg-rose-950 hover:bg-rose-200 text-rose-700 dark:text-rose-300 text-xs font-bold"
                 >
-                  <X className="w-3.5 h-3.5" /> {lang === "ar" ? "مسح التاريخ" : "Clear Dates"}
+                  <X className="w-3.5 h-3.5" /> {lbl("مسح التاريخ", "Clear Dates")}
                 </button>
                 <div className="flex-1 px-3 py-2 rounded-lg bg-indigo-50 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-200 text-xs font-bold text-center">
                   {stats.filtered} / {stats.total}
@@ -398,7 +398,7 @@ export function AuditLogModule({ auditLogs = [], setAuditLogs }) {
       {/* ═══ Entity filter ═══ */}
       <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-2 flex flex-wrap gap-1">
         <span className="text-xs font-bold text-slate-500 self-center px-2">
-          {lang === "ar" ? "الكيان:" : "Entity:"}
+          {lbl("الكيان:", "Entity:")}
         </span>
         <button
           onClick={() => setEntityFilter("")}
@@ -463,9 +463,7 @@ export function AuditLogModule({ auditLogs = [], setAuditLogs }) {
                       <span>{t.noData || "No data"}</span>
                       {(fromDate || toDate) && (
                         <span className="text-xs">
-                          {lang === "ar"
-                            ? "لا توجد أحداث في النطاق"
-                            : "No events in range"}
+                          {lbl("لا توجد أحداث في النطاق", "No events in range")}
                         </span>
                       )}
                     </div>

@@ -5,9 +5,17 @@ import { toDisplayImageUrl } from "../../api";
 
 interface PWAInstallButtonProps {
   settings?: any;
+  variant?: "header" | "menu";
+  label?: string;
+  onAction?: () => void;
 }
 
-export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ settings }) => {
+export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
+  settings,
+  variant = "header",
+  label,
+  onAction,
+}) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
@@ -21,6 +29,30 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ settings }) 
   const appDisplayName = operatorCode ? `${companyTitle} (${operatorCode})` : companyTitle;
 
   if (isInstallable) {
+    if (variant === "menu") {
+      return (
+        <button
+          type="button"
+          onClick={async () => {
+            await install();
+            onAction?.();
+          }}
+          className="w-full flex items-center gap-3 px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold transition text-start hover:bg-black/5 dark:hover:bg-white/5"
+          style={{ color: "var(--text-primary)" }}
+          title={`Install ${appDisplayName}`}
+        >
+          {logoUrl ? (
+            <img src={logoUrl} alt="logo" className="w-4 h-4 object-contain rounded-sm shrink-0" />
+          ) : (
+            <Download className="w-4 h-4 text-sky-500 shrink-0" />
+          )}
+          <span className="truncate flex-1">
+            {label || (operatorCode ? `Install ${operatorCode}` : "Install App")}
+          </span>
+        </button>
+      );
+    }
+
     return (
       <button
         onClick={install}
@@ -43,22 +75,38 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ settings }) 
   if (isIOS) {
     return (
       <>
-        <button
-          onClick={() => setShowIOSGuide(true)}
-          className="flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition shrink-0"
-          style={{
-            borderColor: "var(--border-default)",
-            color: "var(--text-primary)",
-            backgroundColor: "var(--bg-app)",
-          }}
-        >
-          {logoUrl ? (
-            <img src={logoUrl} alt="logo" className="w-4 h-4 object-contain" />
-          ) : (
-            <Smartphone className="w-3.5 h-3.5" />
-          )}
-          <span className="hidden sm:inline">iOS App</span>
-        </button>
+        {variant === "menu" ? (
+          <button
+            type="button"
+            onClick={() => setShowIOSGuide(true)}
+            className="w-full flex items-center gap-3 px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold transition text-start hover:bg-black/5 dark:hover:bg-white/5"
+            style={{ color: "var(--text-primary)" }}
+          >
+            {logoUrl ? (
+              <img src={logoUrl} alt="logo" className="w-4 h-4 object-contain shrink-0" />
+            ) : (
+              <Smartphone className="w-4 h-4 text-sky-500 shrink-0" />
+            )}
+            <span className="truncate flex-1">{label || "iOS App"}</span>
+          </button>
+        ) : (
+          <button
+            onClick={() => setShowIOSGuide(true)}
+            className="flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition shrink-0"
+            style={{
+              borderColor: "var(--border-default)",
+              color: "var(--text-primary)",
+              backgroundColor: "var(--bg-app)",
+            }}
+          >
+            {logoUrl ? (
+              <img src={logoUrl} alt="logo" className="w-4 h-4 object-contain" />
+            ) : (
+              <Smartphone className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden sm:inline">iOS App</span>
+          </button>
+        )}
 
         {showIOSGuide && (
           <div

@@ -108,10 +108,12 @@ export function readSheetCache(sheetName, fallbackArg) {
 export function writeSheetCache(sheetName, data) {
   if (typeof window === "undefined") return data;
   try {
-    window.localStorage.setItem(
-      `${SHEET_CACHE_PREFIX}${sheetName}`,
-      JSON.stringify(data)
-    );
+    const serialized = JSON.stringify(data);
+    // Avoid exceeding ~5MB browser localStorage quota with bloated duplicate snapshots
+    if (serialized.length > 2_500_000) {
+      return data;
+    }
+    window.localStorage.setItem(`${SHEET_CACHE_PREFIX}${sheetName}`, serialized);
     queueMicrotask(() => {
       window.dispatchEvent(
         new CustomEvent("aeroops:sheetCacheUpdated", { detail: { sheetName } })
@@ -231,6 +233,25 @@ function normalizeAttachments(val) {
   if (!val) return [];
   let current = val;
   for (let i = 0; i < 3; i++) {
+    if (Array.isArray(current)) return current.filter((x) => !(x && typeof x === "object" && x.__aeroMeta === true));
+    if (typeof current !== "string") break;
+    const trimmed = current.trim();
+    if (!trimmed) return [];
+    try {
+      current = JSON.parse(trimmed);
+    } catch {
+      return [];
+    }
+  }
+  return Array.isArray(current)
+    ? current.filter((x) => !(x && typeof x === "object" && x.__aeroMeta === true))
+    : [];
+}
+
+function normalizeAttachmentsRaw(val) {
+  if (!val) return [];
+  let current = val;
+  for (let i = 0; i < 3; i++) {
     if (Array.isArray(current)) return current;
     if (typeof current !== "string") break;
     const trimmed = current.trim();
@@ -244,11 +265,106 @@ function normalizeAttachments(val) {
   return Array.isArray(current) ? current : [];
 }
 
+export const FLEET_EXTRA_KEYS = [
+  "icaoCode",
+  "manufacturer",
+  "msn",
+  "yearBuilt",
+  "homeBase",
+  "maxPax",
+  "rangeNm",
+  "mtowKg",
+  "fuelCapacity",
+  "cruiseSpeed",
+  "operatorName",
+  "coaExpiry",
+  "insuranceExpiry",
+  "noiseCertExpiry",
+  "arcExpiry",
+  "radioLicenseExpiry",
+  "lastCheckType",
+  "nextCheckType",
+  "engine1Hours",
+  "engine1Cycles",
+  "engine2Hours",
+  "engine2Cycles",
+  "apuHours",
+  "apuCycles",
+  "llpHours",
+  "llpCycles",
+  "notes",
+  "updateHistory",
+  "lastUpdatedAt",
+  "lastUpdatedBy",
+  "lastUpdatedByUsername",
+  "lastUpdatedSource",
+];
+
+export const CREW_EXTRA_KEYS = [
+  "licenseType",
+  "medicalClass",
+  "hireDate",
+  "contractType",
+  "emergencyContact",
+  "emergencyPhone",
+  "address",
+  "notes",
+  "updateHistory",
+  "lastUpdatedAt",
+  "lastUpdatedBy",
+  "lastUpdatedByUsername",
+  "ftlManualData",
+];
+
+function extractMetaAndCleanAttachments(rawVal, rawExtraJson) {
+  const arr = normalizeAttachmentsRaw(rawVal);
+  let meta = {};
+  if (rawExtraJson) {
+    if (typeof rawExtraJson === "object" && !Array.isArray(rawExtraJson)) {
+      meta = { ...rawExtraJson };
+    } else if (typeof rawExtraJson === "string") {
+      try {
+        const parsed = JSON.parse(rawExtraJson);
+        if (parsed && typeof parsed === "object") meta = { ...parsed };
+      } catch {}
+    }
+  }
+  const docs = [];
+  for (const item of arr) {
+    if (item && typeof item === "object" && item.__aeroMeta === true) {
+      if (item.data && typeof item.data === "object") {
+        meta = { ...meta, ...item.data };
+      }
+    } else if (item) {
+      docs.push(item);
+    }
+  }
+  return { docs, meta };
+}
+
+function packExtraMetaIntoAttachments(att, obj, keys) {
+  const { docs } = extractMetaAndCleanAttachments(att);
+  const metaData = {};
+  for (const k of keys) {
+    const v = obj?.[k];
+    if (Array.isArray(v)) {
+      if (v.length > 0) metaData[k] = v;
+    } else if (v !== undefined && v !== null && String(v).trim() !== "") {
+      metaData[k] = v;
+    }
+  }
+  if (Object.keys(metaData).length > 0) {
+    return [...docs, { __aeroMeta: true, data: metaData }];
+  }
+  return docs;
+}
+
 export function sanitizeAttachmentsForSheets(val) {
-  const norm = normalizeAttachments(val);
+  const norm = normalizeAttachmentsRaw(val);
   if (!Array.isArray(norm)) return [];
   return norm.map((item) => {
     if (item && typeof item === "object") {
+      if (item.__aeroMeta === true) return item;
       const copy = { ...item };
       // Normalize fileUrl -> url if needed
       if (!copy.url && copy.fileUrl) {
@@ -393,34 +509,73 @@ function serializeSecondaryRoles(arr) {
 }
 
 /* ═══ Legs ═══ */
+function sanitizeSlotArrayForPersist(slots) {
+  return safeArray(slots)
+    .filter((s) => s && safeString(s.crewId).trim() && safeString(s.position).trim())
+    .map((s) => ({
+      crewId: safeString(s.crewId).trim(),
+      position: safeString(s.position).trim(),
+      ...(s.email ? { email: safeString(s.email).trim().toLowerCase() } : {}),
+    }));
+}
+
 function normalizeLegs(val) {
-  if (!val) return [];
-  if (Array.isArray(val)) return val;
-  if (typeof val === "string") {
+  let list = [];
+  if (Array.isArray(val)) list = val;
+  else if (typeof val === "string") {
     const trimmed = val.trim();
-    if (!trimmed || trimmed === "null" || trimmed === "undefined") return [];
-    try {
-      const parsed = JSON.parse(trimmed);
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
+    if (trimmed && trimmed !== "null" && trimmed !== "undefined") {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) list = parsed;
+      } catch {}
     }
   }
-  return [];
+  return list.map((leg) => {
+    if (!leg || typeof leg !== "object") return leg;
+    return {
+      ...leg,
+      permits: safeString(leg.permits),
+      departurePermit: safeString(leg.departurePermit),
+      landingPermit: safeString(leg.landingPermit),
+      overflightPermit: safeString(leg.overflightPermit),
+      depHandling: safeString(leg.depHandling),
+      arrHandling: safeString(leg.arrHandling),
+      depHandlingInfo: safeObject(leg.depHandlingInfo) || undefined,
+      arrHandlingInfo: safeObject(leg.arrHandlingInfo) || undefined,
+      crewSlots: safeArray(leg.crewSlots)
+        .filter((s) => s && safeString(s.crewId).trim() && safeString(s.position).trim())
+        .map((s) => ({
+          ...s,
+          crewId: safeString(s.crewId).trim(),
+          position: safeString(s.position).trim(),
+          ...(s.email ? { email: safeString(s.email).trim().toLowerCase() } : {}),
+        })),
+    };
+  });
 }
 
 function serializeLegs(arr) {
-  if (arr === null || arr === undefined) return "[]";
-  if (Array.isArray(arr)) return JSON.stringify(arr);
-  if (typeof arr === "string") {
+  let list = [];
+  if (Array.isArray(arr)) list = arr;
+  else if (typeof arr === "string") {
     const trimmed = arr.trim();
-    if (!trimmed) return "[]";
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (Array.isArray(parsed)) return JSON.stringify(parsed);
-    } catch {}
+    if (trimmed) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) list = parsed;
+      } catch {}
+    }
   }
-  return "[]";
+  const cleaned = list.map((leg) => {
+    if (!leg || typeof leg !== "object") return leg;
+    const { _customCrew, ...rest } = leg;
+    return {
+      ...rest,
+      crewSlots: sanitizeSlotArrayForPersist(leg.crewSlots),
+    };
+  });
+  return JSON.stringify(cleaned);
 }
 
 function normalizeCamoAttachments(val) {
@@ -459,19 +614,26 @@ async function postAppsScriptPayload(payloadObj) {
 
   // Primary: Same-Origin Express Proxy (/api/gsheet) — immune to iframe CORS & 302 issues
   try {
-    const proxyRes = await fetch("/api/gsheet", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: payloadStr,
-    });
-    const proxyContentType = proxyRes.headers.get("content-type") || "";
-    if (proxyContentType.includes("application/json")) {
-      const parsed = await proxyRes.json();
-      if (proxyRes.ok || parsed?.error) {
-        return parsed;
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 32000) : null;
+    try {
+      const proxyRes = await fetch("/api/gsheet", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: payloadStr,
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      const proxyContentType = proxyRes.headers.get("content-type") || "";
+      if (proxyContentType.includes("application/json")) {
+        const parsed = await proxyRes.json();
+        if (proxyRes.ok || parsed?.error) {
+          return parsed;
+        }
       }
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   } catch {
     // Fallback to direct Apps Script URL below
@@ -479,6 +641,8 @@ async function postAppsScriptPayload(payloadObj) {
 
   // Fallback: Direct Google Apps Script Web App
   const body = "payload=" + encodeURIComponent(payloadStr);
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 32000) : null;
   const res = await fetch(API_URL, {
     method: "POST",
     body,
@@ -486,6 +650,9 @@ async function postAppsScriptPayload(payloadObj) {
       "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
     },
     redirect: "follow",
+    ...(controller ? { signal: controller.signal } : {}),
+  }).finally(() => {
+    if (timer) clearTimeout(timer);
   });
 
   const text = await res.text();
@@ -501,6 +668,20 @@ async function postAppsScriptPayload(payloadObj) {
   }
 }
 
+const _memSheetCache = new Map();
+const _inflightSheetReads = new Map();
+const CLIENT_READ_TTL_MS = 20000;
+
+export function invalidateClientSheetCache(sheet) {
+  if (!sheet) {
+    _memSheetCache.clear();
+    _inflightSheetReads.clear();
+    return;
+  }
+  _memSheetCache.delete(String(sheet));
+  _inflightSheetReads.delete(String(sheet));
+}
+
 export async function apiCall(action, sheet, data = {}, id = null) {
   const isMutation =
     action === "create" ||
@@ -511,12 +692,20 @@ export async function apiCall(action, sheet, data = {}, id = null) {
   if (isMutation) {
     _pendingMutations++;
     _lastMutationAt = Date.now();
+    if (action === "clearAll") {
+      invalidateClientSheetCache();
+    } else if (sheet) {
+      invalidateClientSheetCache(sheet);
+    }
   }
 
   try {
     const result = await postAppsScriptPayload({ action, sheet, data, id });
     if (!result || !result.ok) {
       throw new Error(result?.error || "API Error");
+    }
+    if (isMutation && sheet) {
+      invalidateClientSheetCache(sheet);
     }
     return result.data;
   } catch (e) {
@@ -530,52 +719,160 @@ export async function apiCall(action, sheet, data = {}, id = null) {
   }
 }
 
-export async function apiRead(sheet) {
-  // Primary: Same-Origin Express Proxy (/api/gsheet)
+const API_SW_CACHE_NAME = "aeroops-api-cache-v1";
+
+async function writeSwApiCacheSnapshot(sheetKey, rows) {
+  if (typeof window === "undefined" || !("caches" in window) || !sheetKey) return;
   try {
-    const proxyRes = await fetch(
-      `/api/gsheet?sheet=${encodeURIComponent(sheet)}`,
-      { method: "GET" }
+    const cache = await caches.open(API_SW_CACHE_NAME);
+    const url = `/api/gsheet?sheet=${encodeURIComponent(sheetKey)}`;
+    const payload = JSON.stringify({
+      ok: true,
+      data: Array.isArray(rows) ? rows : [],
+      swSyncedAt: Date.now(),
+    });
+    await cache.put(
+      url,
+      new Response(payload, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "X-AeroOps-Sw-Synced-At": String(Date.now()),
+        },
+      })
     );
-    const ct = proxyRes.headers.get("content-type") || "";
-    if (ct.includes("application/json")) {
-      const parsed = await proxyRes.json();
-      if (parsed?.ok) return parsed.data || [];
-      if (parsed?.error) throw new Error(parsed.error);
+  } catch {}
+}
+
+export async function readSwApiCacheSnapshot(sheetKey) {
+  if (typeof window === "undefined" || !("caches" in window) || !sheetKey) return null;
+  try {
+    const cache = await caches.open(API_SW_CACHE_NAME);
+    const url = `/api/gsheet?sheet=${encodeURIComponent(sheetKey)}`;
+    const res = await cache.match(url);
+    if (!res) return null;
+    const parsed = await res.json();
+    if (parsed?.ok && Array.isArray(parsed.data)) {
+      return {
+        data: parsed.data,
+        syncedAt: Number(parsed.swSyncedAt || res.headers.get("X-AeroOps-Sw-Synced-At") || 0),
+      };
     }
-  } catch (proxyErr) {
-    // Only rethrow if it was an explicit Apps Script logical error (e.g. sheet missing)
-    if (
-      proxyErr?.message &&
-      !proxyErr.message.includes("Failed to fetch") &&
-      !proxyErr.message.includes("NetworkError") &&
-      !proxyErr.message.includes("proxy failed")
-    ) {
-      throw proxyErr;
+  } catch {}
+  return null;
+}
+
+export async function apiRead(sheet, opts = {}) {
+  const sheetKey = String(sheet || "");
+  const force = Boolean(opts?.force);
+
+  if (!force) {
+    const cached = _memSheetCache.get(sheetKey);
+    if (cached && Date.now() - cached.ts < CLIENT_READ_TTL_MS) {
+      return cached.data;
+    }
+    const existingPromise = _inflightSheetReads.get(sheetKey);
+    if (existingPromise) {
+      return existingPromise;
     }
   }
 
-  // Fallback: Direct Google Apps Script GET
-  const res = await fetch(`${API_URL}?sheet=${encodeURIComponent(sheet)}`, {
-    method: "GET",
-    redirect: "follow",
+  const readPromise = (async () => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      const swSnap = await readSwApiCacheSnapshot(sheetKey);
+      if (swSnap && Array.isArray(swSnap.data)) {
+        _memSheetCache.set(sheetKey, { data: swSnap.data, ts: Date.now() });
+        return swSnap.data;
+      }
+    }
+    // Primary: Same-Origin Express Proxy (/api/gsheet)
+    try {
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 16000) : null;
+      try {
+        const proxyRes = await fetch(
+          `/api/gsheet?sheet=${encodeURIComponent(sheetKey)}${force ? "&fresh=1" : ""}`,
+          { method: "GET", ...(controller ? { signal: controller.signal } : {}) }
+        );
+        const ct = proxyRes.headers.get("content-type") || "";
+        if (ct.includes("application/json")) {
+          const parsed = await proxyRes.json();
+          if (parsed?.ok) {
+            const rows = parsed.data || [];
+            _memSheetCache.set(sheetKey, { data: rows, ts: Date.now() });
+            writeSwApiCacheSnapshot(sheetKey, rows).catch(() => {});
+            return rows;
+          }
+          if (proxyRes.status >= 500 || (parsed?.error && /aborted|proxy failed|timeout/i.test(String(parsed.error)))) {
+            throw new Error(`Proxy transient failure: ${parsed?.error || proxyRes.status}`);
+          }
+          if (parsed?.error) throw new Error(parsed.error);
+        }
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    } catch (proxyErr) {
+      const msg = String(proxyErr?.message || "");
+      // Only rethrow if it was an explicit Apps Script logical error (not network/proxy/abort)
+      if (
+        msg &&
+        !msg.includes("Failed to fetch") &&
+        !msg.includes("NetworkError") &&
+        !msg.includes("Proxy transient failure") &&
+        !msg.includes("proxy failed") &&
+        !msg.includes("aborted")
+      ) {
+        throw proxyErr;
+      }
+    }
+
+    // Fallback: Direct Google Apps Script GET
+    try {
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 18000) : null;
+      const res = await fetch(`${API_URL}?sheet=${encodeURIComponent(sheetKey)}`, {
+        method: "GET",
+        redirect: "follow",
+        ...(controller ? { signal: controller.signal } : {}),
+      }).finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+
+      const text = await res.text();
+      if (text.trim().startsWith("<")) {
+        const m = text.match(/<title>(.*?)<\/title>/i);
+        throw new Error("Apps Script error: " + (m ? m[1] : "HTML"));
+      }
+
+      let result;
+      try {
+        result = JSON.parse(text);
+      } catch {
+        throw new Error("Non-JSON: " + text.substring(0, 200));
+      }
+
+      if (!result.ok) throw new Error(result.error || "Read Error");
+      const rows = result.data || [];
+      _memSheetCache.set(sheetKey, { data: rows, ts: Date.now() });
+      writeSwApiCacheSnapshot(sheetKey, rows).catch(() => {});
+      return rows;
+    } catch (directErr) {
+      // Offline / Service Worker Background Cache Fallback
+      const swSnap = await readSwApiCacheSnapshot(sheetKey);
+      if (swSnap && Array.isArray(swSnap.data)) {
+        _memSheetCache.set(sheetKey, { data: swSnap.data, ts: Date.now() });
+        return swSnap.data;
+      }
+      throw directErr;
+    }
+  })().finally(() => {
+    _inflightSheetReads.delete(sheetKey);
   });
 
-  const text = await res.text();
-  if (text.trim().startsWith("<")) {
-    const m = text.match(/<title>(.*?)<\/title>/i);
-    throw new Error("Apps Script error: " + (m ? m[1] : "HTML"));
+  if (!force) {
+    _inflightSheetReads.set(sheetKey, readPromise);
   }
-
-  let result;
-  try {
-    result = JSON.parse(text);
-  } catch {
-    throw new Error("Non-JSON: " + text.substring(0, 200));
-  }
-
-  if (!result.ok) throw new Error(result.error || "Read Error");
-  return result.data || [];
+  return readPromise;
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -584,35 +881,52 @@ export async function apiRead(sheet) {
 export const crewAPI = {
   list: async () => {
     const list = await apiRead("Crew");
-    const normalized = list.map((c) => ({
-      ...c,
-      id: safeString(c.id),
-      fullName: safeString(c.fullName),
-      role: safeString(c.role),
-      empNo: safeString(c.empNo),
-      email: safeString(c.email),
-      phone: safeString(c.phone),
-      nationality: safeString(c.nationality),
-      dob: safeString(c.dob),
-      gender: safeString(c.gender, "male"),
-      base: safeString(c.base),
-      licenseNo: safeString(c.licenseNo),
-      licenseExpiry: safeString(c.licenseExpiry),
-      medicalExpiry: safeString(c.medicalExpiry),
-      passportNo: safeString(c.passportNo),
-      passportExpiry: safeString(c.passportExpiry),
-      eNumber: safeString(c.eNumber),
-      avatar: cleanUrl(c.avatar),
-      attachments: normalizeAttachments(c.attachments),
-      assignedAircraft: normalizeAircraft(c.assignedAircraft),
-      secondaryRoles: normalizeSecondaryRoles(c.secondaryRoles),
-      ftl28: safeNumber(c.ftl28, 0),
-      active: safeActiveBool(c.active),
-      status: safeString(c.status, "active") || "active",
-    }));
+    const normalized = list.map((c) => {
+      const { docs, meta } = extractMetaAndCleanAttachments(c.attachments, c.extraJson);
+      const merged = { ...meta, ...c };
+      return {
+        ...merged,
+        id: safeString(c.id),
+        fullName: safeString(c.fullName),
+        role: safeString(c.role),
+        empNo: safeString(c.empNo),
+        email: safeString(c.email),
+        phone: safeString(c.phone),
+        nationality: safeString(c.nationality),
+        dob: safeString(c.dob),
+        gender: safeString(c.gender, "male"),
+        base: safeString(c.base),
+        licenseNo: safeString(c.licenseNo),
+        licenseExpiry: safeString(c.licenseExpiry),
+        medicalExpiry: safeString(c.medicalExpiry),
+        passportNo: safeString(c.passportNo),
+        passportExpiry: safeString(c.passportExpiry),
+        eNumber: safeString(c.eNumber),
+        licenseType: safeString(merged.licenseType),
+        medicalClass: safeString(merged.medicalClass),
+        hireDate: safeString(merged.hireDate),
+        contractType: safeString(merged.contractType),
+        emergencyContact: safeString(merged.emergencyContact),
+        emergencyPhone: safeString(merged.emergencyPhone),
+        address: safeString(merged.address),
+        notes: safeString(merged.notes),
+        updateHistory: Array.isArray(merged.updateHistory) ? merged.updateHistory : [],
+        lastUpdatedAt: safeString(merged.lastUpdatedAt),
+        lastUpdatedBy: safeString(merged.lastUpdatedBy),
+        lastUpdatedByUsername: safeString(merged.lastUpdatedByUsername),
+        avatar: cleanUrl(c.avatar),
+        attachments: docs,
+        assignedAircraft: normalizeAircraft(c.assignedAircraft),
+        secondaryRoles: normalizeSecondaryRoles(c.secondaryRoles),
+        ftl28: safeNumber(c.ftl28, 0),
+        active: safeActiveBool(c.active),
+        status: safeString(c.status, "active") || "active",
+      };
+    });
     return writeSheetCache("Crew", normalized);
   },
   create: async (c) => {
+    const packedAtt = packExtraMetaIntoAttachments(c.attachments, c, CREW_EXTRA_KEYS);
     const res = await apiCall("create", "Crew", {
       fullName: safeString(c.fullName),
       role: safeString(c.role),
@@ -630,10 +944,18 @@ export const crewAPI = {
       passportNo: safeString(c.passportNo),
       passportExpiry: safeString(c.passportExpiry),
       eNumber: safeString(c.eNumber),
+      licenseType: safeString(c.licenseType),
+      medicalClass: safeString(c.medicalClass),
+      hireDate: safeString(c.hireDate),
+      contractType: safeString(c.contractType),
+      emergencyContact: safeString(c.emergencyContact),
+      emergencyPhone: safeString(c.emergencyPhone),
+      address: safeString(c.address),
+      notes: safeString(c.notes),
       ftl28: safeNumber(c.ftl28, 0),
       avatar: c.avatar || "",
       status: safeString(c.status, "active") || "active",
-      attachments: serializeAttachments(c.attachments),
+      attachments: serializeAttachments(packedAtt),
       assignedAircraft: serializeAircraft(c.assignedAircraft),
     });
     return res;
@@ -641,31 +963,45 @@ export const crewAPI = {
   update: async (id, c) => {
     const prevList = readSheetCache("Crew", []);
     const prevMember = prevList.find((m) => String(m.id) === String(id));
+    const mergedDraft = { ...(prevMember || {}), ...c };
+    const packedAtt = packExtraMetaIntoAttachments(
+      c.attachments !== undefined ? c.attachments : prevMember?.attachments,
+      mergedDraft,
+      CREW_EXTRA_KEYS
+    );
     const res = await apiCall(
       "update",
       "Crew",
       {
-        fullName: safeString(c.fullName),
-        role: safeString(c.role),
-        secondaryRoles: serializeSecondaryRoles(c.secondaryRoles),
-        empNo: safeString(c.empNo),
-        email: safeString(c.email),
-        phone: safeString(c.phone),
-        nationality: safeString(c.nationality),
-        dob: safeString(c.dob),
-        gender: safeString(c.gender, "male"),
-        base: safeString(c.base),
-        licenseNo: safeString(c.licenseNo),
-        licenseExpiry: safeString(c.licenseExpiry),
-        medicalExpiry: safeString(c.medicalExpiry),
-        passportNo: safeString(c.passportNo),
-        passportExpiry: safeString(c.passportExpiry),
-        eNumber: safeString(c.eNumber),
-        ftl28: safeNumber(c.ftl28, 0),
-        avatar: c.avatar || "",
-        status: safeString(c.status, "active") || "active",
-        attachments: serializeAttachments(c.attachments),
-        assignedAircraft: serializeAircraft(c.assignedAircraft),
+        fullName: safeString(mergedDraft.fullName),
+        role: safeString(mergedDraft.role),
+        secondaryRoles: serializeSecondaryRoles(mergedDraft.secondaryRoles),
+        empNo: safeString(mergedDraft.empNo),
+        email: safeString(mergedDraft.email),
+        phone: safeString(mergedDraft.phone),
+        nationality: safeString(mergedDraft.nationality),
+        dob: safeString(mergedDraft.dob),
+        gender: safeString(mergedDraft.gender, "male"),
+        base: safeString(mergedDraft.base),
+        licenseNo: safeString(mergedDraft.licenseNo),
+        licenseExpiry: safeString(mergedDraft.licenseExpiry),
+        medicalExpiry: safeString(mergedDraft.medicalExpiry),
+        passportNo: safeString(mergedDraft.passportNo),
+        passportExpiry: safeString(mergedDraft.passportExpiry),
+        eNumber: safeString(mergedDraft.eNumber),
+        licenseType: safeString(mergedDraft.licenseType),
+        medicalClass: safeString(mergedDraft.medicalClass),
+        hireDate: safeString(mergedDraft.hireDate),
+        contractType: safeString(mergedDraft.contractType),
+        emergencyContact: safeString(mergedDraft.emergencyContact),
+        emergencyPhone: safeString(mergedDraft.emergencyPhone),
+        address: safeString(mergedDraft.address),
+        notes: safeString(mergedDraft.notes),
+        ftl28: safeNumber(mergedDraft.ftl28, 0),
+        avatar: mergedDraft.avatar || "",
+        status: safeString(mergedDraft.status, "active") || "active",
+        attachments: serializeAttachments(packedAtt),
+        assignedAircraft: serializeAircraft(mergedDraft.assignedAircraft),
       },
       id
     );
@@ -676,7 +1012,10 @@ export const crewAPI = {
       Promise.resolve().then(() =>
         sendNotification(
           String(id),
-          `✈️ تم تحديث الطائرات المؤهلة لك: ${nextAcftList.join(", ")}`,
+          {
+            ar: `✈️ تم تحديث الطائرات المؤهلة لك: ${nextAcftList.join(", ")}`,
+            en: `✈️ Your qualified aircraft list updated: ${nextAcftList.join(", ")}`,
+          },
           {
             type: "GENERAL",
             recipientEmail: safeString(c.email),
@@ -696,47 +1035,128 @@ export const crewAPI = {
 export const fleetAPI = {
   list: async () => {
     const list = await apiRead("Fleet");
-    const normalized = list.map((a) => ({
-      ...a,
-      id: safeString(a.id),
-      reg: safeString(a.reg).toUpperCase().trim(),
-      type: safeString(a.type),
-      lastCheck: safeString(a.lastCheck),
-      nextCheck: safeString(a.nextCheck),
-      attachments: normalizeAttachments(a.attachments),
-      tah: safeNumber(a.tah, 0),
-      tac: safeNumber(a.tac, 0),
-      status: safeString(a.status, "AIRWORTHY"),
-    }));
+    const normalized = list.map((a) => {
+      const { docs, meta } = extractMetaAndCleanAttachments(a.attachments, a.extraJson);
+      const merged = { ...meta, ...a };
+      return {
+        ...merged,
+        id: safeString(a.id),
+        reg: safeString(a.reg).toUpperCase().trim(),
+        type: safeString(a.type),
+        icaoCode: safeString(merged.icaoCode).toUpperCase(),
+        manufacturer: safeString(merged.manufacturer),
+        msn: safeString(merged.msn || merged.serialNo),
+        yearBuilt: safeString(merged.yearBuilt),
+        homeBase: safeString(merged.homeBase).toUpperCase(),
+        maxPax: merged.maxPax ? safeNumber(merged.maxPax, 0) : "",
+        rangeNm: merged.rangeNm ? safeNumber(merged.rangeNm, 0) : "",
+        mtowKg: merged.mtowKg ? safeNumber(merged.mtowKg, 0) : "",
+        fuelCapacity: safeString(merged.fuelCapacity),
+        cruiseSpeed: safeString(merged.cruiseSpeed),
+        operatorName: safeString(merged.operatorName),
+        coaExpiry: safeString(merged.coaExpiry),
+        insuranceExpiry: safeString(merged.insuranceExpiry),
+        noiseCertExpiry: safeString(merged.noiseCertExpiry),
+        arcExpiry: safeString(merged.arcExpiry),
+        radioLicenseExpiry: safeString(merged.radioLicenseExpiry),
+        notes: safeString(merged.notes),
+        lastCheckType: safeString(merged.lastCheckType || "A"),
+        nextCheckType: safeString(merged.nextCheckType || "A"),
+        engine1Hours: safeNumber(merged.engine1Hours, 0),
+        engine1Cycles: safeNumber(merged.engine1Cycles, 0),
+        engine2Hours: safeNumber(merged.engine2Hours, 0),
+        engine2Cycles: safeNumber(merged.engine2Cycles, 0),
+        apuHours: safeNumber(merged.apuHours, 0),
+        apuCycles: safeNumber(merged.apuCycles, 0),
+        llpHours: safeNumber(merged.llpHours, 0),
+        llpCycles: safeNumber(merged.llpCycles, 0),
+        updateHistory: Array.isArray(merged.updateHistory) ? merged.updateHistory : [],
+        lastUpdatedAt: safeString(merged.lastUpdatedAt),
+        lastUpdatedBy: safeString(merged.lastUpdatedBy),
+        lastUpdatedByUsername: safeString(merged.lastUpdatedByUsername),
+        lastUpdatedSource: safeString(merged.lastUpdatedSource),
+        lastCheck: safeString(a.lastCheck),
+        nextCheck: safeString(a.nextCheck),
+        attachments: docs,
+        tah: safeNumber(a.tah, 0),
+        tac: safeNumber(a.tac, 0),
+        status: safeString(a.status, "AIRWORTHY"),
+      };
+    });
     return writeSheetCache("Fleet", normalized);
   },
-  create: (a) =>
-    apiCall("create", "Fleet", {
+  create: (a) => {
+    const packedAtt = packExtraMetaIntoAttachments(a.attachments, a, FLEET_EXTRA_KEYS);
+    return apiCall("create", "Fleet", {
       reg: safeString(a.reg).toUpperCase().trim(),
       type: safeString(a.type),
+      icaoCode: safeString(a.icaoCode).toUpperCase(),
+      manufacturer: safeString(a.manufacturer),
+      msn: safeString(a.msn || a.serialNo),
+      yearBuilt: safeString(a.yearBuilt),
+      homeBase: safeString(a.homeBase).toUpperCase(),
+      maxPax: a.maxPax ? safeNumber(a.maxPax, 0) : "",
+      rangeNm: a.rangeNm ? safeNumber(a.rangeNm, 0) : "",
+      mtowKg: a.mtowKg ? safeNumber(a.mtowKg, 0) : "",
+      fuelCapacity: safeString(a.fuelCapacity),
+      cruiseSpeed: safeString(a.cruiseSpeed),
+      operatorName: safeString(a.operatorName),
+      coaExpiry: safeString(a.coaExpiry),
+      insuranceExpiry: safeString(a.insuranceExpiry),
+      noiseCertExpiry: safeString(a.noiseCertExpiry),
+      arcExpiry: safeString(a.arcExpiry),
+      radioLicenseExpiry: safeString(a.radioLicenseExpiry),
+      notes: safeString(a.notes),
       status: a.status || "AIRWORTHY",
       tah: safeNumber(a.tah, 0),
       tac: safeNumber(a.tac, 0),
       lastCheck: safeString(a.lastCheck),
       nextCheck: safeString(a.nextCheck),
-      attachments: serializeAttachments(a.attachments),
-    }),
-  update: (id, a) =>
-    apiCall(
+      attachments: serializeAttachments(packedAtt),
+    });
+  },
+  update: (id, a) => {
+    const prevList = readSheetCache("Fleet", []);
+    const prevAcft = prevList.find((x) => String(x.id) === String(id));
+    const mergedDraft = { ...(prevAcft || {}), ...a };
+    const packedAtt = packExtraMetaIntoAttachments(
+      a.attachments !== undefined ? a.attachments : prevAcft?.attachments,
+      mergedDraft,
+      FLEET_EXTRA_KEYS
+    );
+    return apiCall(
       "update",
       "Fleet",
       {
-        reg: safeString(a.reg).toUpperCase().trim(),
-        type: safeString(a.type),
-        status: a.status || "AIRWORTHY",
-        tah: safeNumber(a.tah, 0),
-        tac: safeNumber(a.tac, 0),
-        lastCheck: safeString(a.lastCheck),
-        nextCheck: safeString(a.nextCheck),
-        attachments: serializeAttachments(a.attachments),
+        reg: safeString(mergedDraft.reg).toUpperCase().trim(),
+        type: safeString(mergedDraft.type),
+        icaoCode: safeString(mergedDraft.icaoCode).toUpperCase(),
+        manufacturer: safeString(mergedDraft.manufacturer),
+        msn: safeString(mergedDraft.msn || mergedDraft.serialNo),
+        yearBuilt: safeString(mergedDraft.yearBuilt),
+        homeBase: safeString(mergedDraft.homeBase).toUpperCase(),
+        maxPax: mergedDraft.maxPax ? safeNumber(mergedDraft.maxPax, 0) : "",
+        rangeNm: mergedDraft.rangeNm ? safeNumber(mergedDraft.rangeNm, 0) : "",
+        mtowKg: mergedDraft.mtowKg ? safeNumber(mergedDraft.mtowKg, 0) : "",
+        fuelCapacity: safeString(mergedDraft.fuelCapacity),
+        cruiseSpeed: safeString(mergedDraft.cruiseSpeed),
+        operatorName: safeString(mergedDraft.operatorName),
+        coaExpiry: safeString(mergedDraft.coaExpiry),
+        insuranceExpiry: safeString(mergedDraft.insuranceExpiry),
+        noiseCertExpiry: safeString(mergedDraft.noiseCertExpiry),
+        arcExpiry: safeString(mergedDraft.arcExpiry),
+        radioLicenseExpiry: safeString(mergedDraft.radioLicenseExpiry),
+        notes: safeString(mergedDraft.notes),
+        status: mergedDraft.status || "AIRWORTHY",
+        tah: safeNumber(mergedDraft.tah, 0),
+        tac: safeNumber(mergedDraft.tac, 0),
+        lastCheck: safeString(mergedDraft.lastCheck),
+        nextCheck: safeString(mergedDraft.nextCheck),
+        attachments: serializeAttachments(packedAtt),
       },
       id
-    ),
+    );
+  },
   remove: (id) => apiCall("delete", "Fleet", {}, id),
 };
 
@@ -829,8 +1249,14 @@ function dispatchFlightNotificationsAsync(mode, flight, prevFlight = null) {
 
       const metaInfo = resolveCrewMeta(cid, slot);
       const msg = isNewAssignment
-        ? `✈️ رحلة جديدة مسندة إليك (${pos}): ${summary}`
-        : `🔄 تحديث بيانات الرحلة (${pos}): ${summary}`;
+        ? {
+            ar: `✈️ رحلة جديدة مسندة إليك (${pos}): ${summary}`,
+            en: `✈️ New flight assigned (${pos}): ${summary}`,
+          }
+        : {
+            ar: `🔄 تحديث بيانات الرحلة (${pos}): ${summary}`,
+            en: `🔄 Flight details updated (${pos}): ${summary}`,
+          };
 
       tasks.push(
         sendNotification(cid, msg, {
@@ -858,7 +1284,10 @@ function dispatchFlightNotificationsAsync(mode, flight, prevFlight = null) {
           tasks.push(
             sendNotification(
               oldCid,
-              `ℹ️ تم رفع تكليفك من الرحلة: ${summary}`,
+              {
+                ar: `ℹ️ تم رفع تكليفك من الرحلة: ${summary}`,
+                en: `ℹ️ You have been unassigned from flight: ${summary}`,
+              },
               {
                 flightId: safeString(flight.id),
                 flightNo: fn,
@@ -885,8 +1314,147 @@ function dispatchFlightNotificationsAsync(mode, flight, prevFlight = null) {
 /* ═══════════════════════════════════════════════════════════
  * FLIGHTS
  * ═══════════════════════════════════════════════════════════ */
+function splitFlightActualAndMeta(rawActualVal) {
+  const parsed = safeObject(rawActualVal);
+  if (!parsed) return { cleanActual: {}, sheetMeta: null };
+  const { __meta: sheetMeta, ...cleanActual } = parsed;
+  return {
+    cleanActual,
+    sheetMeta: sheetMeta && typeof sheetMeta === "object" ? sheetMeta : null,
+  };
+}
+
+function buildFlightActualPayload(f = {}, prevFlight = null) {
+  const { cleanActual: prevActual, sheetMeta: prevMeta } = splitFlightActualAndMeta(
+    prevFlight?.actual
+  );
+  const { cleanActual: nextActual, sheetMeta: nextMeta } = splitFlightActualAndMeta(
+    f?.actual
+  );
+  const mergedActual = { ...prevActual, ...nextActual };
+
+  const paxNum = safeNumber(f?.pax ?? prevFlight?.pax, 0);
+  const resolvedType =
+    safeString(
+      f?.flightType ?? nextMeta?.flightType ?? prevFlight?.flightType ?? prevMeta?.flightType,
+      "SCHEDULED"
+    ).trim() || "SCHEDULED";
+  const resolvedNature =
+    safeString(
+      f?.flightNature ??
+        nextMeta?.flightNature ??
+        prevFlight?.flightNature ??
+        prevMeta?.flightNature,
+      paxNum > 0 ? "PAX" : "FERRY"
+    ).trim() || (paxNum > 0 ? "PAX" : "FERRY");
+
+  const meta = {
+    flightType: resolvedType,
+    flightNature: resolvedNature,
+  };
+
+  const strKeys = [
+    "notes",
+    "permits",
+    "departurePermit",
+    "landingPermit",
+    "overflightPermit",
+    "services",
+    "paxManifest",
+    "tripNo",
+    "client",
+    "assignee",
+    "depHandling",
+    "arrHandling",
+  ];
+  strKeys.forEach((k) => {
+    const val = safeString(f?.[k] ?? nextMeta?.[k] ?? prevFlight?.[k] ?? prevMeta?.[k]);
+    if (val) meta[k] = val;
+  });
+
+  const baggageVal = safeNumber(
+    f?.baggage ?? nextMeta?.baggage ?? prevFlight?.baggage ?? prevMeta?.baggage,
+    0
+  );
+  if (baggageVal > 0) meta.baggage = baggageVal;
+
+  if (f?.statusManual ?? nextMeta?.statusManual ?? prevFlight?.statusManual ?? prevMeta?.statusManual) {
+    meta.statusManual = true;
+  }
+
+  const fuelObj = safeObject(f?.fuel) || safeObject(nextMeta?.fuel) || safeObject(prevFlight?.fuel);
+  if (fuelObj) meta.fuel = fuelObj;
+
+  const wbObj = safeObject(f?.wb) || safeObject(nextMeta?.wb) || safeObject(prevFlight?.wb);
+  if (wbObj) meta.wb = wbObj;
+
+  const depHandlingInfoObj =
+    safeObject(f?.depHandlingInfo) ||
+    safeObject(nextMeta?.depHandlingInfo) ||
+    safeObject(prevFlight?.depHandlingInfo) ||
+    safeObject(prevMeta?.depHandlingInfo);
+  if (depHandlingInfoObj) meta.depHandlingInfo = depHandlingInfoObj;
+
+  const arrHandlingInfoObj =
+    safeObject(f?.arrHandlingInfo) ||
+    safeObject(nextMeta?.arrHandlingInfo) ||
+    safeObject(prevFlight?.arrHandlingInfo) ||
+    safeObject(prevMeta?.arrHandlingInfo);
+  if (arrHandlingInfoObj) meta.arrHandlingInfo = arrHandlingInfoObj;
+
+  const docsCandidate = Array.isArray(f?.flightDocuments)
+    ? f.flightDocuments
+    : Array.isArray(nextMeta?.flightDocuments)
+    ? nextMeta.flightDocuments
+    : Array.isArray(prevFlight?.flightDocuments)
+    ? prevFlight.flightDocuments
+    : Array.isArray(prevMeta?.flightDocuments)
+    ? prevMeta.flightDocuments
+    : null;
+  if (Array.isArray(docsCandidate) && docsCandidate.length > 0) {
+    meta.flightDocuments = docsCandidate
+      .filter((d) => d && typeof d === "object")
+      .slice(0, 30)
+      .map((d) => ({
+        id: safeString(d.id || `doc_${Date.now()}`),
+        title: safeString(d.title || d.fileName || "Document"),
+        fileName: safeString(d.fileName || d.title || "document"),
+        fileId: safeString(d.fileId),
+        url: safeString(d.url || d.proxyUrl || d.imageUrl || d.fileUrl),
+        fileUrl: safeString(d.fileUrl),
+        viewUrl: safeString(d.viewUrl),
+        proxyUrl: safeString(d.proxyUrl),
+        mimeType: safeString(d.mimeType),
+        size: safeNumber(d.size, 0),
+        uploadedAt: safeString(d.uploadedAt),
+        uploadedBy: safeString(d.uploadedBy),
+        sectorIdx: d.sectorIdx !== undefined ? Number(d.sectorIdx) : -1,
+      }));
+  }
+
+  const gsObj =
+    safeObject(f?.groundServices) ||
+    safeObject(nextMeta?.groundServices) ||
+    safeObject(prevFlight?.groundServices) ||
+    safeObject(prevMeta?.groundServices);
+  if (gsObj) {
+    meta.groundServices = {
+      ...gsObj,
+      handoverLog: Array.isArray(gsObj.handoverLog) ? gsObj.handoverLog.slice(0, 20) : [],
+      events: Array.isArray(gsObj.events) ? gsObj.events.slice(0, 15) : [],
+    };
+  }
+
+  return {
+    cleanActual: mergedActual,
+    serializedActual: JSON.stringify({ ...mergedActual, __meta: meta }),
+    resolvedType,
+    resolvedNature,
+  };
+}
+
 function normalizeFlightRecord(f) {
-  const actual = safeObject(f.actual);
+  const { cleanActual, sheetMeta } = splitFlightActualAndMeta(f.actual);
   const dep = safeString(f.dep).toUpperCase().trim();
   const arr = safeString(f.arr).toUpperCase().trim();
   const rawSlots = safeArray(f.crewSlots);
@@ -898,6 +1466,15 @@ function normalizeFlightRecord(f) {
       position: safeString(s.position).trim(),
       email: safeString(s.email).trim().toLowerCase(),
     }));
+
+  const paxNum = safeNumber(f.pax, 0);
+  const flightType =
+    safeString(f.flightType || sheetMeta?.flightType, "SCHEDULED").trim() || "SCHEDULED";
+  const flightNature =
+    safeString(
+      f.flightNature || sheetMeta?.flightNature,
+      paxNum > 0 ? "PAX" : "FERRY"
+    ).trim() || (paxNum > 0 ? "PAX" : "FERRY");
 
   return {
     ...f,
@@ -912,23 +1489,40 @@ function normalizeFlightRecord(f) {
     acft: safeString(f.acft).trim(),
     crewSlots,
     legs: normalizeLegs(f.legs),
-    actual: actual || {},
-    pax: safeNumber(f.pax, 0),
+    actual: cleanActual || {},
+    pax: paxNum,
     cargo: safeNumber(f.cargo, 0),
-    baggage: safeNumber(f.baggage, 0),
-    paxManifest: safeString(f.paxManifest),
-    tripNo: safeString(f.tripNo),
-    client: safeString(f.client),
-    assignee: safeString(f.assignee),
+    baggage: safeNumber(f.baggage ?? sheetMeta?.baggage, 0),
+    paxManifest: safeString(f.paxManifest || sheetMeta?.paxManifest),
+    tripNo: safeString(f.tripNo || sheetMeta?.tripNo),
+    client: safeString(f.client || sheetMeta?.client),
+    assignee: safeString(f.assignee || sheetMeta?.assignee),
     status: safeString(f.status, "SCHEDULED") || "SCHEDULED",
-    flightType: safeString(f.flightType, "SCHEDULED") || "SCHEDULED",
-    flightNature: safeString(f.flightNature, Number(f.pax) > 0 ? "PAX" : "FERRY"),
-    notes: safeString(f.notes),
-    permits: safeString(f.permits),
-    services: safeString(f.services),
+    statusManual: Boolean(f.statusManual ?? sheetMeta?.statusManual),
+    flightType,
+    flightNature,
+    notes: safeString(f.notes || sheetMeta?.notes),
+    permits: safeString(f.permits || sheetMeta?.permits),
+    departurePermit: safeString(f.departurePermit || sheetMeta?.departurePermit),
+    landingPermit: safeString(f.landingPermit || sheetMeta?.landingPermit),
+    overflightPermit: safeString(f.overflightPermit || sheetMeta?.overflightPermit),
+    services: safeString(f.services || sheetMeta?.services),
+    depHandling: safeString(f.depHandling || sheetMeta?.depHandling),
+    arrHandling: safeString(f.arrHandling || sheetMeta?.arrHandling),
+    depHandlingInfo: safeObject(f.depHandlingInfo) || safeObject(sheetMeta?.depHandlingInfo) || null,
+    arrHandlingInfo: safeObject(f.arrHandlingInfo) || safeObject(sheetMeta?.arrHandlingInfo) || null,
+    flightDocuments: Array.isArray(f.flightDocuments)
+      ? f.flightDocuments
+      : Array.isArray(sheetMeta?.flightDocuments)
+      ? sheetMeta.flightDocuments
+      : [],
     route: safeString(f.route, `${dep}/${arr}`),
-    fuel: safeObject(f.fuel),
-    wb: safeObject(f.wb),
+    fuel: safeObject(f.fuel) || safeObject(sheetMeta?.fuel),
+    wb: safeObject(f.wb) || safeObject(sheetMeta?.wb),
+    groundServices:
+      safeObject(f.groundServices) ||
+      safeObject(sheetMeta?.groundServices) ||
+      null,
   };
 }
 
@@ -948,6 +1542,13 @@ export const flightsAPI = {
       }));
     const dep = safeString(f.dep).toUpperCase().trim();
     const arr = safeString(f.arr).toUpperCase().trim();
+    const {
+      cleanActual,
+      serializedActual,
+      resolvedType,
+      resolvedNature,
+    } = buildFlightActualPayload(f);
+
     const payload = {
       flightNo: safeString(f.flightNo).trim(),
       dep,
@@ -958,8 +1559,8 @@ export const flightsAPI = {
       sta: safeString(f.sta),
       acft: safeString(f.acft).trim(),
       status: safeString(f.status, "SCHEDULED") || "SCHEDULED",
-      flightType: safeString(f.flightType, "SCHEDULED") || "SCHEDULED",
-      flightNature: safeString(f.flightNature, "PAX"),
+      flightType: resolvedType,
+      flightNature: resolvedNature,
       notes: safeString(f.notes),
       permits: safeString(f.permits),
       services: safeString(f.services),
@@ -973,10 +1574,7 @@ export const flightsAPI = {
       fuel: f.fuel ? (typeof f.fuel === "object" ? JSON.stringify(f.fuel) : safeString(f.fuel)) : "",
       wb: f.wb ? (typeof f.wb === "object" ? JSON.stringify(f.wb) : safeString(f.wb)) : "",
       crewSlots: JSON.stringify(cleanSlots),
-      actual:
-        f.actual && Object.keys(f.actual).length > 0
-          ? JSON.stringify(f.actual)
-          : "",
+      actual: serializedActual,
       legs: serializeLegs(f.legs || []),
       route: safeString(f.route) || `${dep}/${arr}`,
     };
@@ -987,7 +1585,7 @@ export const flightsAPI = {
       ...payload,
       crewSlots: cleanSlots,
       legs: f.legs || [],
-      actual: f.actual || {},
+      actual: cleanActual,
       id: res?.id || f.id || `fl_${Date.now()}`,
     });
 
@@ -1007,57 +1605,64 @@ export const flightsAPI = {
   update: async (id, f) => {
     const cached = readSheetCache("Flights", []);
     const prevFlight = cached.find((x) => String(x.id) === String(id)) || null;
+    // Merge with previous cached flight so partial patches (e.g. { groundServices }) never wipe core fields
+    const src = prevFlight ? { ...prevFlight, ...f } : f;
 
-    const cleanSlots = safeArray(f.crewSlots)
+    const cleanSlots = safeArray(src.crewSlots)
       .filter((s) => s && safeString(s.crewId).trim() && safeString(s.position).trim())
       .map((s) => ({
         crewId: safeString(s.crewId).trim(),
         position: safeString(s.position).trim(),
         ...(s.email ? { email: safeString(s.email).trim().toLowerCase() } : {}),
       }));
-    const dep = safeString(f.dep).toUpperCase().trim();
-    const arr = safeString(f.arr).toUpperCase().trim();
+    const dep = safeString(src.dep).toUpperCase().trim();
+    const arr = safeString(src.arr).toUpperCase().trim();
+    const {
+      cleanActual,
+      serializedActual,
+      resolvedType,
+      resolvedNature,
+    } = buildFlightActualPayload(src, prevFlight);
+
     const payload = {
-      flightNo: safeString(f.flightNo).trim(),
+      flightNo: safeString(src.flightNo).trim(),
       dep,
       arr,
-      altn: safeString(f.altn).toUpperCase().trim(),
-      altn2: safeString(f.altn2).toUpperCase().trim(),
-      std: safeString(f.std),
-      sta: safeString(f.sta),
-      acft: safeString(f.acft).trim(),
-      status: safeString(f.status, "SCHEDULED") || "SCHEDULED",
-      flightType: safeString(f.flightType, "SCHEDULED") || "SCHEDULED",
-      flightNature: safeString(f.flightNature, "PAX"),
-      notes: safeString(f.notes),
-      permits: safeString(f.permits),
-      services: safeString(f.services),
-      pax: safeNumber(f.pax, 0),
-      cargo: safeNumber(f.cargo, 0),
-      baggage: safeNumber(f.baggage, 0),
-      paxManifest: safeString(f.paxManifest),
-      tripNo: safeString(f.tripNo),
-      client: safeString(f.client),
-      assignee: safeString(f.assignee),
-      fuel: f.fuel ? (typeof f.fuel === "object" ? JSON.stringify(f.fuel) : safeString(f.fuel)) : "",
-      wb: f.wb ? (typeof f.wb === "object" ? JSON.stringify(f.wb) : safeString(f.wb)) : "",
+      altn: safeString(src.altn).toUpperCase().trim(),
+      altn2: safeString(src.altn2).toUpperCase().trim(),
+      std: safeString(src.std),
+      sta: safeString(src.sta),
+      acft: safeString(src.acft).trim(),
+      status: safeString(src.status, "SCHEDULED") || "SCHEDULED",
+      flightType: resolvedType,
+      flightNature: resolvedNature,
+      notes: safeString(src.notes),
+      permits: safeString(src.permits),
+      services: safeString(src.services),
+      pax: safeNumber(src.pax, 0),
+      cargo: safeNumber(src.cargo, 0),
+      baggage: safeNumber(src.baggage, 0),
+      paxManifest: safeString(src.paxManifest),
+      tripNo: safeString(src.tripNo),
+      client: safeString(src.client),
+      assignee: safeString(src.assignee),
+      fuel: src.fuel ? (typeof src.fuel === "object" ? JSON.stringify(src.fuel) : safeString(src.fuel)) : "",
+      wb: src.wb ? (typeof src.wb === "object" ? JSON.stringify(src.wb) : safeString(src.wb)) : "",
       crewSlots: JSON.stringify(cleanSlots),
-      actual:
-        f.actual && Object.keys(f.actual).length > 0
-          ? JSON.stringify(f.actual)
-          : "",
-      legs: serializeLegs(f.legs || []),
-      route: safeString(f.route) || `${dep}/${arr}`,
+      actual: serializedActual,
+      legs: serializeLegs(src.legs || []),
+      route: safeString(src.route) || `${dep}/${arr}`,
     };
 
     const res = await apiCall("update", "Flights", payload, id);
     const updatedRecord = normalizeFlightRecord({
       ...prevFlight,
-      ...f,
+      ...src,
       ...payload,
+      groundServices: src.groundServices || prevFlight?.groundServices || null,
       crewSlots: cleanSlots,
-      legs: f.legs || [],
-      actual: f.actual || {},
+      legs: src.legs || [],
+      actual: cleanActual,
       id: safeString(id),
     });
 
@@ -1090,59 +1695,185 @@ export const flightsAPI = {
 /* ═══════════════════════════════════════════════════════════
  * USERS / ROLES
  * ═══════════════════════════════════════════════════════════ */
+export const USER_EXTRA_KEYS = [
+  "empNo",
+  "department",
+  "base",
+  "nationality",
+  "dob",
+  "gender",
+  "nationalId",
+  "passportNo",
+  "passportExpiry",
+  "hireDate",
+  "contractType",
+  "whatsapp",
+  "altPhone",
+  "bloodType",
+  "address",
+  "emergencyContact",
+  "emergencyPhone",
+  "emergencyRelation",
+  "notes",
+  "accountType",
+  "unit",
+  "eNumber",
+  "preferredLang",
+  "lastUpdatedAt",
+  "lastUpdatedBy",
+  "lastUpdatedByUsername",
+  "lastUpdatedSource",
+];
+
+function safeUpdateHistoryArray(val) {
+  if (Array.isArray(val)) return val.filter((x) => x && typeof x === "object");
+  if (typeof val === "string" && val.trim()) {
+    try {
+      const parsed = JSON.parse(val);
+      return Array.isArray(parsed)
+        ? parsed.filter((x) => x && typeof x === "object")
+        : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function extractUserProfileMeta(rawPerms) {
+  const arr = safeArray(rawPerms);
+  let profile = {};
+  const cleanPerms = [];
+  for (const p of arr) {
+    if (typeof p === "string" && p.startsWith("__profile:")) {
+      try {
+        const parsed = JSON.parse(p.slice("__profile:".length));
+        if (parsed && typeof parsed === "object") {
+          profile = { ...profile, ...parsed };
+        }
+      } catch {}
+    } else if (typeof p === "string") {
+      cleanPerms.push(p);
+    }
+  }
+  return { cleanPerms, profile };
+}
+
+function buildUserPayload(u, prevUser = null) {
+  const merged = { ...(prevUser || {}), ...(u || {}) };
+  const basePerms = safeArray(merged.perms).filter(
+    (p) => typeof p === "string" && !p.startsWith("__profile:")
+  );
+  const meta = {};
+  for (const k of USER_EXTRA_KEYS) {
+    const val = merged[k];
+    if (val !== undefined && val !== null && String(val).trim() !== "") {
+      meta[k] = safeString(val).trim();
+    }
+  }
+  const cleanedAtts = sanitizeAttachmentsForSheets(merged.attachments || []).filter(
+    (a) => !(a && typeof a === "object" && a.__aeroMeta === true)
+  );
+  if (cleanedAtts.length > 0) {
+    meta.__atts = cleanedAtts;
+  }
+  const historyList = safeUpdateHistoryArray(merged.updateHistory).slice(0, 35);
+  if (historyList.length > 0) {
+    meta.updateHistory = historyList;
+  }
+  const permsWithMeta =
+    Object.keys(meta).length > 0
+      ? [...basePerms, `__profile:${JSON.stringify(meta)}`]
+      : basePerms;
+  let finalPermsJson = JSON.stringify(permsWithMeta);
+  if (finalPermsJson.length > 45000 && Object.keys(meta).length > 0) {
+    const trimmedMeta = {
+      ...meta,
+      updateHistory: historyList.slice(0, 10),
+    };
+    const attempt = JSON.stringify([...basePerms, `__profile:${JSON.stringify(trimmedMeta)}`]);
+    finalPermsJson =
+      attempt.length <= 45000
+        ? attempt
+        : JSON.stringify([
+            ...basePerms,
+            `__profile:${JSON.stringify({ ...trimmedMeta, __atts: undefined, updateHistory: historyList.slice(0, 5) })}`,
+          ]);
+  }
+
+  const directExtra = {};
+  for (const k of USER_EXTRA_KEYS) {
+    directExtra[k] = safeString(merged[k]).trim();
+  }
+
+  return {
+    username: safeString(merged.username).trim(),
+    password: safeString(merged.password),
+    fullName: safeString(merged.fullName),
+    role: merged.role || "dispatcher",
+    email: safeString(merged.email).trim(),
+    phone: safeString(merged.phone),
+    jobTitle: safeString(merged.jobTitle),
+    active: merged.active !== false,
+    crewId: safeString(merged.crewId).trim(),
+    perms: finalPermsJson,
+    avatar: merged.avatar || "",
+    attachments: serializeAttachments(cleanedAtts),
+    updateHistory: historyList.length > 0 ? JSON.stringify(historyList).slice(0, 45000) : "[]",
+    ...directExtra,
+  };
+}
+
 export const usersAPI = {
   list: async () => {
     const list = await apiRead("Users");
-    const normalized = list.map((u) => ({
-      ...u,
-      id: safeString(u.id),
-      perms: safeArray(u.perms),
-      active: safeActiveBool(u.active),
-      username: safeString(u.username).trim(),
-      password: safeString(u.password),
-      fullName: safeString(u.fullName),
-      email: safeString(u.email).trim(),
-      phone: safeString(u.phone),
-      jobTitle: safeString(u.jobTitle),
-      crewId: safeString(u.crewId).trim(),
-      avatar: cleanUrl(u.avatar),
-      role: safeString(u.role, "crewMember") || "crewMember",
-    }));
-    return writeSheetCache("Users", normalized);
-  },
-  create: (u) =>
-    apiCall("create", "Users", {
-      username: safeString(u.username).trim(),
-      password: safeString(u.password),
-      fullName: safeString(u.fullName),
-      role: u.role || "dispatcher",
-      email: safeString(u.email).trim(),
-      phone: safeString(u.phone),
-      jobTitle: safeString(u.jobTitle),
-      active: u.active !== false,
-      crewId: safeString(u.crewId).trim(),
-      perms: JSON.stringify(u.perms || []),
-      avatar: u.avatar || "",
-    }),
-  update: (id, u) =>
-    apiCall(
-      "update",
-      "Users",
-      {
+    const normalized = list.map((u) => {
+      const { cleanPerms, profile } = extractUserProfileMeta(u.perms);
+      const accessToken = [...cleanPerms]
+        .reverse()
+        .find((p) => typeof p === "string" && p.startsWith("__access:"));
+      const portalAccessMode = accessToken
+        ? accessToken.slice("__access:".length)
+        : "role_default";
+      const directAtts = normalizeAttachments(u.attachments);
+      const fallbackAtts = Array.isArray(profile.__atts)
+        ? normalizeAttachments(profile.__atts)
+        : [];
+      const extraFields = {};
+      for (const k of USER_EXTRA_KEYS) {
+        extraFields[k] = safeString(u[k] || profile[k]);
+      }
+      const directHist = safeUpdateHistoryArray(u.updateHistory);
+      const profileHist = safeUpdateHistoryArray(profile.updateHistory);
+      const updateHistory = directHist.length >= profileHist.length ? directHist : profileHist;
+      return {
+        ...u,
+        ...extraFields,
+        id: safeString(u.id),
+        perms: cleanPerms,
+        portalAccessMode,
+        active: safeActiveBool(u.active),
         username: safeString(u.username).trim(),
         password: safeString(u.password),
         fullName: safeString(u.fullName),
-        role: u.role || "dispatcher",
         email: safeString(u.email).trim(),
         phone: safeString(u.phone),
         jobTitle: safeString(u.jobTitle),
-        active: u.active !== false,
         crewId: safeString(u.crewId).trim(),
-        perms: JSON.stringify(u.perms || []),
-        avatar: u.avatar || "",
-      },
-      id
-    ),
+        avatar: cleanUrl(u.avatar),
+        attachments: directAtts.length > 0 ? directAtts : fallbackAtts,
+        updateHistory,
+        role: safeString(u.role, "crewMember") || "crewMember",
+      };
+    });
+    return writeSheetCache("Users", normalized);
+  },
+  create: (u) => apiCall("create", "Users", buildUserPayload(u)),
+  update: (id, u) => {
+    const prevUsers = readSheetCache("Users", []);
+    const prevUser = prevUsers.find((x) => String(x.id) === String(id)) || null;
+    return apiCall("update", "Users", buildUserPayload(u, prevUser), id);
+  },
   remove: (id) => apiCall("delete", "Users", {}, id),
 };
 
@@ -1289,6 +2020,18 @@ export const settingsAPI = {
         } catch {}
         return [];
       })(),
+      defaultOccTab: (() => {
+        const direct = safeString(s.defaultOccTab, "");
+        if (direct) return direct;
+        const tp = safeObject(s.tabPreferences);
+        if (tp?.__defaultOccTab) return safeString(tp.__defaultOccTab, "schedule");
+        try {
+          if (typeof window !== "undefined") {
+            return window.localStorage.getItem("aeroops.defaultOccTab") || "schedule";
+          }
+        } catch {}
+        return "schedule";
+      })(),
       logo: cleanUrl(s.logo),
       stamp: cleanUrl(s.stamp),
       timeMode: safeString(s.timeMode, "utc"),
@@ -1326,6 +2069,65 @@ export const settingsAPI = {
         } catch {}
         return "dispatch_grid";
       })(),
+      crewAllowanceRates: (() => {
+        const direct = safeObject(s.crewAllowanceRates);
+        const tp = safeObject(s.tabPreferences);
+        let resolved = direct || safeObject(tp?.__crewAllowanceRates) || null;
+        if (!resolved && typeof window !== "undefined") {
+          try {
+            const raw = window.localStorage.getItem("aeroops.crewAllowanceRates");
+            if (raw) resolved = JSON.parse(raw);
+          } catch {}
+        }
+        return resolved || {};
+      })(),
+      crewAllowanceCurrency: (() => {
+        const tp = safeObject(s.tabPreferences);
+        const direct = safeString(s.crewAllowanceCurrency, "") || safeString(tp?.__crewAllowanceCurrency, "");
+        if (direct) return direct;
+        try {
+          if (typeof window !== "undefined") {
+            return window.localStorage.getItem("aeroops.crewAllowanceCurrency") || "$";
+          }
+        } catch {}
+        return "$";
+      })(),
+      crewDefaultNightStops: (() => {
+        const tp = safeObject(s.tabPreferences);
+        const raw = s.crewDefaultNightStops ?? tp?.__crewDefaultNightStops;
+        if (raw !== undefined && raw !== null && raw !== "") return safeNumber(raw, 1);
+        try {
+          if (typeof window !== "undefined") {
+            const cached = window.localStorage.getItem("aeroops.crewDefaultNightStops");
+            if (cached !== null) return safeNumber(cached, 1);
+          }
+        } catch {}
+        return 1;
+      })(),
+      aircraftDefaultPositions: (() => {
+        const direct = safeObject(s.aircraftDefaultPositions);
+        const tp = safeObject(s.tabPreferences);
+        let resolved = direct || safeObject(tp?.__aircraftDefaultPositions) || null;
+        if (!resolved && typeof window !== "undefined") {
+          try {
+            const raw = window.localStorage.getItem("aeroops.aircraftDefaultPositions");
+            if (raw) resolved = JSON.parse(raw);
+          } catch {}
+        }
+        return resolved && typeof resolved === "object" && !Array.isArray(resolved) ? resolved : {};
+      })(),
+      ftlConfig: (() => {
+        const direct = safeObject(s.ftlConfig);
+        const tp = safeObject(s.tabPreferences);
+        const resolved = direct || safeObject(tp?.__ftlConfig) || null;
+        if (resolved && typeof window !== "undefined") {
+          window.__AEROOPS_FTL_CONFIG = resolved;
+          try {
+            window.localStorage.setItem("aeroops.ftlConfig", JSON.stringify(resolved));
+          } catch {}
+        }
+        return resolved;
+      })(),
     };
     writeSheetCache("Settings", resolvedSettings);
     return resolvedSettings;
@@ -1360,6 +2162,7 @@ export const settingsAPI = {
       country: pick("country", ""),
       navLayout: pick("navLayout", "top"),
       customMenus: pick("customMenus", existing?.customMenus || []),
+      defaultOccTab: pick("defaultOccTab", existing?.defaultOccTab || "schedule"),
       tabPreferences: (() => {
         const incoming = data.tabPreferences !== undefined ? data.tabPreferences : null;
         const prevTp =
@@ -1375,6 +2178,14 @@ export const settingsAPI = {
           base.__customMenus = data.customMenus;
         } else if (!base.__customMenus && Array.isArray(existing?.customMenus)) {
           base.__customMenus = existing.customMenus;
+        }
+
+        const chosenDefaultOccTab =
+          data.defaultOccTab !== undefined
+            ? data.defaultOccTab
+            : existing?.defaultOccTab || base.__defaultOccTab;
+        if (typeof chosenDefaultOccTab === "string" && chosenDefaultOccTab) {
+          base.__defaultOccTab = chosenDefaultOccTab;
         }
 
         if (Array.isArray(data.tabOrder)) {
@@ -1406,6 +2217,69 @@ export const settingsAPI = {
           base.__scheduleDesign = chosenDesign;
         }
 
+        const chosenFtlCfg =
+          data.ftlConfig && typeof data.ftlConfig === "object"
+            ? data.ftlConfig
+            : existing?.ftlConfig || base.__ftlConfig || null;
+        if (chosenFtlCfg && typeof chosenFtlCfg === "object") {
+          base.__ftlConfig = chosenFtlCfg;
+        }
+
+        const chosenAllowanceRates =
+          data.crewAllowanceRates && typeof data.crewAllowanceRates === "object"
+            ? data.crewAllowanceRates
+            : existing?.crewAllowanceRates || base.__crewAllowanceRates || null;
+        if (chosenAllowanceRates && typeof chosenAllowanceRates === "object") {
+          base.__crewAllowanceRates = chosenAllowanceRates;
+          if (typeof window !== "undefined") {
+            try {
+              window.localStorage.setItem("aeroops.crewAllowanceRates", JSON.stringify(chosenAllowanceRates));
+            } catch {}
+          }
+        }
+
+        const chosenAllowanceCurrency =
+          data.crewAllowanceCurrency !== undefined
+            ? data.crewAllowanceCurrency
+            : existing?.crewAllowanceCurrency || base.__crewAllowanceCurrency;
+        if (chosenAllowanceCurrency) {
+          base.__crewAllowanceCurrency = chosenAllowanceCurrency;
+          if (typeof window !== "undefined") {
+            try {
+              window.localStorage.setItem("aeroops.crewAllowanceCurrency", String(chosenAllowanceCurrency));
+            } catch {}
+          }
+        }
+
+        const chosenDefaultNights =
+          data.crewDefaultNightStops !== undefined
+            ? data.crewDefaultNightStops
+            : existing?.crewDefaultNightStops ?? base.__crewDefaultNightStops;
+        if (chosenDefaultNights !== undefined && chosenDefaultNights !== null) {
+          base.__crewDefaultNightStops = Number(chosenDefaultNights) || 0;
+          if (typeof window !== "undefined") {
+            try {
+              window.localStorage.setItem("aeroops.crewDefaultNightStops", String(base.__crewDefaultNightStops));
+            } catch {}
+          }
+        }
+
+        const chosenAircraftDefaults =
+          data.aircraftDefaultPositions && typeof data.aircraftDefaultPositions === "object"
+            ? data.aircraftDefaultPositions
+            : existing?.aircraftDefaultPositions || base.__aircraftDefaultPositions || null;
+        if (chosenAircraftDefaults && typeof chosenAircraftDefaults === "object") {
+          base.__aircraftDefaultPositions = chosenAircraftDefaults;
+          if (typeof window !== "undefined") {
+            try {
+              window.localStorage.setItem(
+                "aeroops.aircraftDefaultPositions",
+                JSON.stringify(chosenAircraftDefaults)
+              );
+            } catch {}
+          }
+        }
+
         return Object.keys(base).length > 0 ? base : null;
       })(),
       logo: pick("logo", ""),
@@ -1434,6 +2308,26 @@ export const settingsAPI = {
       cargoCapacity: pick("cargoCapacity", 0),
       noiseCertificate: pick("noiseCertificate", ""),
       scheduleDesign: pick("scheduleDesign", existing?.scheduleDesign || "dispatch_grid"),
+      crewAllowanceRates: pick("crewAllowanceRates", existing?.crewAllowanceRates || {}),
+      crewAllowanceCurrency: pick("crewAllowanceCurrency", existing?.crewAllowanceCurrency || "$"),
+      crewDefaultNightStops: pick("crewDefaultNightStops", existing?.crewDefaultNightStops ?? 1),
+      aircraftDefaultPositions: pick("aircraftDefaultPositions", existing?.aircraftDefaultPositions || {}),
+      ftlConfig: (() => {
+        const cfg =
+          data.ftlConfig && typeof data.ftlConfig === "object"
+            ? data.ftlConfig
+            : existing?.ftlConfig || null;
+        if (cfg && typeof window !== "undefined") {
+          window.__AEROOPS_FTL_CONFIG = cfg;
+          try {
+            window.localStorage.setItem("aeroops.ftlConfig", JSON.stringify(cfg));
+          } catch {}
+          try {
+            window.dispatchEvent(new CustomEvent("aeroops:ftlConfigChanged", { detail: cfg }));
+          } catch {}
+        }
+        return cfg;
+      })(),
     };
 
     const payload = {
@@ -1524,7 +2418,7 @@ export const rosterAPI = {
     }));
     return writeSheetCache("Roster", normalized);
   },
-  create: async (r) => {
+  create: async (r, options = {}) => {
     const res = await apiCall("create", "Roster", {
       date: r.date || "",
       crewId: r.crewId || "",
@@ -1538,12 +2432,15 @@ export const rosterAPI = {
       status: r.status || "published",
       publishedAt: r.publishedAt || "",
     });
-    if (r.crewId) {
+    if (r.crewId && !options?.silentNotification) {
       const meta = resolveCrewMeta(r.crewId, { crewName: r.crewName });
       Promise.resolve().then(() =>
         sendNotification(
           String(r.crewId),
-          `📅 تحديث الجدول الشهري (Roster): ${r.type || "FLIGHT"} بتاريخ ${r.date || ""}${r.startTime ? ` (${r.startTime}${r.endTime ? `-${r.endTime}` : ""} UTC)` : ""}`,
+          {
+            ar: `📅 تحديث الجدول الشهري (Roster): ${r.type || "FLIGHT"} بتاريخ ${r.date || ""}${r.startTime ? ` (${r.startTime}${r.endTime ? `-${r.endTime}` : ""} UTC)` : ""}`,
+            en: `📅 Roster assignment updated: ${r.type || "FLIGHT"} on ${r.date || ""}${r.startTime ? ` (${r.startTime}${r.endTime ? `-${r.endTime}` : ""} UTC)` : ""}`,
+          },
           {
             type: "FLIGHT_ASSIGNED",
             recipientEmail: meta.recipientEmail,
@@ -1555,7 +2452,7 @@ export const rosterAPI = {
     }
     return res;
   },
-  update: async (id, r) => {
+  update: async (id, r, options = {}) => {
     const res = await apiCall(
       "update",
       "Roster",
@@ -1574,12 +2471,15 @@ export const rosterAPI = {
       },
       id
     );
-    if (r.crewId) {
+    if (r.crewId && !options?.silentNotification) {
       const meta = resolveCrewMeta(r.crewId, { crewName: r.crewName });
       Promise.resolve().then(() =>
         sendNotification(
           String(r.crewId),
-          `📅 تعديل في الجدول الشهري (Roster): ${r.type || "FLIGHT"} بتاريخ ${r.date || ""}`,
+          {
+            ar: `📅 تعديل في الجدول الشهري (Roster): ${r.type || "FLIGHT"} بتاريخ ${r.date || ""}`,
+            en: `📅 Roster shift modified: ${r.type || "FLIGHT"} on ${r.date || ""}`,
+          },
           {
             type: "FLIGHT_UPDATED",
             recipientEmail: meta.recipientEmail,
@@ -1633,7 +2533,10 @@ export const standbyAPI = {
       Promise.resolve().then(() =>
         sendNotification(
           String(s.crewId),
-          `⚡ تكليف نوبة احتياط (Standby - ${s.type || "AIRPORT"}): ${s.date || ""} (${s.startTime || ""} - ${s.endTime || ""} UTC)`,
+          {
+            ar: `⚡ تكليف نوبة احتياط (Standby - ${s.type || "AIRPORT"}): ${s.date || ""} (${s.startTime || ""} - ${s.endTime || ""} UTC)`,
+            en: `⚡ Standby duty assigned (${s.type || "AIRPORT"}): ${s.date || ""} (${s.startTime || ""} - ${s.endTime || ""} UTC)`,
+          },
           {
             type: "FLIGHT_ASSIGNED",
             recipientEmail: meta.recipientEmail,
@@ -1670,8 +2573,14 @@ export const standbyAPI = {
         sendNotification(
           String(s.crewId),
           s.activated
-            ? `🚨 تفعيل نوبة الاحتياط (Standby Activated): ${s.date || ""}`
-            : `⚡ تحديث نوبة الاحتياط (Standby): ${s.date || ""} (${s.startTime || ""} - ${s.endTime || ""} UTC)`,
+            ? {
+                ar: `🚨 تفعيل نوبة الاحتياط (Standby Activated): ${s.date || ""}`,
+                en: `🚨 Standby duty activated: ${s.date || ""}`,
+              }
+            : {
+                ar: `⚡ تحديث نوبة الاحتياط (Standby): ${s.date || ""} (${s.startTime || ""} - ${s.endTime || ""} UTC)`,
+                en: `⚡ Standby duty updated: ${s.date || ""} (${s.startTime || ""} - ${s.endTime || ""} UTC)`,
+              },
           {
             type: "FLIGHT_UPDATED",
             recipientEmail: meta.recipientEmail,
@@ -1745,62 +2654,110 @@ export const leaveAPI = {
   remove: (id) => apiCall("delete", "Leave", {}, id),
 };
 
+const TR_META_PREFIX = "[[TRMETA:";
+const TR_META_SUFFIX = "]]";
+
+function unpackTrainingRecord(t = {}) {
+  const rawNotes = safeString(t.notes);
+  let meta = {};
+  let cleanNotes = rawNotes;
+  const idx = rawNotes.lastIndexOf(TR_META_PREFIX);
+  if (idx !== -1) {
+    const endIdx = rawNotes.indexOf(TR_META_SUFFIX, idx + TR_META_PREFIX.length);
+    if (endIdx !== -1) {
+      const jsonStr = rawNotes.slice(idx + TR_META_PREFIX.length, endIdx);
+      try {
+        const parsed = JSON.parse(jsonStr);
+        if (parsed && typeof parsed === "object") meta = parsed;
+      } catch {}
+      cleanNotes = (
+        rawNotes.slice(0, idx) + rawNotes.slice(endIdx + TR_META_SUFFIX.length)
+      ).trim();
+    }
+  }
+  const parseArr = (val) => {
+    if (Array.isArray(val)) return val.map((x) => safeString(x).trim()).filter(Boolean);
+    if (typeof val === "string" && val.trim()) {
+      try {
+        const p = JSON.parse(val);
+        if (Array.isArray(p)) return p.map((x) => safeString(x).trim()).filter(Boolean);
+      } catch {}
+      return val.split(",").map((x) => x.trim()).filter(Boolean);
+    }
+    return [];
+  };
+  return {
+    ...t,
+    id: safeString(t.id),
+    crewId: safeString(t.crewId),
+    crewName: safeString(t.crewName),
+    type: safeString(t.type, "SIMULATOR"),
+    title: safeString(t.title),
+    date: safeString(t.date),
+    expiryDate: safeString(t.expiryDate),
+    instructor: safeString(t.instructor),
+    location: safeString(t.location),
+    result: safeString(t.result, "PASS"),
+    score: safeString(t.score),
+    notes: cleanNotes,
+    certificate: safeString(t.certificate),
+    targetGroup: safeString(t.targetGroup || meta.tg || "all") || "all",
+    positionCode: safeString(t.positionCode || meta.pos || ""),
+    allowedRoles: parseArr(t.allowedRoles?.length ? t.allowedRoles : meta.roles),
+    allowedPerms: parseArr(t.allowedPerms?.length ? t.allowedPerms : meta.perms),
+  };
+}
+
+function packTrainingPayload(t = {}) {
+  const cleanNotes = unpackTrainingRecord({ notes: t.notes }).notes;
+  const tg = safeString(t.targetGroup, "all") || "all";
+  const pos = safeString(t.positionCode);
+  const roles = Array.isArray(t.allowedRoles) ? t.allowedRoles.filter(Boolean) : [];
+  const perms = Array.isArray(t.allowedPerms) ? t.allowedPerms.filter(Boolean) : [];
+  const needsMeta =
+    tg !== "all" || Boolean(pos) || roles.length > 0 || perms.length > 0;
+  const metaTag = needsMeta
+    ? `${TR_META_PREFIX}${JSON.stringify({
+        tg,
+        ...(pos ? { pos } : {}),
+        ...(roles.length ? { roles } : {}),
+        ...(perms.length ? { perms } : {}),
+      })}${TR_META_SUFFIX}`
+    : "";
+  const packedNotes = cleanNotes
+    ? metaTag
+      ? `${cleanNotes}\n${metaTag}`
+      : cleanNotes
+    : metaTag;
+
+  return {
+    crewId: t.crewId || "",
+    crewName: t.crewName || "",
+    type: t.type || "SIMULATOR",
+    title: t.title || "",
+    date: t.date || "",
+    expiryDate: t.expiryDate || "",
+    instructor: t.instructor || "",
+    location: t.location || "",
+    result: t.result || "PASS",
+    score: t.score || "",
+    notes: packedNotes,
+    certificate: t.certificate || "",
+    targetGroup: tg,
+    positionCode: pos,
+    allowedRoles: JSON.stringify(roles),
+    allowedPerms: JSON.stringify(perms),
+  };
+}
+
 export const trainingAPI = {
   list: async () => {
     const list = await apiRead("Training");
-    const normalized = list.map((t) => ({
-      ...t,
-      id: safeString(t.id),
-      crewId: safeString(t.crewId),
-      crewName: safeString(t.crewName),
-      type: safeString(t.type, "SIMULATOR"),
-      title: safeString(t.title),
-      date: safeString(t.date),
-      expiryDate: safeString(t.expiryDate),
-      instructor: safeString(t.instructor),
-      location: safeString(t.location),
-      result: safeString(t.result, "PASS"),
-      score: safeString(t.score),
-      notes: safeString(t.notes),
-      certificate: safeString(t.certificate),
-    }));
+    const normalized = list.map((t) => unpackTrainingRecord(t));
     return writeSheetCache("Training", normalized);
   },
-  create: (t) =>
-    apiCall("create", "Training", {
-      crewId: t.crewId || "",
-      crewName: t.crewName || "",
-      type: t.type || "SIMULATOR",
-      title: t.title || "",
-      date: t.date || "",
-      expiryDate: t.expiryDate || "",
-      instructor: t.instructor || "",
-      location: t.location || "",
-      result: t.result || "PASS",
-      score: t.score || "",
-      notes: t.notes || "",
-      certificate: t.certificate || "",
-    }),
-  update: (id, t) =>
-    apiCall(
-      "update",
-      "Training",
-      {
-        crewId: t.crewId || "",
-        crewName: t.crewName || "",
-        type: t.type || "SIMULATOR",
-        title: t.title || "",
-        date: t.date || "",
-        expiryDate: t.expiryDate || "",
-        instructor: t.instructor || "",
-        location: t.location || "",
-        result: t.result || "PASS",
-        score: t.score || "",
-        notes: t.notes || "",
-        certificate: t.certificate || "",
-      },
-      id
-    ),
+  create: (t) => apiCall("create", "Training", packTrainingPayload(t)),
+  update: (id, t) => apiCall("update", "Training", packTrainingPayload(t), id),
   remove: (id) => apiCall("delete", "Training", {}, id),
 };
 
@@ -1857,31 +2814,75 @@ export const loginHistoryAPI = {
   },
 };
 
+function unpackManualChaptersAndMeta(rawChapters) {
+  const arr = safeArray(rawChapters);
+  let meta = {};
+  const cleanChapters = [];
+  for (const item of arr) {
+    if (item && typeof item === "object" && item.__manualMeta === true) {
+      meta = { ...meta, ...(item.data || {}) };
+    } else if (item && typeof item === "object") {
+      cleanChapters.push(item);
+    }
+  }
+  return { chapters: cleanChapters, meta };
+}
+
+function packManualChaptersWithMeta(m) {
+  const rawChapters = safeArray(m?.chapters).filter(
+    (c) => !(c && typeof c === "object" && c.__manualMeta === true)
+  );
+  const historyList = safeUpdateHistoryArray(m?.updateHistory).slice(0, 35);
+  const metaData = {};
+  if (historyList.length > 0) metaData.updateHistory = historyList;
+  if (m?.lastUpdatedByUsername) metaData.lastUpdatedByUsername = safeString(m.lastUpdatedByUsername);
+  if (m?.lastUpdatedSource) metaData.lastUpdatedSource = safeString(m.lastUpdatedSource);
+  if (m?.lastUpdatedAt) metaData.lastUpdatedAt = safeString(m.lastUpdatedAt);
+  if (Object.keys(metaData).length === 0) return JSON.stringify(rawChapters);
+  const packed = JSON.stringify([...rawChapters, { __manualMeta: true, data: metaData }]);
+  if (packed.length <= 45000) return packed;
+  const trimmedPacked = JSON.stringify([
+    ...rawChapters,
+    { __manualMeta: true, data: { ...metaData, updateHistory: historyList.slice(0, 10) } },
+  ]);
+  return trimmedPacked.length <= 45000 ? trimmedPacked : JSON.stringify(rawChapters);
+}
+
 export const manualsAPI = {
   list: async () => {
     const list = await apiRead("Manuals");
-    const normalized = list.map((m) => ({
-      ...m,
-      id: safeString(m.id),
-      code: safeString(m.code, ""),
-      title_en: safeString(m.title_en, "Untitled"),
-      title_ar: safeString(m.title_ar, ""),
-      category: safeString(m.category, "Operations"),
-      rev: safeString(m.rev, ""),
-      effectiveDate: safeString(m.effectiveDate, ""),
-      approval: safeString(m.approval, ""),
-      status: safeString(m.status, "active"),
-      pages: safeNumber(m.pages, 0),
-      fileSize: safeString(m.fileSize, ""),
-      pdfData: cleanUrl(m.pdfData || ""),
-      pdfName: safeString(m.pdfName, ""),
-      visibleTo: safeString(m.visibleTo, "all"),
-      lastUpdated: safeString(m.lastUpdated, ""),
-      lastUpdatedBy: safeString(m.lastUpdatedBy, ""),
-      lastUpdatedById: safeString(m.lastUpdatedById, ""),
-      summary: safeString(m.summary, ""),
-      chapters: safeArray(m.chapters),
-    }));
+    const normalized = list.map((m) => {
+      const { chapters, meta } = unpackManualChaptersAndMeta(m.chapters);
+      const directHist = safeUpdateHistoryArray(m.updateHistory);
+      const metaHist = safeUpdateHistoryArray(meta.updateHistory);
+      const updateHistory = directHist.length >= metaHist.length ? directHist : metaHist;
+      return {
+        ...m,
+        id: safeString(m.id),
+        code: safeString(m.code, ""),
+        title_en: safeString(m.title_en, "Untitled"),
+        title_ar: safeString(m.title_ar, ""),
+        category: safeString(m.category, "Operations"),
+        rev: safeString(m.rev, ""),
+        effectiveDate: safeString(m.effectiveDate, ""),
+        approval: safeString(m.approval, ""),
+        status: safeString(m.status, "active"),
+        pages: safeNumber(m.pages, 0),
+        fileSize: safeString(m.fileSize, ""),
+        pdfData: cleanUrl(m.pdfData || ""),
+        pdfName: safeString(m.pdfName, ""),
+        visibleTo: safeString(m.visibleTo, "all"),
+        lastUpdated: safeString(m.lastUpdated || meta.lastUpdatedAt, ""),
+        lastUpdatedAt: safeString(m.lastUpdatedAt || meta.lastUpdatedAt || m.lastUpdated, ""),
+        lastUpdatedBy: safeString(m.lastUpdatedBy, ""),
+        lastUpdatedById: safeString(m.lastUpdatedById, ""),
+        lastUpdatedByUsername: safeString(m.lastUpdatedByUsername || meta.lastUpdatedByUsername, ""),
+        lastUpdatedSource: safeString(m.lastUpdatedSource || meta.lastUpdatedSource, ""),
+        summary: safeString(m.summary, ""),
+        chapters,
+        updateHistory,
+      };
+    });
     return writeSheetCache("Manuals", normalized);
   },
   create: (m) => {
@@ -1891,6 +2892,7 @@ export const manualsAPI = {
       m.pdfData.length <= 45000
         ? m.pdfData
         : "";
+    const historyList = safeUpdateHistoryArray(m.updateHistory).slice(0, 35);
     return apiCall("create", "Manuals", {
       code: m.code || "",
       title_en: m.title_en || "",
@@ -1906,10 +2908,14 @@ export const manualsAPI = {
       pdfName: m.pdfName || "",
       visibleTo: m.visibleTo || "all",
       lastUpdated: m.lastUpdated || new Date().toISOString(),
+      lastUpdatedAt: m.lastUpdatedAt || m.lastUpdated || new Date().toISOString(),
       lastUpdatedBy: m.lastUpdatedBy || "",
       lastUpdatedById: m.lastUpdatedById || "",
+      lastUpdatedByUsername: m.lastUpdatedByUsername || "",
+      lastUpdatedSource: m.lastUpdatedSource || "",
       summary: String(m.summary || "").slice(0, 20000),
-      chapters: JSON.stringify(m.chapters || []),
+      chapters: packManualChaptersWithMeta(m),
+      updateHistory: historyList.length > 0 ? JSON.stringify(historyList).slice(0, 45000) : "[]",
     });
   },
   update: (id, m) => {
@@ -1919,6 +2925,7 @@ export const manualsAPI = {
       m.pdfData.length <= 45000
         ? m.pdfData
         : "";
+    const historyList = safeUpdateHistoryArray(m.updateHistory).slice(0, 35);
     return apiCall(
       "update",
       "Manuals",
@@ -1937,10 +2944,14 @@ export const manualsAPI = {
         pdfName: m.pdfName || "",
         visibleTo: m.visibleTo || "all",
         lastUpdated: m.lastUpdated || new Date().toISOString(),
+        lastUpdatedAt: m.lastUpdatedAt || m.lastUpdated || new Date().toISOString(),
         lastUpdatedBy: m.lastUpdatedBy || "",
         lastUpdatedById: m.lastUpdatedById || "",
+        lastUpdatedByUsername: m.lastUpdatedByUsername || "",
+        lastUpdatedSource: m.lastUpdatedSource || "",
         summary: String(m.summary || "").slice(0, 20000),
-        chapters: JSON.stringify(m.chapters || []),
+        chapters: packManualChaptersWithMeta(m),
+        updateHistory: historyList.length > 0 ? JSON.stringify(historyList).slice(0, 45000) : "[]",
       },
       id
     );
@@ -1994,34 +3005,78 @@ export const alertsAPI = {
 /* ═══════════════════════════════════════════════════════════
  * CAMO / MEL
  * ═══════════════════════════════════════════════════════════ */
+const CAMO_META_KEYS = [
+  "icaoCode",
+  "manufacturer",
+  "msn",
+  "yearBuilt",
+  "homeBase",
+  "maxPax",
+  "rangeNm",
+  "mtowKg",
+  "fuelCapacity",
+  "cruiseSpeed",
+  "operatorName",
+  "arcExpiry",
+  "radioLicenseExpiry",
+  "updateHistory",
+  "lastUpdatedAt",
+  "lastUpdatedBy",
+  "lastUpdatedByUsername",
+  "lastUpdatedSource",
+];
+
 export const camoAPI = {
   list: async () => {
     const list = await apiRead("CAMO");
-    const normalized = list.map((c) => ({
-      ...c,
-      id: safeString(c.id),
-      reg: safeString(c.reg).toUpperCase().trim(),
-      type: safeString(c.type),
-      tah: safeNumber(c.tah, 0),
-      tac: safeNumber(c.tac, 0),
-      engine1Hours: safeNumber(c.engine1Hours, 0),
-      engine1Cycles: safeNumber(c.engine1Cycles, 0),
-      engine2Hours: safeNumber(c.engine2Hours, 0),
-      engine2Cycles: safeNumber(c.engine2Cycles, 0),
-      apuHours: safeNumber(c.apuHours, 0),
-      apuCycles: safeNumber(c.apuCycles, 0),
-      llpHours: safeNumber(c.llpHours, 0),
-      llpCycles: safeNumber(c.llpCycles, 0),
-      adCompliance: safeArray(c.adCompliance),
-      sbCompliance: safeArray(c.sbCompliance),
-      damageList: safeArray(c.damageList),
-      attachments: normalizeCamoAttachments(c.attachments),
-      status: safeString(c.status, "AIRWORTHY"),
-    }));
+    const normalized = list.map((c) => {
+      const { docs, meta } = extractMetaAndCleanAttachments(c.attachments, c.extraJson);
+      const merged = { ...meta, ...c };
+      return {
+        ...merged,
+        id: safeString(c.id),
+        reg: safeString(c.reg).toUpperCase().trim(),
+        type: safeString(c.type),
+        icaoCode: safeString(merged.icaoCode).toUpperCase(),
+        manufacturer: safeString(merged.manufacturer),
+        msn: safeString(merged.msn || merged.serialNo),
+        yearBuilt: safeString(merged.yearBuilt),
+        homeBase: safeString(merged.homeBase).toUpperCase(),
+        maxPax: merged.maxPax ? safeNumber(merged.maxPax, 0) : "",
+        rangeNm: merged.rangeNm ? safeNumber(merged.rangeNm, 0) : "",
+        mtowKg: merged.mtowKg ? safeNumber(merged.mtowKg, 0) : "",
+        fuelCapacity: safeString(merged.fuelCapacity),
+        cruiseSpeed: safeString(merged.cruiseSpeed),
+        operatorName: safeString(merged.operatorName),
+        arcExpiry: safeString(merged.arcExpiry),
+        radioLicenseExpiry: safeString(merged.radioLicenseExpiry),
+        tah: safeNumber(c.tah, 0),
+        tac: safeNumber(c.tac, 0),
+        engine1Hours: safeNumber(c.engine1Hours, 0),
+        engine1Cycles: safeNumber(c.engine1Cycles, 0),
+        engine2Hours: safeNumber(c.engine2Hours, 0),
+        engine2Cycles: safeNumber(c.engine2Cycles, 0),
+        apuHours: safeNumber(c.apuHours, 0),
+        apuCycles: safeNumber(c.apuCycles, 0),
+        llpHours: safeNumber(c.llpHours, 0),
+        llpCycles: safeNumber(c.llpCycles, 0),
+        adCompliance: safeArray(c.adCompliance),
+        sbCompliance: safeArray(c.sbCompliance),
+        damageList: safeArray(c.damageList),
+        updateHistory: Array.isArray(merged.updateHistory) ? merged.updateHistory : [],
+        lastUpdatedAt: safeString(merged.lastUpdatedAt),
+        lastUpdatedBy: safeString(merged.lastUpdatedBy || c.updatedBy),
+        lastUpdatedByUsername: safeString(merged.lastUpdatedByUsername),
+        lastUpdatedSource: safeString(merged.lastUpdatedSource),
+        attachments: docs,
+        status: safeString(c.status, "AIRWORTHY"),
+      };
+    });
     return writeSheetCache("CAMO", normalized);
   },
-  create: (c) =>
-    apiCall("create", "CAMO", {
+  create: (c) => {
+    const packedAtt = packExtraMetaIntoAttachments(c.attachments, c, CAMO_META_KEYS);
+    return apiCall("create", "CAMO", {
       reg: c.reg || "",
       type: c.type || "",
       tah: c.tah || 0,
@@ -2046,45 +3101,55 @@ export const camoAPI = {
       damageList: JSON.stringify(c.damageList || []),
       notes: c.notes || "",
       status: c.status || "AIRWORTHY",
-        attachments: serializeAttachments(c.attachments),
-        lastUpdated: new Date().toISOString(),
-        updatedBy: c.updatedBy || "",
-      }),
-  update: (id, c) =>
-    apiCall(
+      attachments: serializeAttachments(packedAtt),
+      lastUpdated: new Date().toISOString(),
+      updatedBy: c.updatedBy || c.lastUpdatedBy || "",
+    });
+  },
+  update: (id, c) => {
+    const prevList = readSheetCache("CAMO", []);
+    const prevCamo = prevList.find((x) => String(x.id) === String(id));
+    const mergedDraft = { ...(prevCamo || {}), ...c };
+    const packedAtt = packExtraMetaIntoAttachments(
+      c.attachments !== undefined ? c.attachments : prevCamo?.attachments,
+      mergedDraft,
+      CAMO_META_KEYS
+    );
+    return apiCall(
       "update",
       "CAMO",
       {
-        reg: c.reg || "",
-        type: c.type || "",
-        tah: c.tah || 0,
-        tac: c.tac || 0,
-        lastCheckDate: c.lastCheckDate || "",
-        lastCheckType: c.lastCheckType || "",
-        nextCheckDate: c.nextCheckDate || "",
-        nextCheckType: c.nextCheckType || "",
-        coaExpiry: c.coaExpiry || "",
-        insuranceExpiry: c.insuranceExpiry || "",
-        noiseCertExpiry: c.noiseCertExpiry || "",
-        engine1Hours: c.engine1Hours || 0,
-        engine1Cycles: c.engine1Cycles || 0,
-        engine2Hours: c.engine2Hours || 0,
-        engine2Cycles: c.engine2Cycles || 0,
-        apuHours: c.apuHours || 0,
-        apuCycles: c.apuCycles || 0,
-        llpHours: c.llpHours || 0,
-        llpCycles: c.llpCycles || 0,
-        adCompliance: JSON.stringify(c.adCompliance || []),
-        sbCompliance: JSON.stringify(c.sbCompliance || []),
-        damageList: JSON.stringify(c.damageList || []),
-        notes: c.notes || "",
-        status: c.status || "AIRWORTHY",
-        attachments: serializeAttachments(c.attachments),
+        reg: mergedDraft.reg || "",
+        type: mergedDraft.type || "",
+        tah: mergedDraft.tah || 0,
+        tac: mergedDraft.tac || 0,
+        lastCheckDate: mergedDraft.lastCheckDate || "",
+        lastCheckType: mergedDraft.lastCheckType || "",
+        nextCheckDate: mergedDraft.nextCheckDate || "",
+        nextCheckType: mergedDraft.nextCheckType || "",
+        coaExpiry: mergedDraft.coaExpiry || "",
+        insuranceExpiry: mergedDraft.insuranceExpiry || "",
+        noiseCertExpiry: mergedDraft.noiseCertExpiry || "",
+        engine1Hours: mergedDraft.engine1Hours || 0,
+        engine1Cycles: mergedDraft.engine1Cycles || 0,
+        engine2Hours: mergedDraft.engine2Hours || 0,
+        engine2Cycles: mergedDraft.engine2Cycles || 0,
+        apuHours: mergedDraft.apuHours || 0,
+        apuCycles: mergedDraft.apuCycles || 0,
+        llpHours: mergedDraft.llpHours || 0,
+        llpCycles: mergedDraft.llpCycles || 0,
+        adCompliance: JSON.stringify(mergedDraft.adCompliance || []),
+        sbCompliance: JSON.stringify(mergedDraft.sbCompliance || []),
+        damageList: JSON.stringify(mergedDraft.damageList || []),
+        notes: mergedDraft.notes || "",
+        status: mergedDraft.status || "AIRWORTHY",
+        attachments: serializeAttachments(packedAtt),
         lastUpdated: new Date().toISOString(),
-        updatedBy: c.updatedBy || "",
+        updatedBy: mergedDraft.updatedBy || mergedDraft.lastUpdatedBy || "",
       },
       id
-    ),
+    );
+  },
   remove: (id) => apiCall("delete", "CAMO", {}, id),
 };
 
@@ -2146,42 +3211,321 @@ export const melAPI = {
 /* ═══════════════════════════════════════════════════════════
  * PERMITS
  * ═══════════════════════════════════════════════════════════ */
+const PERMIT_TEMPLATES_CATALOG_KEY = "permit_templates_catalog_v2";
+const PERMIT_TPLS_EXTRA_KEYS = [
+  "templateId",
+  "countries",
+  "showInContextMenu",
+  "createdAt",
+  "updatedAt",
+];
+
+function normalizePermitTemplateRecord(t = {}) {
+  const { docs, meta } = extractMetaAndCleanAttachments(t.attachments, t.extraJson);
+  const merged = { ...meta, ...t };
+  const rawCountries = Array.isArray(merged.countries)
+    ? merged.countries
+    : safeArray(merged.countries);
+  const countryStr = safeString(merged.country).trim();
+  const countries =
+    rawCountries.length > 0
+      ? rawCountries.map((c) => String(c || "").trim()).filter(Boolean)
+      : countryStr
+      ? countryStr
+          .split(/[,،/|]+/)
+          .map((c) => c.trim())
+          .filter(Boolean)
+      : [];
+
+  return {
+    ...merged,
+    id: safeString(merged.templateId || merged.id),
+    _sheetRowId: safeString(t.id),
+    country: countryStr || countries.join(", "),
+    countries,
+    name: safeString(merged.name),
+    permitType: safeString(merged.permitType, "OVERFLIGHT") || "OVERFLIGHT",
+    showInContextMenu:
+      merged.showInContextMenu !== false && merged.showInContextMenu !== "false",
+    fields: safeArray(merged.fields),
+    flightFields: safeArray(merged.flightFields),
+    attachments: docs.length > 0 ? docs : normalizeCamoAttachments(t.attachments),
+    notes: safeString(merged.notes),
+    createdAt: safeString(merged.createdAt),
+    updatedAt: safeString(merged.updatedAt),
+  };
+}
+
+function serializePermitTemplateForSheet(t = {}) {
+  const countries = Array.isArray(t.countries)
+    ? t.countries.map((c) => String(c || "").trim()).filter(Boolean)
+    : safeArray(t.countries);
+  const packedAtts = packExtraMetaIntoAttachments(
+    t.attachments,
+    {
+      templateId: safeString(t.id || t.templateId),
+      countries,
+      showInContextMenu: t.showInContextMenu !== false,
+      createdAt: t.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    },
+    PERMIT_TPLS_EXTRA_KEYS
+  );
+  return {
+    templateId: safeString(t.id || t.templateId),
+    country: t.country || countries.join(", ") || "",
+    countries: JSON.stringify(countries),
+    name: t.name || "",
+    permitType: t.permitType || "OVERFLIGHT",
+    showInContextMenu: t.showInContextMenu !== false,
+    fields: typeof t.fields === "string" ? t.fields : JSON.stringify(t.fields || []),
+    flightFields:
+      typeof t.flightFields === "string"
+        ? t.flightFields
+        : JSON.stringify(t.flightFields || []),
+    attachments: serializeAttachments(packedAtts),
+    notes: t.notes || "",
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function mergePermitTemplatesLists(primaryList = [], secondaryList = []) {
+  const map = new Map();
+  const addItem = (item) => {
+    if (!item) return;
+    const norm = normalizePermitTemplateRecord(item);
+    const key =
+      norm.id ||
+      `${String(norm.name || "").toLowerCase()}::${String(norm.country || "").toLowerCase()}`;
+    if (!key) return;
+    const prev = map.get(key);
+    if (!prev) {
+      map.set(key, norm);
+      return;
+    }
+    const prevTs = Date.parse(prev.updatedAt || "") || 0;
+    const curTs = Date.parse(norm.updatedAt || "") || 0;
+    const newer = curTs >= prevTs ? norm : prev;
+    const older = curTs >= prevTs ? prev : norm;
+    map.set(key, {
+      ...older,
+      ...newer,
+      id: newer.id || older.id,
+      _sheetRowId: newer._sheetRowId || older._sheetRowId || newer.id || older.id,
+      countries:
+        Array.isArray(newer.countries) && newer.countries.length > 0
+          ? newer.countries
+          : older.countries,
+      fields:
+        Array.isArray(newer.fields) && newer.fields.length > 0
+          ? newer.fields
+          : older.fields,
+      flightFields:
+        Array.isArray(newer.flightFields) && newer.flightFields.length > 0
+          ? newer.flightFields
+          : older.flightFields,
+      attachments:
+        Array.isArray(newer.attachments) && newer.attachments.length > 0
+          ? newer.attachments
+          : older.attachments,
+    });
+  };
+  (secondaryList || []).forEach(addItem);
+  (primaryList || []).forEach(addItem);
+  return Array.from(map.values());
+}
+
+function preserveAttachmentsForChunkedSnapshot(val) {
+  const norm = normalizeAttachmentsRaw(val);
+  if (!Array.isArray(norm)) return [];
+  return norm.map((item) => {
+    if (!item || typeof item !== "object" || item.__aeroMeta === true) return item;
+    const copy = { ...item };
+    if (!copy.url && copy.fileUrl) copy.url = copy.fileUrl;
+    if (
+      typeof copy.url === "string" &&
+      copy.url.startsWith("data:") &&
+      copy.url.length > 350000
+    ) {
+      if (copy.viewUrl && !copy.viewUrl.startsWith("data:")) {
+        copy.url = toDirectDriveUrl(copy.viewUrl);
+      } else if (copy.fileId) {
+        copy.url = `https://drive.google.com/uc?export=download&confirm=t&id=${copy.fileId}`;
+      } else {
+        copy.url = copy.isHtml ? "" : "[Data URL - Local Only]";
+      }
+    }
+    return copy;
+  });
+}
+
+export async function syncPermitTemplatesCatalogSnapshot(list) {
+  const clean = (Array.isArray(list) ? list : []).map((t) => ({
+    ...normalizePermitTemplateRecord(t),
+    attachments: preserveAttachmentsForChunkedSnapshot(t.attachments),
+  }));
+  writeSheetCache("PermitTemplates", clean);
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(
+        "aeroops.permit_templates_cache_v1",
+        JSON.stringify(clean)
+      );
+      window.dispatchEvent(
+        new CustomEvent("aeroops:permit-templates-updated", { detail: clean })
+      );
+    }
+  } catch {}
+  try {
+    await appConfigAPI.set(PERMIT_TEMPLATES_CATALOG_KEY, clean);
+  } catch {}
+  return clean;
+}
+
 export const permitTemplatesAPI = {
   list: async () => {
-    const list = await apiRead("PermitTemplates");
-    return list.map((t) => ({
-      ...t,
-      fields: safeArray(t.fields),
-      flightFields: safeArray(t.flightFields),
-      attachments: normalizeCamoAttachments(t.attachments),
-    }));
+    const [sheetRows, cfgSnapshot] = await Promise.all([
+      apiRead("PermitTemplates").catch(() => null),
+      appConfigAPI.get(PERMIT_TEMPLATES_CATALOG_KEY).catch(() => null),
+    ]);
+
+    const normalizedSheet = Array.isArray(sheetRows)
+      ? sheetRows.map((t) => normalizePermitTemplateRecord(t))
+      : [];
+    const normalizedCfg = Array.isArray(cfgSnapshot)
+      ? cfgSnapshot.map((t) => normalizePermitTemplateRecord(t))
+      : [];
+
+    let localCached = [];
+    try {
+      const raw =
+        typeof window !== "undefined"
+          ? window.localStorage.getItem("aeroops.permit_templates_cache_v1")
+          : null;
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          localCached = parsed.map((t) => normalizePermitTemplateRecord(t));
+        }
+      }
+    } catch {}
+
+    const remoteMerged = mergePermitTemplatesLists(normalizedCfg, normalizedSheet);
+    if (remoteMerged.length > 0) {
+      const remoteKeys = new Set(remoteMerged.map((t) => String(t.id || t.name)));
+      const localUnsynced = localCached.filter(
+        (lt) => !remoteKeys.has(String(lt.id || lt.name))
+      );
+      const finalMerged =
+        localUnsynced.length > 0
+          ? mergePermitTemplatesLists(remoteMerged, localUnsynced)
+          : remoteMerged;
+      writeSheetCache("PermitTemplates", finalMerged);
+      try {
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem(
+            "aeroops.permit_templates_cache_v1",
+            JSON.stringify(finalMerged)
+          );
+        }
+      } catch {}
+      if (localUnsynced.length > 0) {
+        syncPermitTemplatesCatalogSnapshot(finalMerged).catch(() => {});
+      }
+      return finalMerged;
+    }
+
+    if (localCached.length > 0) {
+      syncPermitTemplatesCatalogSnapshot(localCached).catch(() => {});
+      return localCached;
+    }
+
+    return readSheetCache("PermitTemplates", []);
   },
-  create: (t) =>
-    apiCall("create", "PermitTemplates", {
-      country: t.country || "",
-      name: t.name || "",
-      permitType: t.permitType || "OVERFLIGHT",
-      fields: JSON.stringify(t.fields || []),
-      flightFields: JSON.stringify(t.flightFields || []),
-      attachments: serializeAttachments(t.attachments),
-      notes: t.notes || "",
-    }),
-  update: (id, t) =>
-    apiCall(
-      "update",
-      "PermitTemplates",
-      {
-        country: t.country || "",
-        name: t.name || "",
-        permitType: t.permitType || "OVERFLIGHT",
-        fields: JSON.stringify(t.fields || []),
-        flightFields: JSON.stringify(t.flightFields || []),
-        attachments: serializeAttachments(t.attachments),
-        notes: t.notes || "",
-      },
-      id
-    ),
-  remove: (id) => apiCall("delete", "PermitTemplates", {}, id),
+  create: async (t) => {
+    const templateId =
+      safeString(t.id || t.templateId) ||
+      `ptpl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const nowIso = new Date().toISOString();
+    const record = normalizePermitTemplateRecord({
+      ...t,
+      id: templateId,
+      templateId,
+      createdAt: t.createdAt || nowIso,
+      updatedAt: nowIso,
+    });
+
+    let created = null;
+    try {
+      created = await apiCall(
+        "create",
+        "PermitTemplates",
+        serializePermitTemplateForSheet(record)
+      );
+    } catch (e) {
+      console.warn("PermitTemplates sheet create fallback:", e?.message || e);
+    }
+
+    const finalId = safeString(created?.id || templateId);
+    const savedRecord = {
+      ...record,
+      id: record.id || finalId,
+      _sheetRowId: safeString(created?.id || record._sheetRowId || finalId),
+    };
+
+    const current = readSheetCache("PermitTemplates", []);
+    const nextList = mergePermitTemplatesLists([savedRecord], current);
+    await syncPermitTemplatesCatalogSnapshot(nextList);
+    return { ...(created || {}), id: savedRecord.id };
+  },
+  update: async (id, t) => {
+    const cleanId = safeString(id || t.id);
+    const current = readSheetCache("PermitTemplates", []);
+    const existing = current.find(
+      (x) => String(x.id) === cleanId || String(x._sheetRowId) === cleanId
+    );
+    const sheetRowId = existing?._sheetRowId || cleanId;
+    const updatedRecord = normalizePermitTemplateRecord({
+      ...(existing || {}),
+      ...t,
+      id: cleanId,
+      templateId: cleanId,
+      _sheetRowId: sheetRowId,
+      updatedAt: new Date().toISOString(),
+    });
+
+    let res = null;
+    try {
+      res = await apiCall(
+        "update",
+        "PermitTemplates",
+        serializePermitTemplateForSheet(updatedRecord),
+        sheetRowId
+      );
+    } catch (e) {
+      console.warn("PermitTemplates sheet update fallback:", e?.message || e);
+    }
+
+    const nextList = mergePermitTemplatesLists([updatedRecord], current);
+    await syncPermitTemplatesCatalogSnapshot(nextList);
+    return res || { id: cleanId };
+  },
+  remove: async (id) => {
+    const cleanId = safeString(id);
+    const current = readSheetCache("PermitTemplates", []);
+    const existing = current.find(
+      (x) => String(x.id) === cleanId || String(x._sheetRowId) === cleanId
+    );
+    const sheetRowId = existing?._sheetRowId || cleanId;
+    try {
+      await apiCall("delete", "PermitTemplates", {}, sheetRowId);
+    } catch {}
+    const nextList = current.filter(
+      (x) => String(x.id) !== cleanId && String(x._sheetRowId) !== cleanId
+    );
+    await syncPermitTemplatesCatalogSnapshot(nextList);
+    return { ok: true };
+  },
 };
 
 export const flightPermitsAPI = {
@@ -3141,47 +4485,299 @@ export const documentsAPI = {
 /* ═══════════════════════════════════════════════════════════
  * OPERATIONAL FORMS (النماذج التشغيلية المعتمدة)
  * ═══════════════════════════════════════════════════════════ */
+const OPERATIONAL_FORMS_CATALOG_KEY = "operational_forms_catalog_v2";
+const OP_FORM_EXTRA_KEYS = [
+  "formId",
+  "docType",
+  "countries",
+  "permitOperationType",
+  "isBuiltInJourneyLog",
+  "isBuiltInPermitRqst",
+  "createdAt",
+  "updatedAt",
+];
+
+function normalizeOperationalFormRecord(f = {}) {
+  const { docs, meta } = extractMetaAndCleanAttachments(f.attachments, f.extraJson);
+  const merged = { ...meta, ...f };
+  const resolvedId = safeString(merged.formId || merged.id);
+  const rawCountries = Array.isArray(merged.countries)
+    ? merged.countries
+    : safeArray(merged.countries);
+
+  return {
+    ...merged,
+    id: resolvedId,
+    formId: resolvedId,
+    _sheetRowId: safeString(f.id),
+    name: safeString(merged.name),
+    category: safeString(merged.category, "Operations") || "Operations",
+    docType: safeString(merged.docType, "form") || "form",
+    countries: rawCountries.map((c) => String(c || "").trim()).filter(Boolean),
+    permitOperationType: safeString(merged.permitOperationType, "BOTH") || "BOTH",
+    format: safeString(merged.format, "html") || "html",
+    htmlContent: safeString(merged.htmlContent),
+    fields: safeArray(merged.fields),
+    attachments: docs.length > 0 ? docs : normalizeCamoAttachments(f.attachments),
+    showInContextMenu:
+      merged.showInContextMenu !== false && merged.showInContextMenu !== "false",
+    isBuiltInJourneyLog:
+      Boolean(merged.isBuiltInJourneyLog) ||
+      resolvedId === "form_journey_log_lwafof03",
+    isBuiltInPermitRqst:
+      Boolean(merged.isBuiltInPermitRqst) ||
+      resolvedId === "form_permit_ppr_rqst_eacs",
+    notes: safeString(merged.notes),
+    createdAt: safeString(merged.createdAt),
+    updatedAt: safeString(merged.updatedAt),
+  };
+}
+
+function serializeOperationalFormForSheet(f = {}) {
+  const formId = safeString(f.id || f.formId);
+  const countries = Array.isArray(f.countries)
+    ? f.countries.map((c) => String(c || "").trim()).filter(Boolean)
+    : [];
+  const packedAtts = packExtraMetaIntoAttachments(
+    f.attachments,
+    {
+      formId,
+      docType: f.docType || "form",
+      countries,
+      permitOperationType: f.permitOperationType || "BOTH",
+      isBuiltInJourneyLog: Boolean(f.isBuiltInJourneyLog),
+      isBuiltInPermitRqst: Boolean(f.isBuiltInPermitRqst),
+      createdAt: f.createdAt || new Date().toISOString(),
+      updatedAt: f.updatedAt || new Date().toISOString(),
+    },
+    OP_FORM_EXTRA_KEYS
+  );
+  return {
+    formId,
+    name: f.name || "",
+    category: f.category || "Operations",
+    docType: f.docType || "form",
+    countries: JSON.stringify(countries),
+    permitOperationType: f.permitOperationType || "BOTH",
+    format: f.format || "html",
+    htmlContent:
+      f.htmlContent && f.htmlContent.length > 45000
+        ? f.htmlContent.slice(0, 45000)
+        : f.htmlContent || "",
+    fields:
+      typeof f.fields === "string"
+        ? f.fields.slice(0, 48000)
+        : JSON.stringify(f.fields || []).slice(0, 48000),
+    attachments: serializeAttachments(packedAtts),
+    showInContextMenu: f.showInContextMenu !== false,
+    notes: f.notes || "",
+    createdAt: f.createdAt || new Date().toISOString(),
+    updatedAt: f.updatedAt || new Date().toISOString(),
+  };
+}
+
+export async function syncOperationalFormsCatalogSnapshot(list = []) {
+  const clean = (Array.isArray(list) ? list : []).map((f) => {
+    const norm = normalizeOperationalFormRecord(f);
+    return {
+      ...norm,
+      attachments: preserveAttachmentsForChunkedSnapshot(norm.attachments),
+    };
+  });
+  writeSheetCache("OperationalForms", clean);
+  try {
+    await appConfigAPI.set(OPERATIONAL_FORMS_CATALOG_KEY, clean);
+  } catch (e) {
+    console.warn("OperationalForms snapshot save warning:", e?.message || e);
+  }
+  return clean;
+}
+
+const resolveCanonicalFormId = (item = {}) => {
+  const id = String(item.formId || item.id || "").trim();
+  const name = String(item.name || "").trim();
+  if (
+    item.isBuiltInJourneyLog ||
+    id === "form_journey_log_lwafof03" ||
+    /journey\s*log.*lwafof03/i.test(name)
+  ) {
+    return "form_journey_log_lwafof03";
+  }
+  if (
+    item.isBuiltInPermitRqst ||
+    id === "form_permit_ppr_rqst_eacs" ||
+    /permit.*ppr.*request/i.test(name)
+  ) {
+    return "form_permit_ppr_rqst_eacs";
+  }
+  if (
+    item.isBuiltInCrewAllowance ||
+    id === "form_crew_allowance_receipt_eacs" ||
+    /crew\s*allowance.*receipt/i.test(name)
+  ) {
+    return "form_crew_allowance_receipt_eacs";
+  }
+  return id || name.toLowerCase();
+};
+
 export const operationalFormsAPI = {
   list: async () => {
-    const list = await apiRead("OperationalForms");
-    return list.map((f) => ({
-      ...f,
-      fields: safeArray(f.fields),
-      attachments: normalizeCamoAttachments(f.attachments),
-      showInContextMenu: f.showInContextMenu !== false && f.showInContextMenu !== "false",
-    }));
+    const [sheetRows, cfgSnapshot] = await Promise.all([
+      apiRead("OperationalForms").catch(() => null),
+      appConfigAPI.get(OPERATIONAL_FORMS_CATALOG_KEY).catch(() => null),
+    ]);
+
+    const normalizedSheet = Array.isArray(sheetRows)
+      ? sheetRows.map((f) => normalizeOperationalFormRecord(f))
+      : [];
+    const normalizedCfg = Array.isArray(cfgSnapshot)
+      ? cfgSnapshot.map((f) => normalizeOperationalFormRecord(f))
+      : [];
+
+    const map = new Map();
+    const put = (item) => {
+      if (!item || (!item.id && !item.name)) return;
+      const canonicalKey = resolveCanonicalFormId(item);
+      if (!canonicalKey) return;
+      const itemWithId = { ...item, id: canonicalKey, formId: canonicalKey };
+      const rowId = safeString(item._sheetRowId);
+      const prev = map.get(canonicalKey);
+      if (!prev) {
+        map.set(canonicalKey, {
+          ...itemWithId,
+          _duplicateRowIds: rowId ? [rowId] : [],
+        });
+        return;
+      }
+      const dupIds = new Set(prev._duplicateRowIds || []);
+      if (prev._sheetRowId) dupIds.add(String(prev._sheetRowId));
+      if (rowId) dupIds.add(rowId);
+
+      const prevTs = Date.parse(prev.updatedAt || "") || 0;
+      const curTs = Date.parse(itemWithId.updatedAt || "") || 0;
+      const newer = curTs >= prevTs ? itemWithId : prev;
+      const older = curTs >= prevTs ? prev : itemWithId;
+      map.set(canonicalKey, {
+        ...older,
+        ...newer,
+        id: canonicalKey,
+        formId: canonicalKey,
+        _sheetRowId: newer._sheetRowId || older._sheetRowId,
+        _duplicateRowIds: Array.from(dupIds),
+        htmlContent:
+          (newer.htmlContent || "").length >= (older.htmlContent || "").length
+            ? newer.htmlContent
+            : older.htmlContent,
+        fields:
+          Array.isArray(newer.fields) && newer.fields.length > 0
+            ? newer.fields
+            : older.fields,
+        attachments:
+          Array.isArray(newer.attachments) && newer.attachments.length > 0
+            ? newer.attachments
+            : older.attachments,
+        countries:
+          Array.isArray(newer.countries) && newer.countries.length > 0
+            ? newer.countries
+            : older.countries,
+      });
+    };
+
+    normalizedSheet.forEach(put);
+    normalizedCfg.forEach(put);
+
+    const merged = Array.from(map.values());
+    if (merged.length > 0) {
+      writeSheetCache("OperationalForms", merged);
+      return merged;
+    }
+    return readSheetCache("OperationalForms", []);
   },
-  create: (f) =>
-    apiCall("create", "OperationalForms", {
-      name: f.name || "",
-      category: f.category || "Operations",
-      format: f.format || "html",
-      htmlContent: f.htmlContent && f.htmlContent.length > 45000 ? f.htmlContent.slice(0, 45000) : (f.htmlContent || ""),
-      fields: typeof f.fields === "string" ? f.fields : JSON.stringify(f.fields || []),
-      attachments: JSON.stringify(sanitizeAttachmentsForSheets(f.attachments)),
-      showInContextMenu: f.showInContextMenu !== false,
-      notes: f.notes || "",
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    }),
-  update: (id, f) =>
-    apiCall(
-      "update",
-      "OperationalForms",
-      {
-        name: f.name || "",
-        category: f.category || "Operations",
-        format: f.format || "html",
-        htmlContent: f.htmlContent && f.htmlContent.length > 45000 ? f.htmlContent.slice(0, 45000) : (f.htmlContent || ""),
-        fields: typeof f.fields === "string" ? f.fields : JSON.stringify(f.fields || []),
-        attachments: JSON.stringify(sanitizeAttachmentsForSheets(f.attachments)),
-        showInContextMenu: f.showInContextMenu !== false,
-        notes: f.notes || "",
-        updatedAt: new Date().toISOString(),
-      },
-      id
-    ),
-  remove: (id) => apiCall("delete", "OperationalForms", {}, id),
+  create: async (f) => {
+    const payload = serializeOperationalFormForSheet(f);
+    let created = null;
+    try {
+      created = await apiCall("create", "OperationalForms", payload);
+    } catch (e) {
+      console.warn("OperationalForms sheet create fallback:", e?.message || e);
+    }
+    return {
+      ...(created || {}),
+      id: f.id || created?.id,
+      _sheetRowId: created?.id || f._sheetRowId || f.id,
+    };
+  },
+  update: async (id, f) => {
+    const cleanId = safeString(id || f.id);
+    let cached = readSheetCache("OperationalForms", []);
+    let match = cached.find(
+      (x) =>
+        resolveCanonicalFormId(x) === cleanId ||
+        String(x.id) === cleanId ||
+        String(x._sheetRowId) === cleanId
+    );
+    if (!f._sheetRowId && !match?._sheetRowId) {
+      try {
+        cached = await operationalFormsAPI.list();
+        match = cached.find(
+          (x) =>
+            resolveCanonicalFormId(x) === cleanId ||
+            String(x.id) === cleanId ||
+            String(x._sheetRowId) === cleanId
+        );
+      } catch {}
+    }
+    const sheetRowId = f._sheetRowId || match?._sheetRowId || "";
+    const payload = serializeOperationalFormForSheet({ ...f, id: cleanId });
+    if (sheetRowId && sheetRowId !== cleanId) {
+      try {
+        return await apiCall("update", "OperationalForms", payload, sheetRowId);
+      } catch (e) {
+        const msg = String(e?.message || "").toLowerCase();
+        // Only create a new row if the row genuinely does not exist in Sheets; never duplicate on network errors
+        if (msg.includes("not found") || msg.includes("404")) {
+          try {
+            return await apiCall("create", "OperationalForms", payload);
+          } catch {}
+        }
+        console.warn("OperationalForms sheet update warning:", e?.message || e);
+        return { id: cleanId, _sheetRowId: sheetRowId };
+      }
+    }
+    try {
+      return await apiCall("create", "OperationalForms", payload);
+    } catch (e) {
+      console.warn("OperationalForms sheet create fallback:", e?.message || e);
+      return { id: cleanId };
+    }
+  },
+  remove: async (id, extraDuplicateIds = []) => {
+    const cleanId = safeString(id);
+    const cached = readSheetCache("OperationalForms", []);
+    const match = cached.find(
+      (x) =>
+        resolveCanonicalFormId(x) === cleanId ||
+        String(x.id) === cleanId ||
+        String(x._sheetRowId) === cleanId
+    );
+    const rowIds = new Set(
+      [
+        ...(Array.isArray(extraDuplicateIds) ? extraDuplicateIds : []),
+        ...(Array.isArray(match?._duplicateRowIds) ? match._duplicateRowIds : []),
+        match?._sheetRowId,
+      ]
+        .map((x) => safeString(x))
+        .filter((x) => x && x !== cleanId)
+    );
+    if (rowIds.size === 0) {
+      rowIds.add(match?._sheetRowId || cleanId);
+    }
+    const results = await Promise.allSettled(
+      Array.from(rowIds).map((rid) => apiCall("delete", "OperationalForms", {}, rid))
+    );
+    const okRes = results.find((r) => r.status === "fulfilled");
+    return okRes ? okRes.value : { deleted: rowIds.size };
+  },
 };
 
 /* ═══════════════════════════════════════════════════════════
@@ -3222,7 +4818,7 @@ export async function sendFlightEmail(flight, crewList = [], accountId = "") {
   const hasSenderAccount = Boolean(accountId) || accounts.length > 0;
 
   if (hasSenderAccount && Array.isArray(crewList) && crewList.length > 0) {
-    const slots = safeArray(flight?.crewSlots);
+    const slots = collectAllFlightCrewSlots(flight);
     const recipients = [];
     const seen = new Set();
 
@@ -3593,44 +5189,174 @@ export const dryStoreLedgerAPI = {
  * APP CONFIG — Google Sheets Key-Value Store ("AppConfig")
  * Syncs WhatsApp, Notification Config, & Email Accounts
  * ═══════════════════════════════════════════════════════════ */
+const APP_CONFIG_CHUNK_LIMIT = 34000;
+let _appConfigWriteChain = Promise.resolve();
+
+let _lastAppConfigRawRows = null;
+let _lastAppConfigNormalized = null;
+const _appConfigParsedCache = new Map();
+
+function upsertAppConfigCacheRow(configKey, valueJson, rowId) {
+  const cached = readSheetCache("AppConfig", []);
+  const arr = (Array.isArray(cached) ? cached : []).filter(
+    (r) => String(r.configKey || "").trim() !== configKey
+  );
+  arr.push({
+    id: rowId || "",
+    configKey,
+    valueJson,
+    updatedAt: new Date().toISOString(),
+  });
+  _lastAppConfigRawRows = null;
+  _lastAppConfigNormalized = null;
+  const baseKey = String(configKey || "").replace(/__p\d+$/, "");
+  _appConfigParsedCache.delete(configKey);
+  if (baseKey) _appConfigParsedCache.delete(baseKey);
+  writeSheetCache("AppConfig", arr);
+}
+
+async function writeSingleAppConfigRow(rows, key, valueJson) {
+  const matches = (rows || []).filter(
+    (r) => String(r.configKey || "").trim() === key
+  );
+  const existing = matches[0];
+  const payload = {
+    configKey: key,
+    valueJson,
+    updatedAt: new Date().toISOString(),
+  };
+  let res;
+  if (existing && existing.id) {
+    res = await apiCall("update", "AppConfig", payload, existing.id);
+    upsertAppConfigCacheRow(key, valueJson, existing.id);
+    // Clean up any accidental duplicate AppConfig rows for the same key
+    if (matches.length > 1) {
+      await Promise.allSettled(
+        matches
+          .slice(1)
+          .filter((dup) => dup.id)
+          .map((dup) => apiCall("delete", "AppConfig", {}, dup.id))
+      );
+    }
+  } else {
+    res = await apiCall("create", "AppConfig", payload);
+    upsertAppConfigCacheRow(key, valueJson, res?.id);
+  }
+  return res;
+}
+
 export const appConfigAPI = {
-  listAll: async () => {
-    const rows = await apiRead("AppConfig");
+  listAll: async (opts = {}) => {
+    const rows = await apiRead("AppConfig", opts);
+    if (!opts?.force && rows === _lastAppConfigRawRows && _lastAppConfigNormalized) {
+      return _lastAppConfigNormalized;
+    }
     const normalized = (rows || []).map((r) => ({
       id: safeString(r.id),
       configKey: safeString(r.configKey),
       valueJson: safeString(r.valueJson),
       updatedAt: safeString(r.updatedAt),
     }));
+    _lastAppConfigRawRows = rows;
+    _lastAppConfigNormalized = normalized;
     return writeSheetCache("AppConfig", normalized);
   },
-  get: async (configKey) => {
-    const rows = await appConfigAPI.listAll();
-    const found = rows.find(
-      (r) => String(r.configKey).trim() === String(configKey).trim()
-    );
+  get: async (configKey, opts = {}) => {
+    const key = String(configKey).trim();
+    const rows = await appConfigAPI.listAll(opts);
+    const found = rows.find((r) => String(r.configKey).trim() === key);
     if (!found || !found.valueJson) return null;
+    const sig = `${found.id}|${found.updatedAt}|${found.valueJson.length}|${found.valueJson.slice(0, 24)}`;
+    if (!opts?.force) {
+      const memo = _appConfigParsedCache.get(key);
+      if (memo && memo.sig === sig) {
+        return memo.value;
+      }
+    }
     try {
-      return JSON.parse(found.valueJson);
+      const parsed = JSON.parse(found.valueJson);
+      if (parsed && typeof parsed === "object" && parsed.__aeroChunked === true) {
+        const count = Number(parsed.count) || 0;
+        let combined = "";
+        for (let i = 0; i < count; i++) {
+          const partRow = rows.find(
+            (r) => String(r.configKey).trim() === `${key}__p${i}`
+          );
+          if (!partRow || typeof partRow.valueJson !== "string") {
+            return null;
+          }
+          combined += partRow.valueJson;
+        }
+        const combinedParsed = JSON.parse(combined);
+        _appConfigParsedCache.set(key, { sig, value: combinedParsed });
+        return combinedParsed;
+      }
+      _appConfigParsedCache.set(key, { sig, value: parsed });
+      return parsed;
     } catch {
       return null;
     }
   },
   set: async (configKey, value) => {
     const key = String(configKey).trim();
-    const rows = await apiRead("AppConfig").catch(() => []);
-    const existing = (rows || []).find(
-      (r) => String(r.configKey || "").trim() === key
-    );
-    const payload = {
-      configKey: key,
-      valueJson: JSON.stringify(value ?? null),
-      updatedAt: new Date().toISOString(),
+    const serialized = JSON.stringify(value ?? null);
+
+    const runWrite = async () => {
+      const rows = await apiRead("AppConfig", { force: true }).catch(() =>
+        readSheetCache("AppConfig", [])
+      );
+
+      if (serialized.length <= APP_CONFIG_CHUNK_LIMIT) {
+        const res = await writeSingleAppConfigRow(rows, key, serialized);
+        // Clean up any stale chunks from an earlier large payload
+        const staleChunks = (rows || []).filter((r) =>
+          String(r.configKey || "").trim().startsWith(`${key}__p`)
+        );
+        for (const ch of staleChunks) {
+          if (ch.id) {
+            await apiCall("delete", "AppConfig", {}, ch.id).catch(() => {});
+          }
+        }
+        return res;
+      }
+
+      // Transparent chunked write for large templates/catalogs (> 34KB)
+      const chunks = [];
+      for (let i = 0; i < serialized.length; i += APP_CONFIG_CHUNK_LIMIT) {
+        chunks.push(serialized.slice(i, i + APP_CONFIG_CHUNK_LIMIT));
+      }
+
+      for (let i = 0; i < chunks.length; i++) {
+        await writeSingleAppConfigRow(rows, `${key}__p${i}`, chunks[i]);
+      }
+
+      const manifest = JSON.stringify({
+        __aeroChunked: true,
+        count: chunks.length,
+        totalLength: serialized.length,
+        updatedAt: new Date().toISOString(),
+      });
+      const manifestRes = await writeSingleAppConfigRow(rows, key, manifest);
+
+      // Remove excess old chunks if the new payload shrank
+      const excessChunks = (rows || []).filter((r) => {
+        const ck = String(r.configKey || "").trim();
+        if (!ck.startsWith(`${key}__p`)) return false;
+        const idxNum = Number(ck.slice(`${key}__p`.length));
+        return !Number.isNaN(idxNum) && idxNum >= chunks.length;
+      });
+      for (const ex of excessChunks) {
+        if (ex.id) {
+          await apiCall("delete", "AppConfig", {}, ex.id).catch(() => {});
+        }
+      }
+
+      return manifestRes;
     };
-    if (existing && existing.id) {
-      return apiCall("update", "AppConfig", payload, existing.id);
-    }
-    return apiCall("create", "AppConfig", payload);
+
+    const queued = _appConfigWriteChain.then(runWrite, runWrite);
+    _appConfigWriteChain = queued.catch(() => {});
+    return queued;
   },
 };
 
@@ -4477,6 +6203,848 @@ export const salesAPI = {
     return nextData;
   },
 };
+
+/* ═══════════════════════════════════════════════════════════
+ * TOP MANAGEMENT & GENERAL MANAGER HUB API (appConfig + SheetCache)
+ * ═══════════════════════════════════════════════════════════ */
+const TOP_MANAGEMENT_CONFIG_KEY = "aeroops_top_management_v1";
+
+const DEFAULT_TOP_MANAGEMENT_DATA = {
+  directives: [
+    {
+      id: "DIR-2026-01",
+      title: "Q4 Charter Expansion & Dispatch Punctuality Mandate",
+      titleAr: "تعميم المدير العام: التوسع التجاري للربع الرابع والانضباط التشغيلي",
+      department: "All Departments",
+      priority: "urgent",
+      issuedBy: "General Manager",
+      issuedAt: "2026-11-15",
+      deadline: "2026-12-15",
+      status: "Active",
+      body: "All dispatch, flight crew, and CAMO teams must maintain >= 96% on-time departure performance and prioritize Medevac & VIP charter readiness ahead of Q4 peak travel.",
+      acknowledgedBy: ["Dispatcher", "Chief Pilot"],
+    },
+    {
+      id: "DIR-2026-02",
+      title: "MEL Rectification & Zero-Overdue Policy",
+      titleAr: "توجيه الإدارة العليا: إغلاق بنود MEL قبل انتهاء المهلة النظامية",
+      department: "CAMO & Maintenance",
+      priority: "high",
+      issuedBy: "Accountable Manager / GM",
+      issuedAt: "2026-11-12",
+      deadline: "2026-11-30",
+      status: "Active",
+      body: "Engineering and CAMO must escalate any Category B/C MEL within 48 hours of due expiry directly to Senior Management for proactive slot allocation.",
+      acknowledgedBy: ["CAMO Manager"],
+    },
+  ],
+  approvals: [
+    {
+      id: "APR-2026-01",
+      category: "Charter Commercial",
+      title: "12% Corporate Volume Discount — Waha Oil Q4 Contract",
+      titleAr: "اعتماد خصم تعاقدي 12% لعقد شركة الواحة للنفط للربع الرابع",
+      requestedBy: "Commercial Sales Dept",
+      department: "Sales & Charter",
+      impact: "$34,000 Contract · +4 Rotations/Mo",
+      priority: "high",
+      status: "Pending",
+      createdAt: "2026-11-18",
+      decisionNotes: "",
+      decidedBy: "",
+      decidedAt: "",
+    },
+    {
+      id: "APR-2026-02",
+      category: "Fleet & CAMO",
+      title: "Approve Deferred Maintenance Check Window — 5A-ONE",
+      titleAr: "اعتماد جدول الفحص الهندسي المجدول للطائرة 5A-ONE",
+      requestedBy: "CAMO Engineering",
+      department: "CAMO",
+      impact: "48h Planned Downtime · Zero Charter Conflict",
+      priority: "normal",
+      status: "Pending",
+      createdAt: "2026-11-17",
+      decisionNotes: "",
+      decidedBy: "",
+      decidedAt: "",
+    },
+    {
+      id: "APR-2026-03",
+      category: "Crew & Operations",
+      title: "External Line Training & LPC Simulator Budget Authorization",
+      titleAr: "اعتماد ميزانية التدريب الدوري والمحاكي لأطقم القيادة",
+      requestedBy: "Training Manager",
+      department: "Training",
+      impact: "$18,500 · 6 Cockpit Crew Recertification",
+      priority: "normal",
+      status: "Approved",
+      createdAt: "2026-11-10",
+      decisionNotes: "Approved by GM for Q4 compliance.",
+      decidedBy: "General Manager",
+      decidedAt: "2026-11-11",
+    },
+  ],
+  strategicTargets: [
+    {
+      id: "TGT-01",
+      metricKey: "otp",
+      labelEn: "On-Time Departure Performance",
+      labelAr: "معدل دقة الإقلاع بالموعد (OTP)",
+      department: "Flight Operations",
+      targetValue: 95,
+      unit: "%",
+    },
+    {
+      id: "TGT-02",
+      metricKey: "fleetReady",
+      labelEn: "Fleet Serviceability Rate",
+      labelAr: "نسبة جاهزية الأسطول للطيران",
+      department: "CAMO & Fleet",
+      targetValue: 90,
+      unit: "%",
+    },
+    {
+      id: "TGT-03",
+      metricKey: "revenue",
+      labelEn: "Quarterly Charter Sales Revenue",
+      labelAr: "مستهدف إيرادات المبيعات والرحلات العارضة",
+      department: "Sales & Charter",
+      targetValue: 250000,
+      unit: "USD",
+    },
+    {
+      id: "TGT-04",
+      metricKey: "capaClosure",
+      labelEn: "Quality & CAPA Closure Rate",
+      labelAr: "نسبة إغلاق ملاحظات الجودة (CAPA)",
+      department: "Quality & Safety",
+      targetValue: 92,
+      unit: "%",
+    },
+  ],
+  boardMemos: [
+    {
+      id: "MEM-2026-01",
+      title: "Monthly Executive Ops & Commercial Review",
+      titleAr: "مذكرة مراجعة الأداء التشغيلي والتجاري الشهرية",
+      meetingDate: "2026-11-25",
+      owner: "General Manager & Dept Heads",
+      status: "Scheduled",
+      summary: "Review Q4 charter revenue pipeline, fleet check slots, FTL crew utilization, and CAA compliance audit readiness.",
+    },
+  ],
+};
+
+export const topManagementAPI = {
+  getData: async () => {
+    try {
+      const cfg = await appConfigAPI.get(TOP_MANAGEMENT_CONFIG_KEY);
+      if (cfg && typeof cfg === "object" && Array.isArray(cfg.directives)) {
+        writeSheetCache("TopManagementData", cfg);
+        return cfg;
+      }
+    } catch {}
+    const cached = readSheetCache("TopManagementData", null);
+    if (cached && typeof cached === "object" && Array.isArray(cached.directives)) {
+      return cached;
+    }
+    writeSheetCache("TopManagementData", DEFAULT_TOP_MANAGEMENT_DATA);
+    appConfigAPI.set(TOP_MANAGEMENT_CONFIG_KEY, DEFAULT_TOP_MANAGEMENT_DATA).catch(() => {});
+    return DEFAULT_TOP_MANAGEMENT_DATA;
+  },
+
+  saveData: async (nextData) => {
+    if (!nextData || typeof nextData !== "object") return;
+    writeSheetCache("TopManagementData", nextData);
+    try {
+      await appConfigAPI.set(TOP_MANAGEMENT_CONFIG_KEY, nextData);
+    } catch (e) {
+      console.warn("Failed to persist top management data to appConfig:", e);
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("aeroops:top-management-updated", { detail: nextData }));
+    }
+    return nextData;
+  },
+};
+
+/* ═══════════════════════════════════════════════════════════
+ * GROUND SERVICES LOG (Google Sheets AppConfig Persistence)
+ * Stores a durable map of flightId -> groundServices record
+ * in the AppConfig Google Sheet (with transparent chunking
+ * & local cache) so prior entries on past flights always load.
+ * ═══════════════════════════════════════════════════════════ */
+const GROUND_SERVICES_LOG_KEY = "ground_services_records_v1";
+
+function buildFlightGsKey(flight) {
+  if (!flight) return "";
+  if (flight.id && !String(flight.id).startsWith("flight_virtual_")) {
+    return String(flight.id).trim();
+  }
+  const fn = safeString(flight.flightNo).replace(/\s+/g, "").toUpperCase();
+  const dt = safeString(flight.std || flight.sta).slice(0, 10);
+  const dep = safeString(flight.dep).toUpperCase();
+  const arr = safeString(flight.arr).toUpperCase();
+  return fn || dt ? `virt_${fn}_${dt}_${dep}_${arr}` : "";
+}
+
+export const groundServicesLogAPI = {
+  getKey: buildFlightGsKey,
+
+  getAll: async (opts = {}) => {
+    const cached = readSheetCache("GroundServicesLog", {});
+    try {
+      const remote = await appConfigAPI.get(GROUND_SERVICES_LOG_KEY, opts);
+      if (remote && typeof remote === "object" && !Array.isArray(remote)) {
+        const merged = { ...(cached && typeof cached === "object" ? cached : {}), ...remote };
+        writeSheetCache("GroundServicesLog", merged);
+        return merged;
+      }
+    } catch {}
+    return cached && typeof cached === "object" ? cached : {};
+  },
+
+  saveRecord: async (flight, groundServices) => {
+    const key = buildFlightGsKey(flight);
+    if (!key || !groundServices || typeof groundServices !== "object") return false;
+    const compact = {
+      ...groundServices,
+      __flightMeta: {
+        id: safeString(flight?.id),
+        flightNo: safeString(flight?.flightNo),
+        acft: safeString(flight?.acft),
+        dep: safeString(flight?.dep),
+        arr: safeString(flight?.arr),
+        std: safeString(flight?.std),
+        sta: safeString(flight?.sta),
+      },
+      handoverLog: Array.isArray(groundServices.handoverLog)
+        ? groundServices.handoverLog.slice(0, 20)
+        : [],
+      events: Array.isArray(groundServices.events)
+        ? groundServices.events.slice(0, 15)
+        : [],
+    };
+    const cached = readSheetCache("GroundServicesLog", {});
+    const nextMap = {
+      ...(cached && typeof cached === "object" ? cached : {}),
+      [key]: compact,
+    };
+    writeSheetCache("GroundServicesLog", nextMap);
+    try {
+      await appConfigAPI.set(GROUND_SERVICES_LOG_KEY, nextMap);
+      return true;
+    } catch (e) {
+      console.warn("Failed to persist Ground Services record to Google Sheets:", e);
+      return false;
+    }
+  },
+
+  mergeIntoFlights: (flightsList = [], recordsMap = {}) => {
+    if (!recordsMap || typeof recordsMap !== "object") return flightsList;
+    return (flightsList || []).map((f) => {
+      if (!f) return f;
+      const key = buildFlightGsKey(f);
+      const saved = recordsMap[key] || (f.id ? recordsMap[String(f.id)] : null);
+      if (!saved || typeof saved !== "object") return f;
+      const curTime = String(f.groundServices?.updatedAt || f.groundServices?.claimedAt || "");
+      const savedTime = String(saved.updatedAt || saved.claimedAt || "");
+      if (!f.groundServices || savedTime >= curTime) {
+        return { ...f, groundServices: saved };
+      }
+      return f;
+    });
+  },
+};
+
+/* ═══════════════════════════════════════════════════════════
+ * INTERNAL SYSTEM MESSAGES API — الرسائل الداخلية بين المسؤول والمستخدمين
+ * Stored via AppConfig ("AeroOpsSystemMessages") with local cache sync.
+ * ═══════════════════════════════════════════════════════════ */
+const SYSTEM_MESSAGES_KEY = "AeroOpsSystemMessages";
+const SYSTEM_MESSAGES_CACHE = "SystemMessages";
+const MESSAGE_GROUPS_KEY = "AeroOpsMessageGroups";
+const MESSAGE_GROUPS_CACHE = "MessageGroups";
+const MAX_SYSTEM_MESSAGES = 300;
+
+export const getMessageUserKey = (u) =>
+  String(u?.id || u?.email || u?.username || u?.crewId || "").trim().toLowerCase();
+
+const getAllUserMessageKeys = (u) => {
+  if (!u || typeof u !== "object") return [];
+  return Array.from(
+    new Set(
+      [u.id, u.email, u.username, u.crewId]
+        .map((x) => String(x || "").trim().toLowerCase())
+        .filter(Boolean)
+    )
+  );
+};
+
+export const canUserSeeMessage = (msg, u, isAdmin = false) => {
+  if (!msg || !u) return false;
+  const uKeys = getAllUserMessageKeys(u);
+  if (uKeys.length === 0) return false;
+  const uKeySet = new Set(uKeys);
+
+  const deletedBy = Array.isArray(msg.deletedBy)
+    ? msg.deletedBy.map((x) => String(x || "").trim().toLowerCase())
+    : [];
+  if (uKeys.some((k) => deletedBy.includes(k))) return false;
+
+  const senderKeys = [msg.senderId, msg.senderEmail, msg.senderUsername]
+    .map((x) => String(x || "").trim().toLowerCase())
+    .filter(Boolean);
+  if (senderKeys.some((k) => uKeySet.has(k))) {
+    return true;
+  }
+
+  const rawType = String(msg.recipientType || "").trim().toLowerCase();
+  const hasSingleTarget = Boolean(
+    msg.recipientId || msg.recipientEmail || msg.recipientUsername || msg.recipientCrewId
+  );
+  const hasMultiTarget =
+    (Array.isArray(msg.recipientIds) && msg.recipientIds.length > 0) ||
+    (Array.isArray(msg.recipientEmails) && msg.recipientEmails.length > 0);
+  const rType = rawType || (hasMultiTarget ? "custom" : hasSingleTarget ? "user" : "all");
+
+  if (rType === "all") return true;
+
+  if (rType === "admin") {
+    if (!isAdmin) return false;
+    if (!hasSingleTarget) return true;
+    const targets = [
+      msg.recipientId,
+      msg.recipientEmail,
+      msg.recipientUsername,
+      msg.recipientCrewId,
+    ]
+      .map((x) => String(x || "").trim().toLowerCase())
+      .filter(Boolean);
+    return targets.some((t) => uKeySet.has(t));
+  }
+
+  if (rType === "department") {
+    const uDept = String(u?.department || "").trim().toLowerCase();
+    const targetDept = String(msg.recipientId || msg.recipientName || "").trim().toLowerCase();
+    return Boolean(
+      targetDept &&
+        uDept &&
+        (uDept === targetDept || uDept.includes(targetDept) || targetDept.includes(uDept))
+    );
+  }
+
+  if (rType === "custom") {
+    const targets = [
+      ...(Array.isArray(msg.recipientIds) ? msg.recipientIds : []),
+      ...(Array.isArray(msg.recipientEmails) ? msg.recipientEmails : []),
+      ...(Array.isArray(msg.recipientUsernames) ? msg.recipientUsernames : []),
+    ]
+      .map((x) => String(x || "").trim().toLowerCase())
+      .filter(Boolean);
+    return targets.some((t) => uKeySet.has(t));
+  }
+
+  if (rType === "user") {
+    const targets = [
+      msg.recipientId,
+      msg.recipientEmail,
+      msg.recipientUsername,
+      msg.recipientCrewId,
+    ]
+      .map((x) => String(x || "").trim().toLowerCase())
+      .filter(Boolean);
+    return targets.some((t) => uKeySet.has(t));
+  }
+
+  return false;
+};
+
+export const getUnreadMessagesCount = (messages = [], u, isAdmin = false) => {
+  const uKeys = getAllUserMessageKeys(u);
+  if (uKeys.length === 0 || !Array.isArray(messages)) return 0;
+  const uKeySet = new Set(uKeys);
+  return messages.filter((m) => {
+    if (!canUserSeeMessage(m, u, isAdmin)) return false;
+    const senderKeys = [m.senderId, m.senderEmail, m.senderUsername]
+      .map((x) => String(x || "").trim().toLowerCase())
+      .filter(Boolean);
+    if (senderKeys.some((k) => uKeySet.has(k))) return false;
+    const readBy = Array.isArray(m.readBy)
+      ? m.readBy.map((x) => String(x || "").trim().toLowerCase())
+      : [];
+    const deletedBy = Array.isArray(m.deletedBy)
+      ? m.deletedBy.map((x) => String(x || "").trim().toLowerCase())
+      : [];
+    if (uKeys.some((k) => deletedBy.includes(k))) return false;
+    return !uKeys.some((k) => readBy.includes(k));
+  }).length;
+};
+
+const emitMessagesUpdated = () => {
+  if (typeof window !== "undefined") {
+    try {
+      window.dispatchEvent(new CustomEvent("aeroops:messagesUpdated"));
+    } catch {}
+  }
+};
+
+export const messagesAPI = {
+  getCached: () => {
+    const list = readSheetCache(SYSTEM_MESSAGES_CACHE, []);
+    return Array.isArray(list) ? list : [];
+  },
+  list: async (opts = {}) => {
+    try {
+      const remote = await appConfigAPI.get(SYSTEM_MESSAGES_KEY, opts);
+      if (Array.isArray(remote)) {
+        const sorted = [...remote].sort((a, b) =>
+          String(b.createdAt || "").localeCompare(String(a.createdAt || ""))
+        );
+        writeSheetCache(SYSTEM_MESSAGES_CACHE, sorted);
+        return sorted;
+      }
+    } catch {
+      // fall back to local cache
+    }
+    const cached = readSheetCache(SYSTEM_MESSAGES_CACHE, []);
+    return Array.isArray(cached) ? cached : [];
+  },
+  send: async (msg) => {
+    const nowIso = new Date().toISOString();
+    const senderKey = String(msg.senderId || msg.senderEmail || msg.senderUsername || "").trim().toLowerCase();
+    const recipientIds = Array.isArray(msg.recipientIds)
+      ? Array.from(new Set(msg.recipientIds.map((x) => String(x || "").trim().toLowerCase()).filter(Boolean)))
+      : [];
+    const recipientEmails = Array.isArray(msg.recipientEmails)
+      ? Array.from(new Set(msg.recipientEmails.map((x) => String(x || "").trim().toLowerCase()).filter(Boolean)))
+      : [];
+    const recipientUsernames = Array.isArray(msg.recipientUsernames)
+      ? Array.from(new Set(msg.recipientUsernames.map((x) => String(x || "").trim().toLowerCase()).filter(Boolean)))
+      : [];
+    const inferredType =
+      msg.recipientId || msg.recipientEmail || msg.recipientUsername || msg.recipientCrewId
+        ? "user"
+        : recipientIds.length > 0 || recipientEmails.length > 0
+        ? "custom"
+        : "user";
+    const resolvedType = ["all", "department", "custom", "user", "admin"].includes(msg.recipientType)
+      ? msg.recipientType
+      : inferredType;
+    const created = {
+      id: `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      subject: safeString(msg.subject).slice(0, 140),
+      body: safeString(msg.body).slice(0, 2000),
+      priority: ["normal", "important", "urgent"].includes(msg.priority) ? msg.priority : "normal",
+      recipientType: resolvedType,
+      recipientId: safeString(msg.recipientId).trim(),
+      recipientEmail: safeString(msg.recipientEmail).trim().toLowerCase(),
+      recipientUsername: safeString(msg.recipientUsername).trim().toLowerCase(),
+      recipientCrewId: safeString(msg.recipientCrewId).trim().toLowerCase(),
+      recipientName: safeString(msg.recipientName),
+      recipientIds,
+      recipientEmails,
+      recipientUsernames,
+      senderId: senderKey,
+      senderName: safeString(msg.senderName, "User"),
+      senderEmail: safeString(msg.senderEmail).trim().toLowerCase(),
+      senderUsername: safeString(msg.senderUsername).trim().toLowerCase(),
+      fromAdmin: Boolean(msg.fromAdmin),
+      replyToId: safeString(msg.replyToId),
+      deliveredBy: senderKey ? [senderKey] : [],
+      readBy: senderKey ? [senderKey] : [],
+      savedBy: [],
+      deletedBy: [],
+      createdAt: nowIso,
+    };
+    const existing = await messagesAPI.list({ force: true }).catch(() => messagesAPI.getCached());
+    const next = [created, ...existing.filter((x) => x && x.id !== created.id)].slice(0, MAX_SYSTEM_MESSAGES);
+    writeSheetCache(SYSTEM_MESSAGES_CACHE, next);
+    emitMessagesUpdated();
+    await syncMessagesRemote(next);
+    return created;
+  },
+  markDeliveredBulk: async (ids = [], userKey) => {
+    const uk = String(userKey || "").trim().toLowerCase();
+    if (!uk || !Array.isArray(ids) || ids.length === 0) return;
+    const idSet = new Set(ids.map(String));
+    const existing = messagesAPI.getCached();
+    let changed = false;
+    const next = existing.map((m) => {
+      if (!idSet.has(String(m.id))) return m;
+      const senderKey = String(m.senderId || m.senderEmail || "").trim().toLowerCase();
+      if (senderKey === uk) return m;
+      const deliveredBy = Array.isArray(m.deliveredBy) ? m.deliveredBy : [];
+      if (deliveredBy.includes(uk)) return m;
+      changed = true;
+      return { ...m, deliveredBy: [...deliveredBy, uk] };
+    });
+    if (!changed) return;
+    writeSheetCache(SYSTEM_MESSAGES_CACHE, next);
+    emitMessagesUpdated();
+    await syncMessagesRemote(next);
+  },
+  markRead: async (id, userKey) => {
+    const uk = String(userKey || "").trim().toLowerCase();
+    if (!id || !uk) return;
+    const existing = messagesAPI.getCached();
+    let changed = false;
+    const next = existing.map((m) => {
+      if (String(m.id) !== String(id)) return m;
+      const readBy = Array.isArray(m.readBy) ? m.readBy : [];
+      const deliveredBy = Array.isArray(m.deliveredBy) ? m.deliveredBy : [];
+      if (readBy.includes(uk) && deliveredBy.includes(uk)) return m;
+      changed = true;
+      return {
+        ...m,
+        readBy: readBy.includes(uk) ? readBy : [...readBy, uk],
+        deliveredBy: deliveredBy.includes(uk) ? deliveredBy : [...deliveredBy, uk],
+      };
+    });
+    if (!changed) return;
+    writeSheetCache(SYSTEM_MESSAGES_CACHE, next);
+    emitMessagesUpdated();
+    await syncMessagesRemote(next);
+  },
+  markAllRead: async (userKey, ids = []) => {
+    const uk = String(userKey || "").trim().toLowerCase();
+    if (!uk) return;
+    const idSet = new Set((ids || []).map(String));
+    const existing = messagesAPI.getCached();
+    let changed = false;
+    const next = existing.map((m) => {
+      if (idSet.size > 0 && !idSet.has(String(m.id))) return m;
+      const readBy = Array.isArray(m.readBy) ? m.readBy : [];
+      const deliveredBy = Array.isArray(m.deliveredBy) ? m.deliveredBy : [];
+      if (readBy.includes(uk) && deliveredBy.includes(uk)) return m;
+      changed = true;
+      return {
+        ...m,
+        readBy: readBy.includes(uk) ? readBy : [...readBy, uk],
+        deliveredBy: deliveredBy.includes(uk) ? deliveredBy : [...deliveredBy, uk],
+      };
+    });
+    if (!changed) return;
+    writeSheetCache(SYSTEM_MESSAGES_CACHE, next);
+    emitMessagesUpdated();
+    await syncMessagesRemote(next);
+  },
+  toggleSaved: async (id, userKey) => {
+    const uk = String(userKey || "").trim().toLowerCase();
+    if (!id || !uk) return false;
+    const existing = messagesAPI.getCached();
+    let isNowSaved = false;
+    const next = existing.map((m) => {
+      if (String(m.id) !== String(id)) return m;
+      const savedBy = Array.isArray(m.savedBy) ? m.savedBy : [];
+      if (savedBy.includes(uk)) {
+        isNowSaved = false;
+        return { ...m, savedBy: savedBy.filter((x) => x !== uk) };
+      }
+      isNowSaved = true;
+      return { ...m, savedBy: [...savedBy, uk] };
+    });
+    writeSheetCache(SYSTEM_MESSAGES_CACHE, next);
+    emitMessagesUpdated();
+    await syncMessagesRemote(next);
+    return isNowSaved;
+  },
+  hideForUser: async (id, userKey) => {
+    const uk = String(userKey || "").trim().toLowerCase();
+    if (!id || !uk) return;
+    const existing = messagesAPI.getCached();
+    const next = existing.map((m) => {
+      if (String(m.id) !== String(id)) return m;
+      const deletedBy = Array.isArray(m.deletedBy) ? m.deletedBy : [];
+      if (deletedBy.includes(uk)) return m;
+      return { ...m, deletedBy: [...deletedBy, uk] };
+    });
+    writeSheetCache(SYSTEM_MESSAGES_CACHE, next);
+    emitMessagesUpdated();
+    await syncMessagesRemote(next);
+  },
+  remove: async (id) => {
+    if (!id) return;
+    const existing = messagesAPI.getCached();
+    const next = existing.filter((m) => String(m.id) !== String(id));
+    writeSheetCache(SYSTEM_MESSAGES_CACHE, next);
+    emitMessagesUpdated();
+    await syncMessagesRemote(next);
+  },
+};
+
+const OFFLINE_OUTBOX_LS_KEY = "aeroops.offlineOutbox.v1";
+const queueOutboxEvent = ({ type, key = "", payload, labelAr = "", labelEn = "" }) => {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = window.localStorage.getItem(OFFLINE_OUTBOX_LS_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    const current = Array.isArray(list) ? list : [];
+    const item = {
+      id: `oq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      type,
+      key: String(key || ""),
+      payload,
+      labelAr,
+      labelEn,
+      createdAt: new Date().toISOString(),
+      attempts: 0,
+      lastError: "",
+    };
+    const next = key
+      ? [...current.filter((x) => !(x && x.type === type && x.key === String(key))), item]
+      : [...current, item];
+    window.localStorage.setItem(OFFLINE_OUTBOX_LS_KEY, JSON.stringify(next.slice(-60)));
+    window.dispatchEvent(new CustomEvent("aeroops:offlineOutboxChanged", { detail: next.slice(-60) }));
+  } catch {}
+};
+
+const syncMessagesRemote = async (next) => {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    queueOutboxEvent({
+      type: "SAVE_SYSTEM_MESSAGES",
+      key: SYSTEM_MESSAGES_KEY,
+      payload: { messages: next },
+      labelAr: "مزامنة الرسائل الداخلية",
+      labelEn: "Sync internal messages",
+    });
+    return;
+  }
+  try {
+    await appConfigAPI.set(SYSTEM_MESSAGES_KEY, next);
+  } catch (e) {
+    console.warn("Message sync deferred to offline outbox:", e);
+    queueOutboxEvent({
+      type: "SAVE_SYSTEM_MESSAGES",
+      key: SYSTEM_MESSAGES_KEY,
+      payload: { messages: next },
+      labelAr: "مزامنة الرسائل الداخلية",
+      labelEn: "Sync internal messages",
+    });
+  }
+};
+
+const syncMessageGroupsRemote = async (next) => {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    queueOutboxEvent({
+      type: "SAVE_MESSAGE_GROUPS",
+      key: MESSAGE_GROUPS_KEY,
+      payload: { groups: next },
+      labelAr: "مزامنة مجموعات الرسائل",
+      labelEn: "Sync message groups",
+    });
+    return;
+  }
+  try {
+    await appConfigAPI.set(MESSAGE_GROUPS_KEY, next);
+  } catch {
+    queueOutboxEvent({
+      type: "SAVE_MESSAGE_GROUPS",
+      key: MESSAGE_GROUPS_KEY,
+      payload: { groups: next },
+      labelAr: "مزامنة مجموعات الرسائل",
+      labelEn: "Sync message groups",
+    });
+  }
+};
+
+export const messageGroupsAPI = {
+  getCached: () => {
+    const list = readSheetCache(MESSAGE_GROUPS_CACHE, []);
+    return Array.isArray(list) ? list : [];
+  },
+  list: async (opts = {}) => {
+    try {
+      const remote = await appConfigAPI.get(MESSAGE_GROUPS_KEY, opts);
+      if (Array.isArray(remote)) {
+        writeSheetCache(MESSAGE_GROUPS_CACHE, remote);
+        return remote;
+      }
+    } catch {}
+    return messageGroupsAPI.getCached();
+  },
+  saveGroup: async ({ name, userIds = [], userEmails = [] }) => {
+    const cleanName = safeString(name).trim().slice(0, 80);
+    if (!cleanName) return null;
+    const existing = await messageGroupsAPI.list({ force: true }).catch(() => messageGroupsAPI.getCached());
+    const newGroup = {
+      id: `grp_${Date.now().toString(36)}`,
+      name: cleanName,
+      userIds: Array.from(new Set(userIds.map((x) => String(x || "").trim().toLowerCase()).filter(Boolean))),
+      userEmails: Array.from(new Set(userEmails.map((x) => String(x || "").trim().toLowerCase()).filter(Boolean))),
+      createdAt: new Date().toISOString(),
+    };
+    const next = [newGroup, ...existing.filter((g) => g && g.name !== cleanName)].slice(0, 40);
+    writeSheetCache(MESSAGE_GROUPS_CACHE, next);
+    await syncMessageGroupsRemote(next);
+    return newGroup;
+  },
+  removeGroup: async (id) => {
+    const existing = messageGroupsAPI.getCached();
+    const next = existing.filter((g) => String(g.id) !== String(id));
+    writeSheetCache(MESSAGE_GROUPS_CACHE, next);
+    await syncMessageGroupsRemote(next);
+  },
+};
+
+/* ═══════════════════════════════════════════════════════════
+ * INCIDENT & GENERAL REPORTS API — التبليغات والبلاغات
+ * Stored via AppConfig ("AeroOpsIncidentReports") with local cache sync.
+ * Regular users submit; Reports Officers (portal.reports_admin) review.
+ * ═══════════════════════════════════════════════════════════ */
+const INCIDENT_REPORTS_KEY = "AeroOpsIncidentReports";
+const INCIDENT_REPORTS_CACHE = "IncidentReports";
+const MAX_INCIDENT_REPORTS = 250;
+
+const emitIncidentReportsUpdated = () => {
+  if (typeof window !== "undefined") {
+    try {
+      window.dispatchEvent(new CustomEvent("aeroops:incidentReportsUpdated"));
+    } catch {}
+  }
+};
+
+export const getNewIncidentReportsCount = (reports = []) => {
+  if (!Array.isArray(reports)) return 0;
+  return reports.filter((r) => r && r.status === "new").length;
+};
+
+export const incidentReportsAPI = {
+  getCached: () => {
+    const list = readSheetCache(INCIDENT_REPORTS_CACHE, []);
+    return Array.isArray(list) ? list : [];
+  },
+  list: async (opts = {}) => {
+    try {
+      const remote = await appConfigAPI.get(INCIDENT_REPORTS_KEY, opts);
+      if (Array.isArray(remote)) {
+        const sorted = [...remote].sort((a, b) =>
+          String(b.createdAt || "").localeCompare(String(a.createdAt || ""))
+        );
+        writeSheetCache(INCIDENT_REPORTS_CACHE, sorted);
+        return sorted;
+      }
+    } catch {}
+    return incidentReportsAPI.getCached();
+  },
+  create: async (payload) => {
+    const existing = await incidentReportsAPI.list({ force: true }).catch(() => incidentReportsAPI.getCached());
+    const year = new Date().getUTCFullYear();
+    const seq = String(existing.length + 1).padStart(3, "0");
+    const created = {
+      id: `rpt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      refNo: `RPT-${year}-${seq}`,
+      category: safeString(payload.category, "safety"),
+      priority: ["low", "medium", "high", "critical"].includes(payload.priority) ? payload.priority : "medium",
+      status: "new",
+      title: safeString(payload.title).slice(0, 160),
+      description: safeString(payload.description).slice(0, 3000),
+      flightNo: safeString(payload.flightNo),
+      aircraftReg: safeString(payload.aircraftReg),
+      department: safeString(payload.department),
+      location: safeString(payload.location),
+      anonymous: Boolean(payload.anonymous),
+      reporterId: safeString(payload.reporterId),
+      reporterName: safeString(payload.reporterName, "User"),
+      reporterEmail: safeString(payload.reporterEmail).trim().toLowerCase(),
+      actualReporterId: safeString(payload.actualReporterId || payload.reporterId),
+      actualReporterName: safeString(payload.actualReporterName || payload.reporterName, "User"),
+      actualReporterEmail: safeString(payload.actualReporterEmail || payload.reporterEmail).trim().toLowerCase(),
+      attachments: Array.isArray(payload.attachments) ? payload.attachments.slice(0, 5) : [],
+      officerNotes: "",
+      reviewedBy: "",
+      reviewedAt: "",
+      createdAt: new Date().toISOString(),
+    };
+    const next = [created, ...existing.filter((x) => x && x.id !== created.id)].slice(0, MAX_INCIDENT_REPORTS);
+    writeSheetCache(INCIDENT_REPORTS_CACHE, next);
+    emitIncidentReportsUpdated();
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      queueOutboxEvent({
+        type: "SAVE_INCIDENT_REPORTS",
+        key: INCIDENT_REPORTS_KEY,
+        payload: { reports: next },
+        labelAr: "مزامنة بلاغ جديد ومرفقاته",
+        labelEn: "Sync new incident report & attachments",
+      });
+      return { ...created, pendingSync: true };
+    }
+    try {
+      await appConfigAPI.set(INCIDENT_REPORTS_KEY, next);
+    } catch (e) {
+      console.warn("Incident report deferred to offline outbox:", e);
+      queueOutboxEvent({
+        type: "SAVE_INCIDENT_REPORTS",
+        key: INCIDENT_REPORTS_KEY,
+        payload: { reports: next },
+        labelAr: "مزامنة بلاغ جديد ومرفقاته",
+        labelEn: "Sync new incident report & attachments",
+      });
+      return { ...created, pendingSync: true };
+    }
+    return created;
+  },
+  update: async (id, patch) => {
+    const existing = incidentReportsAPI.getCached();
+    const next = existing.map((r) => (String(r.id) === String(id) ? { ...r, ...patch } : r));
+    writeSheetCache(INCIDENT_REPORTS_CACHE, next);
+    emitIncidentReportsUpdated();
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      queueOutboxEvent({
+        type: "SAVE_INCIDENT_REPORTS",
+        key: INCIDENT_REPORTS_KEY,
+        payload: { reports: next },
+        labelAr: "مزامنة تحديث بلاغ",
+        labelEn: "Sync report update",
+      });
+      return next.find((r) => String(r.id) === String(id)) || null;
+    }
+    try {
+      await appConfigAPI.set(INCIDENT_REPORTS_KEY, next);
+    } catch {
+      queueOutboxEvent({
+        type: "SAVE_INCIDENT_REPORTS",
+        key: INCIDENT_REPORTS_KEY,
+        payload: { reports: next },
+        labelAr: "مزامنة تحديث بلاغ",
+        labelEn: "Sync report update",
+      });
+    }
+    return next.find((r) => String(r.id) === String(id)) || null;
+  },
+  remove: async (id) => {
+    const existing = incidentReportsAPI.getCached();
+    const next = existing.filter((r) => String(r.id) !== String(id));
+    writeSheetCache(INCIDENT_REPORTS_CACHE, next);
+    emitIncidentReportsUpdated();
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      queueOutboxEvent({
+        type: "SAVE_INCIDENT_REPORTS",
+        key: INCIDENT_REPORTS_KEY,
+        payload: { reports: next },
+        labelAr: "مزامنة حذف بلاغ",
+        labelEn: "Sync report deletion",
+      });
+      return;
+    }
+    try {
+      await appConfigAPI.set(INCIDENT_REPORTS_KEY, next);
+    } catch {
+      queueOutboxEvent({
+        type: "SAVE_INCIDENT_REPORTS",
+        key: INCIDENT_REPORTS_KEY,
+        payload: { reports: next },
+        labelAr: "مزامنة حذف بلاغ",
+        labelEn: "Sync report deletion",
+      });
+    }
+  },
+};
+
+
+
+
 
 
 

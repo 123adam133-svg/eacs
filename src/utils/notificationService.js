@@ -4,18 +4,28 @@ import {
   updateDoc,
   deleteDoc,
   doc,
+  limit,
   query,
   where,
   onSnapshot,
   serverTimestamp,
 } from "firebase/firestore";
 import { db, getVerifiedCloudUser } from "../contexts/FirebaseProvider";
-import { handleFirestoreError, OperationType } from "./firebaseUtils";
+import {
+  handleFirestoreError,
+  isFirestoreOfflineError,
+  OperationType,
+} from "./firebaseUtils";
 import {
   notificationsAPI,
   readSheetCache,
   hasPendingSheetMutations,
 } from "../api";
+import { biText, getSystemLangMode } from "./langMode";
+import {
+  resolveNotificationDepartment,
+  canReceiveDepartmentNotification,
+} from "../config/permissions";
 
 const LOCAL_NOTIF_KEY = "aeroops.local_notifications";
 const LOCAL_READ_SIGS_KEY = "aeroops.read_notification_sigs";
@@ -104,10 +114,257 @@ function withTimeout(promise, ms = 2500) {
   ]);
 }
 
+/**
+ * Parses any stored notification (from Firestore, Google Sheets, or local cache)
+ * into clean { ar, en } parts so system language switching ("ar" | "bi" | "en")
+ * applies uniformly to both live and previously stored notifications.
+ */
+export function resolveNotificationParts(item) {
+  if (!item) return { ar: "", en: "" };
+  let ar = String(item.messageAr || "").trim();
+  let en = String(item.messageEn || "").trim();
+  if (ar && en) return { ar, en };
+
+  const raw = String(item.message || "").trim();
+  if (!raw) return { ar: "", en: "" };
+
+  // Check if already stored as "AR / EN" bilingual string
+  const slashParts = raw.split(/\s+\/\s+/);
+  if (slashParts.length === 2) {
+    const [p1, p2] = slashParts.map((s) => s.trim());
+    const hasAr1 = /[\u0600-\u06FF]/.test(p1);
+    const hasAr2 = /[\u0600-\u06FF]/.test(p2);
+    if (hasAr1 && !hasAr2) return { ar: ar || p1, en: en || p2 };
+    if (hasAr2 && !hasAr1) return { ar: ar || p2, en: en || p1 };
+  }
+
+  // Known templates bidirectional translation
+  const patterns = [
+    // Flight assigned
+    {
+      re: /^✈️?\s*رحلة جديدة مسندة إليك \(([^)]+)\):\s*(.+)$/,
+      build: (m) => ({
+        ar: `✈️ رحلة جديدة مسندة إليك (${m[1]}): ${m[2]}`,
+        en: `✈️ New flight assigned (${m[1]}): ${m[2]}`,
+      }),
+    },
+    {
+      re: /^✈️?\s*New flight assigned \(([^)]+)\):\s*(.+)$/i,
+      build: (m) => ({
+        ar: `✈️ رحلة جديدة مسندة إليك (${m[1]}): ${m[2]}`,
+        en: `✈️ New flight assigned (${m[1]}): ${m[2]}`,
+      }),
+    },
+    // Flight updated
+    {
+      re: /^🔄?\s*تحديث بيانات الرحلة \(([^)]+)\):\s*(.+)$/,
+      build: (m) => ({
+        ar: `🔄 تحديث بيانات الرحلة (${m[1]}): ${m[2]}`,
+        en: `🔄 Flight details updated (${m[1]}): ${m[2]}`,
+      }),
+    },
+    {
+      re: /^🔄?\s*Flight details updated \(([^)]+)\):\s*(.+)$/i,
+      build: (m) => ({
+        ar: `🔄 تحديث بيانات الرحلة (${m[1]}): ${m[2]}`,
+        en: `🔄 Flight details updated (${m[1]}): ${m[2]}`,
+      }),
+    },
+    // Unassigned
+    {
+      re: /^ℹ️?\s*تم رفع تكليفك من الرحلة:\s*(.+)$/,
+      build: (m) => ({
+        ar: `ℹ️ تم رفع تكليفك من الرحلة: ${m[1]}`,
+        en: `ℹ️ You have been unassigned from flight: ${m[1]}`,
+      }),
+    },
+    {
+      re: /^ℹ️?\s*You have been unassigned from flight:\s*(.+)$/i,
+      build: (m) => ({
+        ar: `ℹ️ تم رفع تكليفك من الرحلة: ${m[1]}`,
+        en: `ℹ️ You have been unassigned from flight: ${m[1]}`,
+      }),
+    },
+    // Qualified aircraft updated
+    {
+      re: /^✈️?\s*تم تحديث الطائرات المؤهلة لك:\s*(.+)$/,
+      build: (m) => ({
+        ar: `✈️ تم تحديث الطائرات المؤهلة لك: ${m[1]}`,
+        en: `✈️ Your qualified aircraft list updated: ${m[1]}`,
+      }),
+    },
+    {
+      re: /^✈️?\s*Your qualified aircraft list updated:\s*(.+)$/i,
+      build: (m) => ({
+        ar: `✈️ تم تحديث الطائرات المؤهلة لك: ${m[1]}`,
+        en: `✈️ Your qualified aircraft list updated: ${m[1]}`,
+      }),
+    },
+    // Roster created/updated
+    {
+      re: /^📅?\s*تحديث الجدول الشهري \(Roster\):\s*(.+?)\s*بتاريخ\s*(.*)$/,
+      build: (m) => ({
+        ar: `📅 تحديث الجدول الشهري (Roster): ${m[1]} بتاريخ ${m[2]}`,
+        en: `📅 Roster assignment updated: ${m[1]} on ${m[2]}`,
+      }),
+    },
+    {
+      re: /^📅?\s*Roster assignment updated:\s*(.+?)\s+on\s+(.*)$/i,
+      build: (m) => ({
+        ar: `📅 تحديث الجدول الشهري (Roster): ${m[1]} بتاريخ ${m[2]}`,
+        en: `📅 Roster assignment updated: ${m[1]} on ${m[2]}`,
+      }),
+    },
+    {
+      re: /^📅?\s*تعديل في الجدول الشهري \(Roster\):\s*(.+?)\s*بتاريخ\s*(.*)$/,
+      build: (m) => ({
+        ar: `📅 تعديل في الجدول الشهري (Roster): ${m[1]} بتاريخ ${m[2]}`,
+        en: `📅 Roster shift modified: ${m[1]} on ${m[2]}`,
+      }),
+    },
+    {
+      re: /^📅?\s*Roster shift modified:\s*(.+?)\s+on\s+(.*)$/i,
+      build: (m) => ({
+        ar: `📅 تعديل في الجدول الشهري (Roster): ${m[1]} بتاريخ ${m[2]}`,
+        en: `📅 Roster shift modified: ${m[1]} on ${m[2]}`,
+      }),
+    },
+    // Standby assigned / activated / updated
+    {
+      re: /^⚡?\s*تكليف نوبة احتياط \(Standby - ([^)]+)\):\s*(.+)$/,
+      build: (m) => ({
+        ar: `⚡ تكليف نوبة احتياط (Standby - ${m[1]}): ${m[2]}`,
+        en: `⚡ Standby duty assigned (${m[1]}): ${m[2]}`,
+      }),
+    },
+    {
+      re: /^⚡?\s*Standby duty assigned \(([^)]+)\):\s*(.+)$/i,
+      build: (m) => ({
+        ar: `⚡ تكليف نوبة احتياط (Standby - ${m[1]}): ${m[2]}`,
+        en: `⚡ Standby duty assigned (${m[1]}): ${m[2]}`,
+      }),
+    },
+    {
+      re: /^🚨?\s*تفعيل نوبة الاحتياط \(Standby Activated\):\s*(.*)$/,
+      build: (m) => ({
+        ar: `🚨 تفعيل نوبة الاحتياط (Standby Activated): ${m[1]}`,
+        en: `🚨 Standby duty activated: ${m[1]}`,
+      }),
+    },
+    {
+      re: /^🚨?\s*Standby duty activated:\s*(.*)$/i,
+      build: (m) => ({
+        ar: `🚨 تفعيل نوبة الاحتياط (Standby Activated): ${m[1]}`,
+        en: `🚨 Standby duty activated: ${m[1]}`,
+      }),
+    },
+    {
+      re: /^⚡?\s*تحديث نوبة الاحتياط \(Standby\):\s*(.+)$/,
+      build: (m) => ({
+        ar: `⚡ تحديث نوبة الاحتياط (Standby): ${m[1]}`,
+        en: `⚡ Standby duty updated: ${m[1]}`,
+      }),
+    },
+    {
+      re: /^⚡?\s*Standby duty updated:\s*(.+)$/i,
+      build: (m) => ({
+        ar: `⚡ تحديث نوبة الاحتياط (Standby): ${m[1]}`,
+        en: `⚡ Standby duty updated: ${m[1]}`,
+      }),
+    },
+    // Auto Roster published
+    {
+      re: /^📅?\s*تم اعتماد ونشر جدول الروستر الأوتوماتيكي \(([^)]+)\):\s*(\d+)\s*أيام مجدولة/,
+      build: (m) => ({
+        ar: `📅 تم اعتماد ونشر جدول الروستر الأوتوماتيكي (${m[1]}): ${m[2]} أيام مجدولة وفق لوائح EASA`,
+        en: `📅 Auto-generated EASA roster published (${m[1]}): ${m[2]} scheduled days`,
+      }),
+    },
+    {
+      re: /^📅?\s*Auto-generated EASA roster published \(([^)]+)\):\s*(\d+)\s*scheduled days/i,
+      build: (m) => ({
+        ar: `📅 تم اعتماد ونشر جدول الروستر الأوتوماتيكي (${m[1]}): ${m[2]} أيام مجدولة وفق لوائح EASA`,
+        en: `📅 Auto-generated EASA roster published (${m[1]}): ${m[2]} scheduled days`,
+      }),
+    },
+    // Document alert
+    {
+      re: /^⚠️?\s*تنبيه وثيقة:\s*تقترب أو انتهت صلاحية "([^"]+)"\.\s*تاريخ الانتهاء:\s*(.*)$/,
+      build: (m) => ({
+        ar: `⚠️ تنبيه وثيقة: تقترب أو انتهت صلاحية "${m[1]}". تاريخ الانتهاء: ${m[2]}`,
+        en: `⚠️ Document Alert: "${m[1]}" is expiring or expired (${m[2]})`,
+      }),
+    },
+    {
+      re: /^⚠️?\s*Document Alert:\s*"([^"]+)"\s*is expiring or expired \(([^)]+)\)/i,
+      build: (m) => ({
+        ar: `⚠️ تنبيه وثيقة: تقترب أو انتهت صلاحية "${m[1]}". تاريخ الانتهاء: ${m[2]}`,
+        en: `⚠️ Document Alert: "${m[1]}" is expiring or expired (${m[2]})`,
+      }),
+    },
+  ];
+
+  for (const pat of patterns) {
+    const match = raw.match(pat.re);
+    if (match) {
+      const built = pat.build(match);
+      return { ar: ar || built.ar, en: en || built.en };
+    }
+  }
+
+  // Generic metadata fallback for flight notifications
+  if (item.flightNo && (item.type === "FLIGHT_ASSIGNED" || item.type === "FLIGHT_UPDATED")) {
+    const posStr = item.position ? ` (${item.position})` : "";
+    const routeStr = item.dep && item.arr ? `${item.dep} → ${item.arr}` : "";
+    const tail = [item.flightNo, routeStr].filter(Boolean).join(" · ");
+    if (!ar && !/[\u0600-\u06FF]/.test(raw)) {
+      ar =
+        item.type === "FLIGHT_ASSIGNED"
+          ? `✈️ رحلة مسندة إليك${posStr}: ${tail}`
+          : `🔄 تحديث رحلة${posStr}: ${tail}`;
+    }
+    if (!en && /[\u0600-\u06FF]/.test(raw)) {
+      en =
+        item.type === "FLIGHT_ASSIGNED"
+          ? `✈️ Flight assigned${posStr}: ${tail}`
+          : `🔄 Flight update${posStr}: ${tail}`;
+    }
+  }
+
+  return { ar: ar || raw, en: en || raw };
+}
+
+export function formatNotificationText(item, mode = getSystemLangMode()) {
+  const { ar, en } = resolveNotificationParts(item);
+  return biText(mode, ar, en);
+}
+
 export async function sendNotification(crewId, message, meta = {}) {
   const rawCrewId = String(crewId || "").trim();
   const safeCrewId = sanitizeFirestoreId(rawCrewId);
-  const safeMessage = String(message || "").trim().slice(0, 1000);
+  const mode = getSystemLangMode();
+  let msgAr =
+    message && typeof message === "object"
+      ? String(message.ar || "")
+      : meta.messageAr || "";
+  let msgEn =
+    message && typeof message === "object"
+      ? String(message.en || "")
+      : meta.messageEn || "";
+
+  if (!msgAr && !msgEn && typeof message === "string") {
+    const parsed = resolveNotificationParts({ ...meta, message });
+    msgAr = parsed.ar;
+    msgEn = parsed.en;
+  }
+
+  const rawMessageText =
+    message && typeof message === "object"
+      ? biText(mode, msgAr, msgEn)
+      : msgAr || msgEn
+      ? biText(mode, msgAr, msgEn)
+      : String(message || "");
+  const safeMessage = rawMessageText.trim().slice(0, 1000);
   if (!rawCrewId || !safeMessage) return null;
 
   const safeFlightNo = String(meta.flightNo || "").trim().slice(0, 32);
@@ -121,6 +378,16 @@ export async function sendNotification(crewId, message, meta = {}) {
     .toLowerCase()
     .slice(0, 128);
   const nowIso = new Date().toISOString();
+  const resolvedDept = resolveNotificationDepartment({
+    department: meta.department,
+    category: meta.category,
+    type: safeType,
+    action: meta.action,
+    flightNo: safeFlightNo,
+    message: safeMessage,
+    messageAr: msgAr,
+    messageEn: msgEn,
+  });
 
   // 1. Instant local write so same-browser tabs/views update in 0ms
   const localItem = {
@@ -139,7 +406,10 @@ export async function sendNotification(crewId, message, meta = {}) {
     acft: String(meta.acft || "").trim(),
     position: String(meta.position || "").trim(),
     type: safeType,
+    department: resolvedDept,
     message: safeMessage,
+    messageAr: msgAr,
+    messageEn: msgEn,
     read: false,
     createdAtIso: nowIso,
     fromFirestore: false,
@@ -165,7 +435,10 @@ export async function sendNotification(crewId, message, meta = {}) {
       acft: localItem.acft,
       position: localItem.position,
       type: safeType,
+      department: resolvedDept,
       message: safeMessage,
+      messageAr: msgAr,
+      messageEn: msgEn,
       read: false,
       createdAtIso: nowIso,
     });
@@ -181,7 +454,7 @@ export async function sendNotification(crewId, message, meta = {}) {
     console.warn("Google Sheets notification save warning:", err);
   }
 
-  // 3. Optional secondary mirror to Firestore (strictly non-blocking with timeout)
+  // 3. Optional secondary mirror to Firestore (strictly 9 allowed keys per firestore.rules)
   const currentUser = getVerifiedCloudUser();
   if (currentUser) {
     withTimeout(
@@ -329,9 +602,27 @@ function mergeNotifications(
   fsMatching.forEach((n) => ingest(n, "firestore"));
   localMatching.forEach((n) => ingest(n, "local"));
 
-  return Array.from(byKey.values()).sort(
-    (a, b) => (b.sortTime || 0) - (a.sortTime || 0)
-  );
+  const mode = getSystemLangMode();
+  return Array.from(byKey.values())
+    .map((item) => {
+      const parts = resolveNotificationParts(item);
+      const department = resolveNotificationDepartment({
+        ...item,
+        messageAr: parts.ar,
+        messageEn: parts.en,
+      });
+      return {
+        ...item,
+        department,
+        messageAr: parts.ar,
+        messageEn: parts.en,
+        message: formatNotificationText({ ...item, messageAr: parts.ar, messageEn: parts.en }, mode),
+      };
+    })
+    .filter((item) =>
+      userMeta?.user ? canReceiveDepartmentNotification(userMeta.user, item) : true
+    )
+    .sort((a, b) => (b.sortTime || 0) - (a.sortTime || 0));
 }
 
 export function subscribeToNotifications(crewId, callback, userMeta = {}) {
@@ -399,7 +690,12 @@ export function subscribeToNotifications(crewId, callback, userMeta = {}) {
   }, 4000);
 
   const onWakeOrFocus = () => {
-    if (!hasPendingSheetMutations()) pullFromGoogleSheets();
+    const now = Date.now();
+    if (now - lastPollTime < 8000) return;
+    if (!hasPendingSheetMutations()) {
+      lastPollTime = now;
+      pullFromGoogleSheets();
+    }
   };
 
   const onLocalUpdate = () => {
@@ -425,11 +721,16 @@ export function subscribeToNotifications(crewId, callback, userMeta = {}) {
     const isBootstrappedAdmin = userEmail === BOOTSTRAPPED_ADMIN_EMAIL;
 
     const q = isBootstrappedAdmin
-      ? query(collection(db, "notifications"), where("crewId", "==", safeCrewId))
+      ? query(
+          collection(db, "notifications"),
+          where("crewId", "==", safeCrewId),
+          limit(100)
+        )
       : query(
           collection(db, "notifications"),
           where("crewId", "==", safeCrewId),
-          where("recipientEmail", "==", userEmail)
+          where("recipientEmail", "==", userEmail),
+          limit(100)
         );
 
     unsubscribeFirestore = onSnapshot(
@@ -451,8 +752,14 @@ export function subscribeToNotifications(crewId, callback, userMeta = {}) {
         });
         emit();
       },
-      () => {
-        // Silently rely on Google Sheets + local mirror
+      (err) => {
+        if (!isFirestoreOfflineError(err)) {
+          try {
+            handleFirestoreError(err, OperationType.LIST, "notifications");
+          } catch {
+            // Logged via handleFirestoreError; keep Google Sheets + local mirror seamlessly
+          }
+        }
       }
     );
   }

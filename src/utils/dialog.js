@@ -69,13 +69,13 @@ export function printHTMLContent(fullHtml, docTitle = "Flight Operations Documen
   if (typeof document === "undefined") return;
   const iframe = document.createElement("iframe");
   iframe.style.cssText =
-    "position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none;";
+    "position:fixed;left:-12000px;top:0;width:210mm;height:297mm;border:0;opacity:1;visibility:visible;background:#ffffff;pointer-events:none;";
   document.body.appendChild(iframe);
 
   const win = iframe.contentWindow;
   const doc = iframe.contentDocument || win?.document;
   if (!doc || !win) {
-    document.body.removeChild(iframe);
+    if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
     return;
   }
 
@@ -84,18 +84,53 @@ export function printHTMLContent(fullHtml, docTitle = "Flight Operations Documen
   doc.close();
   doc.title = docTitle;
 
-  const triggerPrint = () => {
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    setTimeout(() => {
+      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    }, 800);
+  };
+
+  win.addEventListener("afterprint", cleanup, { once: true });
+
+  const triggerPrint = async () => {
     try {
+      if (doc.fonts?.ready) {
+        await Promise.race([
+          doc.fonts.ready,
+          new Promise((r) => setTimeout(r, 1500)),
+        ]);
+      }
+      const imgs = Array.from(doc.images || []).filter((img) => img.src);
+      if (imgs.length > 0) {
+        await Promise.race([
+          Promise.all(
+            imgs.map(
+              (img) =>
+                new Promise((resolve) => {
+                  if (img.complete) return resolve();
+                  img.addEventListener("load", resolve, { once: true });
+                  img.addEventListener("error", resolve, { once: true });
+                })
+            )
+          ),
+          new Promise((r) => setTimeout(r, 2500)),
+        ]);
+      }
+      await new Promise((r) =>
+        win.requestAnimationFrame(() => win.requestAnimationFrame(r))
+      );
       win.focus();
       win.print();
     } catch (err) {
       console.error("Print error:", err);
+      cleanup();
     } finally {
-      setTimeout(() => {
-        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-      }, 3000);
+      setTimeout(cleanup, 60000);
     }
   };
 
-  setTimeout(triggerPrint, 650);
+  setTimeout(triggerPrint, 250);
 }

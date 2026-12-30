@@ -1,7 +1,11 @@
 import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { db, getVerifiedCloudUser } from '../contexts/FirebaseProvider';
 import { API_URL, appConfigAPI } from '../api';
-import { handleFirestoreError, OperationType } from './firebaseUtils';
+import {
+  handleFirestoreError,
+  isFirestoreOfflineError,
+  OperationType,
+} from './firebaseUtils';
 
 const LOCAL_WA_CONFIG_KEY = 'aeroops.whatsapp.config';
 const ALLOWED_PROVIDERS = ['cloud_api', 'apps_script', 'wa_link'];
@@ -87,7 +91,11 @@ export async function getWhatsAppSettings() {
     // Fall back to local / Firestore seamlessly
   }
 
-  // 2. Optional Secondary Source: Firestore (if verified Google admin)
+  // 2. Optional Secondary Source: Firestore (if verified Google admin & online)
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ...localCfg, cloudSynced: false };
+  }
+
   const currentUser = getVerifiedCloudUser();
   if (!currentUser) {
     return { ...localCfg, cloudSynced: false };
@@ -100,7 +108,7 @@ export async function getWhatsAppSettings() {
 
   try {
     const docRef = doc(db, 'settings', 'whatsapp');
-    const docSnap = await withTimeout(getDoc(docRef), 2500);
+    const docSnap = await withTimeout(getDoc(docRef), 4500);
     if (docSnap.exists()) {
       const merged = sanitizeWhatsAppConfig(docSnap.data());
       writeLocalWhatsAppConfig(merged);
@@ -109,7 +117,7 @@ export async function getWhatsAppSettings() {
     }
     return { ...localCfg, cloudSynced: true };
   } catch (error) {
-    if (error?.message !== 'Cloud timeout') {
+    if (!isFirestoreOfflineError(error)) {
       try {
         handleFirestoreError(error, OperationType.GET, 'settings/whatsapp');
       } catch {}
@@ -130,8 +138,9 @@ export async function saveWhatsAppSettings(rawSettings) {
     console.warn('Google Sheets WhatsApp settings sync warning:', err);
   }
 
-  // Non-blocking Firestore mirror when verified admin is connected
-  const currentUser = getVerifiedCloudUser();
+  // Non-blocking Firestore mirror when verified admin is connected and online
+  const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+  const currentUser = isOnline ? getVerifiedCloudUser() : null;
   if (currentUser) {
     isCurrentUserCloudAdmin(currentUser)
       .then(async (canAccess) => {

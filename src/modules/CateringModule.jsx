@@ -1991,6 +1991,7 @@ export function CateringModule({
                               openPreviewModal({
                                 title: att.name || "Attachment",
                                 blobUrl: att.url,
+                                fileName: att.name || "",
                               })
                             }
                             className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border transition hover:opacity-80"
@@ -2649,7 +2650,7 @@ export function CateringModule({
                 <button
                   type="button"
                   onClick={() =>
-                    openPreviewModal({ title: "Attachment", blobUrl: att.url })
+                    openPreviewModal({ title: att.name || "Attachment", blobUrl: att.url, fileName: att.name || "" })
                   }
                   className="text-sky-500 font-bold px-1"
                 >

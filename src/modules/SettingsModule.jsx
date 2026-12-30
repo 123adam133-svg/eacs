@@ -4,6 +4,9 @@
  * ═══════════════════════════════════════════════════════════ */
 import { showToast, confirmAction } from "../utils/dialog";
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { GroundServicesSettingsTab } from "./GroundServicesSettingsTab";
+import { MessagesSettingsTab } from "./MessagesSettingsTab";
+import { ReportsSettingsTab } from "./ReportsSettingsTab";
 import {
   Camera,
   Upload,
@@ -36,6 +39,7 @@ import {
   Sparkles,
   Image as ImageIcon,
   Mail,
+  Flag,
   ListChecks,
   Palette,
   Globe,
@@ -67,6 +71,8 @@ import {
   ChevronDown,
   ArrowUp,
   ArrowDown,
+  ArrowLeft,
+  ArrowRight,
   MoreHorizontal,
   BookOpen,
   Phone,
@@ -83,8 +89,31 @@ import {
   AlertTriangle,
   Siren,
   Radio,
+  Crown,
+  Maximize2,
+  Minimize2,
+  LayoutGrid,
+  UserCog,
+  Building2,
+  Scale,
+  Database,
+  ClipboardCheck,
 } from "lucide-react";
-import { generateSystemGuidePdf } from "../utils/systemGuidePdf";
+import {
+  generateSystemGuidePdf,
+  SYSTEM_GUIDE_VERSION,
+  SYSTEM_GUIDE_UPDATED_AT,
+} from "../utils/systemGuidePdf";
+import {
+  generateRiskAssessmentPdf,
+  exportRiskAssessmentCsv,
+} from "../utils/riskAssessmentPdf";
+import { getAllPermissionKeys } from "../config/permissions";
+import {
+  LANG_MODE_OPTIONS,
+  normalizeLangMode,
+  biText,
+} from "../utils/langMode";
 
 const CUSTOM_MENU_ICON_OPTIONS = [
   { id: "Layers", label: "طبقات / Layers" },
@@ -103,6 +132,7 @@ const CUSTOM_MENU_ICON_OPTIONS = [
   { id: "Activity", label: "نشاط / Activity" },
   { id: "FileText", label: "ملفات / Documents" },
   { id: "Plane", label: "طيران / Aviation" },
+  { id: "Crown", label: "إدارة عليا / Executive" },
 ];
 
 const MENU_ICON_COMPONENTS = {
@@ -122,6 +152,7 @@ const MENU_ICON_COMPONENTS = {
   Activity,
   FileText,
   Plane,
+  Crown,
   MoreHorizontal,
 };
 
@@ -134,7 +165,7 @@ import { Field } from "../components/ui/Field";
 import { Input } from "../components/ui/Input";
 import { Select } from "../components/ui/Select";
 import { settingsAPI, uploadFile, toDisplayImageUrl } from "../api";
-import { can as checkPerm } from "../config/permissions";
+import { can as checkPerm, NOTIFICATION_DEPARTMENTS } from "../config/permissions";
 import { SOUND_TYPES, testSound } from "../utils/sounds";
 import { useSounds } from "../hooks/useSounds";
 import {
@@ -160,6 +191,8 @@ import { AuditLogModule } from "./AuditLogModule";
 import { WhatsAppModule } from "./WhatsAppModule";
 import { EmailModule } from "./EmailModule";
 import { PositionsSettingsTab } from "./PositionsSettingsTab";
+import { DepartmentsSettingsTab } from "./DepartmentsSettingsTab";
+import { UnitsSettingsTab } from "./UnitsSettingsTab";
 import { PermissionsModule } from "./PermissionsModule";
 import { WhatsAppSettingsTab } from "./WhatsAppSettingsTab";
 import { FlightSettingsTab } from "./FlightSettingsTab";
@@ -197,61 +230,86 @@ import {
   DEFAULT_FLIGHT_CONTEXT_MENU_ITEMS,
   getFlightContextMenuConfig,
   saveFlightContextMenuConfig,
+  getPermitPopupDisplayConfig,
   FLIGHT_CONTEXT_MENU_EVENT,
 } from "../utils/flightContextMenuConfig";
 import {
   listOperationalFormsSync,
   fetchOperationalForms,
   saveOperationalForm,
+  JOURNEY_LOG_FORM_ID,
+  setJourneyLogFormEnabledInSettings,
+  PERMIT_RQST_FORM_ID,
+  setPermitRqstFormEnabledInSettings,
+  getCustomSpareAircraftList,
+  addCustomSpareAircraft,
+  removeCustomSpareAircraft,
+  getSpareAircraftCatalog,
 } from "../utils/operationalFormsService";
-import { SmartDocumentScannerModal } from "../components/SmartDocumentScannerModal";
+import { FormsModule } from "./FormsModule";
+import { SettingsFleetManager } from "../components/SettingsFleetManager";
+import { SettingsCrewManager } from "../components/SettingsCrewManager";
+import { AiSystemArchitectTab } from "../components/AiSystemArchitectTab";
+import { PopupMenuCustomizerPanel } from "../components/PopupMenuCustomizerModal";
+import { FtlSettingsTab } from "../components/FtlSettingsTab";
+import { LeaseTemplatesSettingsTab } from "../components/LeaseTemplatesSettingsTab";
+import { DataManagementTab } from "../components/DataManagementTab";
 
-/* ═══ Settings Categories & Grouping ═══ */
+/* ═══ Settings Categories & Grouping (6 PC Control-Panel Main Icons) ═══ */
 export const SETTINGS_CATEGORIES = [
   {
     id: "system",
-    label_ar: "النظام والمظهر واللوحات",
-    label_en: "System, Themes & Boards",
-    desc_ar: "بيانات الشركة، الشعار والختم، الثيمات الموحدة، تخصيص وتسمية اللوحات، والأصوات",
-    desc_en: "Company identity, unified themes, dashboards builder & naming, and audio alerts",
+    label_ar: "النظام والمظهر واللغة",
+    label_en: "System, Language & Themes",
+    desc_ar: "الهوية، روبوت الذكاء الاصطناعي، اللغة، الثيمات، واللوحات",
+    desc_en: "Identity, AI system architect, language, themes & boards",
     icon: Palette,
-    tabIds: ["general", "appearance", "dashboards", "sounds"],
+    tabIds: ["general", "ai-architect", "appearance", "dashboards", "sounds"],
+  },
+  {
+    id: "fleetMgmt",
+    label_ar: "إدارة الأسطول والعمليات",
+    label_en: "Fleet Master & Operations",
+    desc_ar: "الطائرات، المطارات، أوضاع الرحلات، والمستندات الخاصة (النماذج التشغيلية)",
+    desc_en: "Aircraft, airports, flight statuses, FTL rules & Special Documents",
+    icon: Plane,
+    tabIds: ["fleet-setup", "flight-settings", "lease-templates", "ftl-settings", "airports", "special-docs"],
+  },
+  {
+    id: "crewMgmt",
+    label_ar: "إدارة الأطقم والوظائف",
+    label_en: "Crew Master & Positions",
+    desc_ar: "إضافة وحذف وتعديل الأطقم والملفات والمسميات الجوية",
+    desc_en: "Add/edit/delete crew profiles, licenses & positions",
+    icon: UserCog,
+    tabIds: ["crew-setup", "positions"],
   },
   {
     id: "personnel",
-    label_ar: "الكادر والصلاحيات",
-    label_en: "Personnel & Access",
-    desc_ar: "إدارة المستخدمين، الأدوار، المسميات الوظيفية للطواقم، ومصفوفة الصلاحيات",
-    desc_en: "User accounts, roles, aviation crew positions, and permission matrix",
-    icon: UsersIcon,
-    tabIds: ["users", "roles", "positions", "permissions"],
+    label_ar: "الحسابات والصلاحيات",
+    label_en: "Users, Roles & Access",
+    desc_ar: "المستخدمون، الأقسام، الوحدات التشغيلية، الأدوار، والصلاحيات",
+    desc_en: "User accounts, departments, operational units, roles & ACL matrix",
+    icon: ShieldCheck,
+    tabIds: ["users", "departments", "units", "roles", "permissions"],
   },
   {
     id: "comms",
     label_ar: "الاتصالات والرسائل",
     label_en: "Communications",
-    desc_ar: "خوادم البريد الإلكتروني، إرسال واتساب المباشر، وتهيئة مفاتيح الربط",
-    desc_en: "SMTP/IMAP email, WhatsApp messenger, and API credentials",
+    desc_ar: "البريد الإلكتروني، بوابة واتساب، وإعدادات الربط",
+    desc_en: "SMTP/IMAP email, WhatsApp portal & API settings",
     icon: MessageCircle,
-    tabIds: ["email", "whatsapp", "whatsappSettings"],
+    tabIds: ["messages-settings", "reports-settings", "email", "whatsapp", "whatsappSettings"],
   },
   {
     id: "security",
-    label_ar: "الأمان والرقابة",
+    label_ar: "الأمان والتدقيق",
     label_en: "Security & Audit",
-    desc_ar: "سجل تتبع جلسات الدخول وعناوين IP وسجل التدقيق والامتثال العملياتي",
-    desc_en: "Login tracking, IP sessions, and operational compliance audit log",
+    desc_ar: "سجل جلسات الدخول، سجل النشاطات، تصدير البيانات ومسح النظام",
+    desc_en: "Login history, audit log, data export & primary admin reset",
     icon: Shield,
-    tabIds: ["login-history", "audit-log"],
-  },
-  {
-    id: "operations",
-    label_ar: "العمليات والرحلات",
-    label_en: "Operations & Flights",
-    desc_ar: "أوضاع وحالات الطائرات المخصصة في جدول الرحلات وإدارة وتحديث قاعدة بيانات المطارات",
-    desc_en: "Custom aircraft statuses, flight indicators, and aerodrome airport database",
-    icon: Plane,
-    tabIds: ["flight-settings", "airports"],
+    tabIds: ["login-history", "audit-log", "data-management"],
   },
 ];
 
@@ -270,6 +328,13 @@ const PORTAL_TABS_CUSTOM_CONFIG = [
     label_en: "My Schedule",
     defaultIcon: "Calendar",
     options: ["Calendar", "CalendarDays", "Clock", "List", "Layout"],
+  },
+  {
+    id: "my-roster",
+    label_ar: "جدول الروستر",
+    label_en: "My Roster",
+    defaultIcon: "CalendarDays",
+    options: ["CalendarDays", "Calendar", "Clock", "ListChecks", "Layers"],
   },
   {
     id: "completed-flights",
@@ -336,10 +401,17 @@ const PORTAL_TABS_CUSTOM_CONFIG = [
   },
   {
     id: "journey-log",
-    label_ar: "سجل الرحلة (Journey Log)",
+    label_ar: "سجل الرحلة",
     label_en: "Journey Log (24H)",
     defaultIcon: "ClipboardCheck",
     options: ["ClipboardCheck", "CheckCircle2", "Clock", "FileText", "Activity"],
+  },
+  {
+    id: "top-management",
+    label_ar: "الإدارة العليا والمدير العام",
+    label_en: "Top Management & GM",
+    defaultIcon: "Crown",
+    options: ["Crown", "Building2", "Briefcase", "ShieldCheck", "LayoutDashboard"],
   },
 ];
 
@@ -355,6 +427,17 @@ const TABS = [
     subLabel_en: "Company details, logo, stamp, operator code & time system",
     perm: "settings.general_view",
     keywords: ["general", "company", "logo", "stamp", "operator", "time", "عام", "شعار", "ختم", "مشغل", "وقت", "لغة", "دولة"],
+  },
+  {
+    id: "ai-architect",
+    categoryId: "system",
+    icon: Sparkles,
+    label_en: "AI Assistant",
+    label_ar: "الذكاء الاصطناعي",
+    subLabel_ar: "أوامر الشات لتعديل التصميم والبرمجة وشرح النظام مع رفع الصور و PDF",
+    subLabel_en: "Chat commands to modify design & code, system guide, and image/PDF uploads",
+    perm: "ai.view",
+    keywords: ["ai", "bot", "assistant", "architect", "chat", "code", "design", "css", "theme", "pdf", "ذكاء", "روبوت", "بوت", "تعديل", "برمجة", "تصميم", "شات", "مساعد"],
   },
   {
     id: "appearance",
@@ -381,6 +464,8 @@ const TABS = [
       "quality.manage_dashboards",
       "camo.manage_dashboards",
       "training.manage_dashboards",
+      "sales.manage_dashboards",
+      "top_management.manage_dashboards",
       "users.perms",
     ],
     keywords: ["dashboard", "dashboards", "widgets", "layout", "cards", "boards", "داشبورد", "لوحة", "لوحات", "بطاقات", "تخصيص", "تسمية"],
@@ -397,6 +482,94 @@ const TABS = [
     keywords: ["sounds", "audio", "notifications", "alerts", "push", "volume", "اصوات", "تنبيهات", "اشعارات", "نغمات", "صوت"],
   },
   {
+    id: "fleet-setup",
+    categoryId: "fleetMgmt",
+    icon: PlaneIcon,
+    label_en: "Fleet Master Registry",
+    label_ar: "سجل الأسطول الرئيسي (إضافة/حذف)",
+    subLabel_ar: "إضافة وحذف الطائرات وإدارة المواصفات الفنية والشهادات الرسمية",
+    subLabel_en: "Add, delete & configure aircraft specs, weights, range & certificates",
+    perm: ["settings.fleet_manage", "fleet.create", "fleet.delete", "settings.general_edit"],
+    keywords: ["fleet", "aircraft", "reg", "msn", "mtow", "add aircraft", "delete", "اسطول", "طائرات", "اضافة طائرة", "حذف طائرة"],
+  },
+  {
+    id: "flight-settings",
+    categoryId: "fleetMgmt",
+    icon: Sliders,
+    label_en: "Flight & A/C Statuses",
+    label_ar: "أوضاع الرحلات والطائرات",
+    subLabel_ar: "تخصيص وإضافة أوضاع الطائرات وحالات الرحلات في شريط الرحلات",
+    subLabel_en: "Customize aircraft statuses and flight badges in schedule board",
+    perm: ["settings.flight_statuses_manage", "settings.general_edit"],
+    keywords: ["flight", "status", "aircraft", "a/c", "board", "رحلات", "اوضاع", "طائرة", "حالات"],
+  },
+  {
+    id: "lease-templates",
+    categoryId: "fleetMgmt",
+    icon: Briefcase,
+    label_en: "Leased Flight Models",
+    label_ar: "نماذج الرحلات المؤجرة",
+    subLabel_ar: "تعريف نماذج التأجير (ACMI / Wet / Dry / Charter) للربط في جدول الرحلات وتقاريرها المنفصلة",
+    subLabel_en: "Define lease & charter templates (ACMI / Wet / Dry / Charter) linked from Schedule & Reports",
+    perm: ["settings.flight_statuses_manage", "settings.general_edit"],
+    keywords: ["lease", "leased", "charter", "acmi", "wet", "dry", "template", "تأجير", "مؤجرة", "نماذج", "عقد", "مستأجر"],
+  },
+  {
+    id: "ftl-settings",
+    categoryId: "fleetMgmt",
+    icon: Clock,
+    label_en: "FTL Rules & Limits",
+    label_ar: "إعدادات وحسابات FTL",
+    subLabel_ar: "اختيار معيار EASA أو FAA أو ICAO أو نظام مخصص CUSTOM وتحديد حدود الساعات والراحة",
+    subLabel_en: "Configure EASA, FAA, ICAO or CUSTOM FTL limits, rest, FDP and cumulative caps",
+    perm: ["settings.general_edit", "settings.general_view"],
+    keywords: ["ftl", "easa", "faa", "icao", "custom", "duty", "fdp", "rest", "block", "ساعات", "راحة", "طيارين"],
+  },
+  {
+    id: "airports",
+    categoryId: "fleetMgmt",
+    icon: Compass,
+    label_en: "Airports Database",
+    label_ar: "قاعدة بيانات المطارات",
+    subLabel_ar: "إدارة وتحديث بيانات المطارات والمدارج وإضافة مطارات غير مدرجة",
+    subLabel_en: "Manage aerodromes, runways, elevation & add custom airports",
+    perm: ["settings.airports_manage", "settings.general_edit"],
+    keywords: ["airports", "icao", "iata", "runways", "elevation", "aerodromes", "مطارات", "مدارج", "ايكاو", "احداثيات", "ملاحة"],
+  },
+  {
+    id: "special-docs",
+    categoryId: "fleetMgmt",
+    icon: FileSignature,
+    label_en: "Special Documents",
+    label_ar: "المستندات الخاصة",
+    subLabel_ar: "إدارة وتعديل النماذج التشغيلية، تخصيص الحقول، النشر في الجدول، وقائمة الطائرات البديلة",
+    subLabel_en: "Manage operational forms, field mappings, schedule publishing, and spare aircraft catalog",
+    perm: ["settings.general_view", "forms.view"],
+    keywords: ["special", "documents", "forms", "ppr", "gd", "spare", "المستندات الخاصة", "نماذج", "النماذج", "الطائرات البديلة", "دول"],
+  },
+  {
+    id: "crew-setup",
+    categoryId: "crewMgmt",
+    icon: Users,
+    label_en: "Crew Master Registry",
+    label_ar: "سجل الأطقم الرئيسي (إضافة/حذف)",
+    subLabel_ar: "إضافة وحذف أعضاء الطاقم وإدارة التراخيص والجوازات والطوارئ",
+    subLabel_en: "Add, delete & configure crew profiles, licenses, contracts & emergency info",
+    perm: ["settings.crew_manage", "crew.create", "crew.delete", "settings.general_edit"],
+    keywords: ["crew", "pilot", "captain", "add crew", "delete crew", "license", "اطقم", "طاقم", "اضافة طاقم", "حذف طاقم"],
+  },
+  {
+    id: "positions",
+    categoryId: "crewMgmt",
+    icon: ListChecks,
+    label_en: "Aviation Positions",
+    label_ar: "الوظائف والمسميات",
+    subLabel_ar: "مسميات الطواقم والكادر الجوي والأرضي (CPT, FO, FA...)",
+    subLabel_en: "Cockpit, cabin & ground crew designations and ranks",
+    perm: "settings.positions_view",
+    keywords: ["positions", "captain", "crew", "dispatch", "fa", "fo", "وظائف", "مسميات", "كابتن", "مساعد", "ضيافة", "مهندس"],
+  },
+  {
     id: "users",
     categoryId: "personnel",
     icon: UsersIcon,
@@ -406,6 +579,28 @@ const TABS = [
     subLabel_en: "System user credentials, link to crew & account status",
     perm: "users.view",
     keywords: ["users", "accounts", "passwords", "crew", "مستخدمين", "حسابات", "كلمات المرور", "كادر"],
+  },
+  {
+    id: "departments",
+    categoryId: "personnel",
+    icon: Building2,
+    label_en: "Departments",
+    label_ar: "الأقسام والإدارات",
+    subLabel_ar: "إضافة وتعديل وحذف أقسام الشركة المرتبطة بالمستخدمين",
+    subLabel_en: "Add, edit & delete company departments used in Users",
+    perm: ["users.view", "settings.departments_manage", "settings.general_edit"],
+    keywords: ["departments", "divisions", "units", "sections", "users", "اقسام", "أقسام", "إدارات", "ادارات", "مستخدمين"],
+  },
+  {
+    id: "units",
+    categoryId: "personnel",
+    icon: Layers,
+    label_en: "Operational Units",
+    label_ar: "الوحدات التشغيلية",
+    subLabel_ar: "إدارة الوحدات (الترحيل، الضيافة، الفنية...) وربطها بالمستخدمين ودليل الاتصال",
+    subLabel_en: "Manage units (Dispatch, Cabin, Technical...) linked to Users & Contacts",
+    perm: ["users.view", "settings.units_manage", "settings.general_edit"],
+    keywords: ["units", "dispatch", "cabin", "technical", "contacts", "وحدات", "وحدة", "الترحيل", "الضيافة", "الفنية", "الاتصال"],
   },
   {
     id: "roles",
@@ -419,17 +614,6 @@ const TABS = [
     keywords: ["roles", "groups", "admin", "dispatcher", "ادوار", "مجموعات", "مشرفين"],
   },
   {
-    id: "positions",
-    categoryId: "personnel",
-    icon: ListChecks,
-    label_en: "Aviation Positions",
-    label_ar: "الوظائف والمسميات",
-    subLabel_ar: "مسميات الطواقم والكادر الجوي والأرضي (CPT, FO, FA...)",
-    subLabel_en: "Cockpit, cabin & ground crew designations and ranks",
-    perm: "settings.positions_view",
-    keywords: ["positions", "captain", "crew", "dispatch", "fa", "fo", "وظائف", "مسميات", "كابتن", "مساعد", "ضيافة", "مهندس"],
-  },
-  {
     id: "permissions",
     categoryId: "personnel",
     icon: ShieldCheck,
@@ -439,6 +623,28 @@ const TABS = [
     subLabel_en: "Granular access control and permission toggles per role",
     perm: "users.perms",
     keywords: ["permissions", "matrix", "access", "control", "صلاحيات", "مصفوفة", "تحكم"],
+  },
+  {
+    id: "messages-settings",
+    categoryId: "comms",
+    icon: Mail,
+    label_en: "Internal Messages",
+    label_ar: "الرسائل الداخلية",
+    subLabel_ar: "إظهار/إخفاء أيقونة الرسائل، تغيير مكانها، وتعيين مسؤول الرسائل",
+    subLabel_en: "Show/hide Messages icon, change placement & assign officers",
+    perm: "settings.edit",
+    keywords: ["messages", "inbox", "officer", "رسائل", "الرسائل", "مسؤول", "اخفاء", "مكان"],
+  },
+  {
+    id: "reports-settings",
+    categoryId: "comms",
+    icon: Flag,
+    label_en: "Reports & Incidents",
+    label_ar: "التبليغات والبلاغات",
+    subLabel_ar: "إظهار/إخفاء أيقونة التبليغ، تحويلها بين أيقونة/تبويب/قائمة، وتعيين المسؤولين",
+    subLabel_en: "Show/hide Reports, switch Icon/Tab/Menu & assign officers",
+    perm: "settings.edit",
+    keywords: ["reports", "incident", "report", "safety", "تبليغ", "تبليغات", "بلاغ", "بلاغات", "مسؤول"],
   },
   {
     id: "email",
@@ -496,26 +702,15 @@ const TABS = [
     keywords: ["audit", "log", "compliance", "history", "تدقيق", "نشاطات", "سجل التعديلات"],
   },
   {
-    id: "flight-settings",
-    categoryId: "operations",
-    icon: Plane,
-    label_en: "Flight & A/C Statuses",
-    label_ar: "أوضاع الرحلات والطائرات",
-    subLabel_ar: "تخصيص وإضافة أوضاع الطائرات وحالات الرحلات في شريط الرحلات",
-    subLabel_en: "Customize aircraft statuses and flight badges in schedule board",
-    perm: ["settings.flight_statuses_manage", "settings.general_edit"],
-    keywords: ["flight", "status", "aircraft", "a/c", "board", "رحلات", "اوضاع", "طائرة", "حالات"],
-  },
-  {
-    id: "airports",
-    categoryId: "operations",
-    icon: Compass,
-    label_en: "Airports Database",
-    label_ar: "قاعدة بيانات المطارات",
-    subLabel_ar: "إدارة وتحديث بيانات المطارات والمدارج وإضافة مطارات غير مدرجة",
-    subLabel_en: "Manage aerodromes, runways, elevation & add custom airports",
-    perm: ["settings.airports_manage", "settings.general_edit"],
-    keywords: ["airports", "icao", "iata", "runways", "elevation", "aerodromes", "مطارات", "مدارج", "ايكاو", "احداثيات", "ملاحة"],
+    id: "data-management",
+    categoryId: "security",
+    icon: Database,
+    label_en: "Export & Data Wipe",
+    label_ar: "تصدير ومسح البيانات",
+    subLabel_ar: "تصدير كامل أو حسب القسم (JSON/CSV) ومسح النظام للمدير الرئيسي فقط",
+    subLabel_en: "Export all or selected sections (JSON/CSV) & Primary Admin data wipe",
+    perm: ["security.data_export", "security.audit_log", "settings.edit"],
+    keywords: ["export", "backup", "json", "csv", "excel", "wipe", "delete", "reset", "تصدير", "نسخة احتياطية", "مسح", "حذف", "بيانات", "اعادة ضبط"],
   },
 ];
 
@@ -536,11 +731,32 @@ const ALL_TABS_CONFIG = [
     perm: "schedule.view",
   },
   {
+    id: "journeyLog",
+    icon: ClipboardCheck,
+    label_en: "Journey Log",
+    label_ar: "جورني لوق",
+    perm: ["portal.journey_log", "schedule.jl_edit", "schedule.edit", "schedule.view"],
+  },
+  {
     id: "ftl",
     icon: Clock,
     label_en: "FTL",
     label_ar: "ساعات الطيران",
     perm: "ftl.view",
+  },
+  {
+    id: "sales",
+    icon: Briefcase,
+    label_en: "Sales & Charter",
+    label_ar: "المبيعات والرحلات العارضة",
+    perm: "sales.view",
+  },
+  {
+    id: "topManagement",
+    icon: Crown,
+    label_en: "Top Management",
+    label_ar: "الإدارة العليا",
+    perm: "top_management.view",
   },
   {
     id: "reports",
@@ -614,9 +830,9 @@ const ALL_TABS_CONFIG = [
   },
   {
     id: "permits",
-    icon: FileSignature,
-    label_en: "Permits & Forms",
-    label_ar: "التصاريح والنماذج",
+    icon: BookOpen,
+    label_en: "Permit Library",
+    label_ar: "مكتبة التصاريح",
     perm: "permits.view",
   },
   {
@@ -625,6 +841,34 @@ const ALL_TABS_CONFIG = [
     label_en: "Catering",
     label_ar: "التموين",
     perm: "catering.view",
+  },
+  {
+    id: "groundServices",
+    icon: Wrench,
+    label_en: "Flight Services",
+    label_ar: "خدمات الطيران",
+    perm: [
+      "portal.ground_services",
+      "portal.ground_services_manage",
+      "portal.ground_services_manager",
+      "reports.view_all",
+      "schedule.edit",
+      "schedule.view",
+    ],
+  },
+  {
+    id: "loadsheet",
+    icon: Scale,
+    label_en: "Flight Plan & Loadsheet",
+    label_ar: "فلايت بلان واللودشيت",
+    perm: "loadsheet.view",
+  },
+  {
+    id: "ai-architect",
+    icon: Sparkles,
+    label_en: "AI Assistant",
+    label_ar: "الذكاء الاصطناعي",
+    perm: "ai.view",
   },
   {
     id: "settings",
@@ -639,7 +883,10 @@ const ALL_TABS_CONFIG = [
 const DEFAULT_TAB_PREFERENCES = {
   dashboard: "primary",
   schedule: "primary",
+  journeyLog: "primary",
   ftl: "primary",
+  sales: "primary",
+  topManagement: "primary",
   reports: "primary",
   documents: "primary",
   quality_dashboard: "more",
@@ -651,7 +898,10 @@ const DEFAULT_TAB_PREFERENCES = {
   camo: "more",
   permits: "more",
   catering: "more",
+  groundServices: "more",
+  loadsheet: "primary",
   manuals: "more",
+  "ai-architect": "primary",
   settings: "more",
 };
 
@@ -676,9 +926,13 @@ export function SettingsModule({
   auditLogs = [],
   setAuditLogs,
   crew = [],
+  setCrew,
   flights = [],
   fleet = [],
+  rawFleet,
+  setFleet,
   camoList = [],
+  setCamoList,
   melList = [],
   leave = [],
   roster = [],
@@ -687,12 +941,55 @@ export function SettingsModule({
   setTab,
   initialSubTab,
   setSyncStatus,
+  onChangeLangMode,
 }) {
   const t = useT();
   const { user } = useAuth();
-  const langCode = document.documentElement.lang || "en";
-  const isAr = langCode === "ar";
+  const langMode = normalizeLangMode(lang);
+  const effectiveLang = langMode === "en" ? "en" : "ar";
+  const lbl = useCallback((ar, en) => biText(langMode, ar, en), [langMode]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const handleChangeSystemLangMode = useCallback(
+    async (nextModeRaw) => {
+      const nextMode = normalizeLangMode(nextModeRaw);
+      if (typeof onChangeLangMode === "function") {
+        await onChangeLangMode(nextMode);
+      } else {
+        setLang?.(nextMode);
+        if (typeof window !== "undefined") {
+          try {
+            window.localStorage.setItem("aeroops.lang", JSON.stringify(nextMode));
+            window.localStorage.setItem("aeroops.groundServices.lang", nextMode);
+            window.localStorage.setItem("aeroops_gs_lang", nextMode);
+          } catch {}
+          document.documentElement.dir = nextMode === "en" ? "ltr" : "rtl";
+          document.documentElement.lang = nextMode === "en" ? "en" : "ar";
+          document.documentElement.dataset.langMode = nextMode;
+          window.__AEROOPS_LANG_MODE = nextMode;
+          window.dispatchEvent(
+            new CustomEvent("aeroops:langModeChanged", { detail: nextMode })
+          );
+        }
+        setSettings?.((prev) => ({ ...(prev || {}), languageMode: nextMode }));
+        try {
+          await settingsAPI.save({ languageMode: nextMode });
+        } catch {}
+      }
+      const opt = LANG_MODE_OPTIONS.find((o) => o.id === nextMode);
+      showToast(
+        nextMode === "ar"
+          ? "✅ تم توحيد لغة المنظومة: العربية فقط"
+          : nextMode === "bi"
+          ? "✅ تم توحيد لغة المنظومة: العربية والإنجليزية معاً"
+          : "✅ System language unified: English Only",
+        "success"
+      );
+      return opt;
+    },
+    [onChangeLangMode, setLang, setSettings]
+  );
 
   const hasSettingPerm = useCallback(
     (perm) =>
@@ -707,6 +1004,11 @@ export function SettingsModule({
     [hasSettingPerm]
   );
 
+  // Icon-grid launcher ("icons") by default unless an explicit sub-tab is requested
+  const [activeView, setActiveView] = useState(() =>
+    initialSubTab && TABS.some((tb) => tb.id === initialSubTab) ? "detail" : "icons"
+  );
+
   const [activeTab, setActiveTab] = useState(() => {
     if (initialSubTab && TABS.some((tb) => tb.id === initialSubTab)) {
       return initialSubTab;
@@ -714,7 +1016,6 @@ export function SettingsModule({
     return "general";
   });
 
-  // Determine which category the current activeTab belongs to
   const currentTabObj = visibleTabs.find((tab) => tab.id === activeTab) || visibleTabs[0];
   const [selectedCategory, setSelectedCategory] = useState(
     () => currentTabObj?.categoryId || "system"
@@ -727,6 +1028,7 @@ export function SettingsModule({
       if (tabObj?.categoryId) {
         setSelectedCategory(tabObj.categoryId);
       }
+      setActiveView("detail");
     }
   }, [initialSubTab, visibleTabs]);
 
@@ -736,30 +1038,31 @@ export function SettingsModule({
     }
   }, [user, visibleTabs, activeTab]);
 
-  // Keep selectedCategory synced with activeTab
   useEffect(() => {
-    const tabObj = visibleTabs.find((t) => t.id === activeTab);
+    const tabObj = visibleTabs.find((tb) => tb.id === activeTab);
     if (tabObj?.categoryId && tabObj.categoryId !== selectedCategory) {
       setSelectedCategory(tabObj.categoryId);
     }
-  }, [activeTab]);
+  }, [activeTab, visibleTabs]);
 
-  // Accessible categories with visible tabs
-  const accessibleCategories = SETTINGS_CATEGORIES.map((cat) => {
-    const tabsInCat = visibleTabs.filter((t) => cat.tabIds.includes(t.id));
-    return {
-      ...cat,
-      tabs: tabsInCat,
-      count: tabsInCat.length,
-    };
-  }).filter((cat) => cat.count > 0);
-
-  // Tabs for the currently selected category
-  const currentCategoryTabs = visibleTabs.filter(
-    (t) => t.categoryId === selectedCategory
+  const accessibleCategories = useMemo(
+    () =>
+      SETTINGS_CATEGORIES.map((cat) => {
+        const tabsInCat = visibleTabs.filter((tb) => cat.tabIds.includes(tb.id));
+        return {
+          ...cat,
+          tabs: tabsInCat,
+          count: tabsInCat.length,
+        };
+      }).filter((cat) => cat.count > 0),
+    [visibleTabs]
   );
 
-  // Search filter across all visible tabs
+  const currentCategoryTabs = useMemo(
+    () => visibleTabs.filter((tb) => tb.categoryId === selectedCategory),
+    [visibleTabs, selectedCategory]
+  );
+
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
@@ -781,176 +1084,316 @@ export function SettingsModule({
     settings?.globalTheme || settings?.portalTheme || DEFAULT_GLOBAL_THEME;
   const activeThemeObj = getGlobalTheme(activeThemeId);
 
-  const handleCategorySelect = (catId) => {
+  const handleOpenCategory = (catId) => {
     setSelectedCategory(catId);
     setSearchQuery("");
-    const tabsInCat = visibleTabs.filter((t) => t.categoryId === catId);
-    if (tabsInCat.length > 0 && !tabsInCat.some((t) => t.id === activeTab)) {
+    const tabsInCat = visibleTabs.filter((tb) => tb.categoryId === catId);
+    if (tabsInCat.length > 0 && !tabsInCat.some((tb) => tb.id === activeTab)) {
       setActiveTab(tabsInCat[0].id);
     }
+    setActiveView("detail");
   };
 
   const handleSelectTab = (tabId) => {
     setActiveTab(tabId);
     setSearchQuery("");
-    const tabObj = visibleTabs.find((t) => t.id === tabId);
+    const tabObj = visibleTabs.find((tb) => tb.id === tabId);
     if (tabObj?.categoryId) {
       setSelectedCategory(tabObj.categoryId);
     }
+    setActiveView("detail");
   };
 
   const currentCategoryObj =
     SETTINGS_CATEGORIES.find((c) => c.id === selectedCategory) ||
     SETTINGS_CATEGORIES[0];
 
-  return (
-    <div className="space-y-2.5 fade-in">
-      {/* ═══ Compact Header Banner ═══ */}
-      <div
-        className="rounded-xl px-3.5 py-2 text-white shadow-xs"
-        style={{ background: "var(--brand-gradient)" }}
-      >
-        <div className="flex items-center justify-between gap-3">
-          {/* Title & Info */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-7 h-7 bg-white/20 rounded-lg flex items-center justify-center backdrop-blur-xs shrink-0">
-              <SettingsIcon className="w-4 h-4 text-white" />
-            </div>
-            <div className="min-w-0 flex items-center gap-2">
-              <h2 className="text-sm font-bold truncate">
-                {t.settingsTitle || (isAr ? "إعدادات المنظومة" : "System Settings")}
-              </h2>
-              {/* Active Theme Quick Badge */}
-              <button
-                type="button"
-                onClick={() => handleSelectTab("appearance")}
-                className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white/20 hover:bg-white/30 backdrop-blur-xs transition cursor-pointer"
-                title={isAr ? "انقر لتغيير نمط وثيم المنظومة" : "Click to change theme"}
-              >
-                <span
-                  className="w-2 h-2 rounded-full border border-white/60"
-                  style={{ backgroundColor: activeThemeObj.preview || "var(--brand-primary)" }}
-                />
-                <span className="truncate">
-                  {isAr ? activeThemeObj.nameAr : activeThemeObj.name}
-                </span>
-              </button>
-            </div>
-          </div>
+  const CATEGORY_ACCENTS = {
+    system: "text-indigo-600 dark:text-indigo-400 bg-indigo-500/10 border-indigo-500/30",
+    fleetMgmt: "text-sky-600 dark:text-sky-400 bg-sky-500/10 border-sky-500/30",
+    crewMgmt: "text-teal-600 dark:text-teal-400 bg-teal-500/10 border-teal-500/30",
+    personnel: "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
+    comms: "text-cyan-600 dark:text-cyan-400 bg-cyan-500/10 border-cyan-500/30",
+    security: "text-rose-600 dark:text-rose-400 bg-rose-500/10 border-rose-500/30",
+  };
 
-          {/* Compact Quick Search Input + PDF System Guide */}
-          <div className="flex items-center gap-2 shrink-0">
+  return (
+    <div
+      className={
+        isFullscreen
+          ? "fixed inset-0 z-[75] flex flex-col overflow-hidden p-2 sm:p-3 gap-2.5 fade-in"
+          : "w-full h-full flex flex-col gap-2.5 p-1.5 sm:p-2 fade-in"
+      }
+      style={isFullscreen ? { backgroundColor: "var(--bg-app)" } : undefined}
+    >
+      {/* ═══ Executive Settings Command Header ═══ */}
+      <div
+        className="rounded-xl px-3 py-2 shrink-0 flex flex-wrap items-center justify-between gap-2"
+        style={{
+          backgroundColor: "var(--bg-card)",
+          border: "1px solid var(--border-default)",
+          boxShadow: "var(--shadow-sm)",
+        }}
+      >
+        {/* Title & Breadcrumb */}
+        <div className="flex items-center gap-2.5 min-w-0">
+          {activeView === "detail" && (
             <button
               type="button"
-              onClick={() => generateSystemGuidePdf({ settings, lang, mode: "download" })}
-              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-white/15 hover:bg-white/25 border border-white/30 text-white transition cursor-pointer"
-              title={isAr ? "تحميل دليل ومزايا النظام الكامل (PDF)" : "Download Full System Guide & Features (PDF)"}
+              onClick={() => {
+                setActiveView("icons");
+                setSearchQuery("");
+              }}
+              className="h-8 px-2.5 rounded-lg border flex items-center gap-1.5 text-xs font-bold shrink-0 transition hover:border-sky-500/60 cursor-pointer"
+              style={{
+                backgroundColor: "var(--bg-app)",
+                borderColor: "var(--border-default)",
+                color: "var(--text-primary)",
+              }}
+              title={lbl("العودة إلى الأيقونات", "Back to Icons")}
             >
-              <FileDown className="w-3.5 h-3.5" />
-              <span>{isAr ? "دليل النظام PDF" : "System Guide PDF"}</span>
+              {langMode === "en" ? (
+                <ArrowLeft className="w-3.5 h-3.5" />
+              ) : (
+                <ArrowRight className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">{lbl("الأيقونات", "Icons")}</span>
             </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveView((v) => (v === "icons" ? "detail" : "icons"));
+              setSearchQuery("");
+            }}
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0 transition hover:opacity-90 cursor-pointer"
+            style={{ background: "var(--brand-gradient)" }}
+            title={lbl("تبديل عرض الأيقونات", "Toggle Icons / Workspace")}
+          >
+            <SettingsIcon className="w-4 h-4" />
+          </button>
 
-            <div className="relative w-44 sm:w-60 shrink-0">
-              <Search className="w-3.5 h-3.5 text-white/70 absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={
-                  isAr
-                    ? "بحث سريع..."
-                    : "Quick search..."
-                }
-                className="w-full bg-white/15 border border-white/30 rounded-lg py-1 ps-8 pe-6 text-xs text-white placeholder-white/65 focus:outline-none focus:ring-1 focus:ring-white/50 transition"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery("")}
-                  className="absolute end-2 top-1/2 -translate-y-1/2 text-white/70 hover:text-white"
-                  title={isAr ? "مسح البحث" : "Clear search"}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+          <div className="min-w-0">
+            <div
+              className="flex items-center gap-1.5 text-xs sm:text-sm font-extrabold truncate"
+              style={{ color: "var(--text-primary)" }}
+            >
+              <span>{lbl("لوحة الإعدادات", "Settings")}</span>
+              {activeView === "detail" && currentCategoryObj && (
+                <>
+                  <span className="opacity-35">/</span>
+                  <span className="truncate font-bold" style={{ color: "var(--text-muted)" }}>
+                    {lbl(currentCategoryObj.label_ar, currentCategoryObj.label_en)}
+                  </span>
+                </>
+              )}
+              {activeView === "detail" && currentTabObj && (
+                <>
+                  <span className="opacity-35">/</span>
+                  <span className="truncate" style={{ color: "var(--brand-primary)" }}>
+                    {lbl(currentTabObj.label_ar, currentTabObj.label_en)}
+                  </span>
+                </>
               )}
             </div>
+            {activeView === "detail" && currentTabObj && (
+              <div className="text-[11px] truncate hidden sm:block" style={{ color: "var(--text-muted)" }}>
+                {lbl(currentTabObj.subLabel_ar, currentTabObj.subLabel_en)}
+              </div>
+            )}
           </div>
+        </div>
+
+        {/* Right Controls: Search + Language + Overview Grid + PDF + AI + Fullscreen */}
+        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+          <div className="relative w-36 sm:w-48 shrink-0">
+            <Search
+              className="w-3.5 h-3.5 absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              style={{ color: "var(--text-muted)" }}
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={lbl("بحث في الإعدادات...", "Search settings...")}
+              className="w-full h-7 rounded-lg ps-8 pe-6 text-[11px] focus:outline-none transition"
+              style={{
+                backgroundColor: "var(--bg-app)",
+                border: "1px solid var(--border-default)",
+                color: "var(--text-primary)",
+              }}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="absolute end-1.5 top-1/2 -translate-y-1/2 opacity-60 hover:opacity-100 cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+                aria-label="Clear"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div
+            className="inline-flex items-center rounded-lg p-0.5 shrink-0"
+            style={{
+              backgroundColor: "var(--bg-app)",
+              border: "1px solid var(--border-default)",
+            }}
+            title={lbl("لغة المنظومة", "System Language")}
+          >
+            <Globe className="w-3 h-3 mx-1 shrink-0" style={{ color: "var(--text-muted)" }} />
+            {LANG_MODE_OPTIONS.map((opt) => {
+              const isLangActive = langMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => handleChangeSystemLangMode(opt.id)}
+                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold transition whitespace-nowrap shrink-0 cursor-pointer ${
+                    isLangActive ? "text-white shadow-2xs" : "hover:opacity-80"
+                  }`}
+                  style={
+                    isLangActive
+                      ? { backgroundColor: "var(--brand-primary)" }
+                      : { color: "var(--text-muted)" }
+                  }
+                >
+                  {opt.id === "ar" ? "AR" : opt.id === "bi" ? "AR/EN" : "EN"}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setActiveView((v) => (v === "icons" ? "detail" : "icons"))}
+            className="h-7 px-2 rounded-lg text-[11px] font-bold flex items-center gap-1 transition cursor-pointer shrink-0 border whitespace-nowrap"
+            style={
+              activeView === "icons"
+                ? {
+                    backgroundColor: "var(--brand-primary)",
+                    borderColor: "var(--brand-primary)",
+                    color: "#ffffff",
+                  }
+                : {
+                    backgroundColor: "var(--bg-app)",
+                    borderColor: "var(--border-default)",
+                    color: "var(--text-primary)",
+                  }
+            }
+            title={lbl("عرض الأيقونات", "Icons Grid View")}
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">{lbl("الأيقونات", "Icons")}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => generateSystemGuidePdf({ settings, lang: langMode, mode: "download" })}
+            className="w-7 h-7 rounded-lg border flex items-center justify-center transition cursor-pointer shrink-0 hover:opacity-85"
+            style={{
+              backgroundColor: "var(--bg-app)",
+              borderColor: "var(--border-default)",
+              color: "var(--text-primary)",
+            }}
+            title={lbl("تحميل دليل النظام (PDF)", "Download System Guide (PDF)")}
+          >
+            <FileDown className="w-3.5 h-3.5" />
+          </button>
+
+          {checkPerm(user, "ai.view") && (
+            <button
+              type="button"
+              onClick={() => handleSelectTab("ai-architect")}
+              className="w-7 h-7 rounded-lg border flex items-center justify-center transition cursor-pointer shrink-0"
+              style={
+                activeTab === "ai-architect" && activeView === "detail"
+                  ? {
+                      backgroundColor: "var(--brand-primary)",
+                      borderColor: "var(--brand-primary)",
+                      color: "#ffffff",
+                    }
+                  : {
+                      backgroundColor: "var(--bg-app)",
+                      borderColor: "var(--border-default)",
+                      color: "#f59e0b",
+                    }
+              }
+              title={lbl("الذكاء الاصطناعي للمنظومة", "AeroOps AI Assistant")}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setIsFullscreen((v) => !v)}
+            className="w-7 h-7 rounded-lg border flex items-center justify-center transition cursor-pointer shrink-0"
+            style={
+              isFullscreen
+                ? {
+                    backgroundColor: "var(--brand-primary)",
+                    borderColor: "var(--brand-primary)",
+                    color: "#ffffff",
+                  }
+                : {
+                    backgroundColor: "var(--bg-app)",
+                    borderColor: "var(--border-default)",
+                    color: "var(--text-primary)",
+                  }
+            }
+            title={isFullscreen ? lbl("إنهاء ملء الشاشة", "Exit Fullscreen") : lbl("ملء الشاشة", "Fullscreen")}
+          >
+            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+          </button>
         </div>
       </div>
 
-      {/* ═══ Search Results View (When Query Active) ═══ */}
-      {searchQuery.trim() ? (
+      {/* ═══ Quick Search Results Strip ═══ */}
+      {searchQuery.trim() && (
         <div
-          className="rounded-xl p-3 space-y-2"
+          className="rounded-xl p-2 shrink-0"
           style={{
             backgroundColor: "var(--bg-card)",
             border: "1px solid var(--border-default)",
-            boxShadow: "var(--shadow-sm)",
           }}
         >
-          <div className="flex items-center justify-between">
-            <div className="text-xs font-bold text-muted-foreground flex items-center gap-1.5">
-              <Search className="w-3.5 h-3.5" />
-              <span>
-                {isAr ? "نتائج البحث عن:" : "Search results for:"}{" "}
-                <strong className="text-foreground">"{searchQuery.trim()}"</strong> (
-                {searchResults.length})
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSearchQuery("")}
-              className="text-xs font-semibold text-rose-500 hover:underline"
-            >
-              {isAr ? "إلغاء البحث" : "Cancel search"}
-            </button>
-          </div>
-
           {searchResults.length === 0 ? (
-            <div className="text-center py-4 text-xs text-muted-foreground">
-              {isAr
-                ? "لم يتم العثور على إعداد مطابق."
-                : "No matching setting found."}
+            <div className="flex items-center justify-center gap-2 py-2 text-xs" style={{ color: "var(--text-muted)" }}>
+              <Search className="w-4 h-4 opacity-60" />
+              <span>{lbl("لا توجد مهام مطابقة للبحث", "No matching settings tasks")}</span>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
               {searchResults.map((tab) => {
                 const Icon = tab.icon;
-                const catObj = SETTINGS_CATEGORIES.find((c) => c.id === tab.categoryId);
-                const isCurrent = activeTab === tab.id;
+                const accent = CATEGORY_ACCENTS[tab.categoryId] || CATEGORY_ACCENTS.system;
+                const titleTxt = lbl(tab.label_ar, tab.label_en);
+                const descTxt = lbl(tab.subLabel_ar, tab.subLabel_en);
                 return (
                   <button
                     key={tab.id}
                     type="button"
                     onClick={() => handleSelectTab(tab.id)}
-                    className="p-2 rounded-lg border text-start transition flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                    className="rounded-lg border p-2 flex items-center gap-2.5 text-start transition hover:border-sky-500/60 cursor-pointer"
                     style={{
-                      borderColor: isCurrent
-                        ? "var(--brand-primary)"
-                        : "var(--border-default)",
-                      backgroundColor: isCurrent
-                        ? "var(--bg-app)"
-                        : "var(--bg-card)",
+                      backgroundColor: "var(--bg-app)",
+                      borderColor: "var(--border-default)",
                     }}
                   >
-                    <div
-                      className="w-7 h-7 rounded-md flex items-center justify-center shrink-0"
-                      style={{
-                        backgroundColor: isCurrent
-                          ? "var(--brand-primary)"
-                          : "var(--bg-app)",
-                        color: isCurrent ? "#ffffff" : "var(--brand-primary)",
-                      }}
-                    >
+                    <div className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${accent}`}>
                       <Icon className="w-4 h-4" />
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="font-bold text-xs truncate" style={{ color: "var(--text-primary)" }}>
-                        {isAr ? tab.label_ar : tab.label_en}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold truncate" style={{ color: "var(--text-primary)" }}>
+                        {titleTxt}
                       </div>
-                      <p className="text-[10px] truncate opacity-70" style={{ color: "var(--text-muted)" }}>
-                        {isAr ? tab.subLabel_ar : tab.subLabel_en}
-                      </p>
+                      <div className="text-[10.5px] truncate" style={{ color: "var(--text-muted)" }}>
+                        {descTxt}
+                      </div>
                     </div>
                   </button>
                 );
@@ -958,196 +1401,400 @@ export function SettingsModule({
             </div>
           )}
         </div>
-      ) : (
-        /* ═══ Compact Categorized Navigation Strip ═══ */
-        <div
-          className="rounded-xl p-1.5 space-y-1.5"
-          style={{
-            backgroundColor: "var(--bg-card)",
-            border: "1px solid var(--border-default)",
-            boxShadow: "var(--shadow-sm)",
-          }}
-        >
-          {/* Category Pills (Category Switcher) */}
-          <div className="flex items-center gap-1 overflow-x-auto pb-1 border-b border-slate-200/80 dark:border-slate-800/80">
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════
+       * VIEW 1: MODERN ICON-GRID SETTINGS LAUNCHER (DEFAULT)
+       * ═══════════════════════════════════════════════════════════ */}
+      {activeView === "icons" ? (
+        <div className="flex-1 min-h-0 overflow-y-auto px-0.5 pb-4">
+          <div className="space-y-5 max-w-[1400px] mx-auto pt-1">
             {accessibleCategories.map((cat) => {
-              const Icon = cat.icon;
-              const isCatActive = selectedCategory === cat.id;
+              const CatIcon = cat.icon;
+              const accent = CATEGORY_ACCENTS[cat.id] || CATEGORY_ACCENTS.system;
+              const catTitle = lbl(cat.label_ar, cat.label_en);
+              const catDesc = lbl(cat.desc_ar, cat.desc_en);
               return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => handleCategorySelect(cat.id)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer ${
-                    isCatActive
-                      ? "bg-blue-600 text-white shadow-2xs"
-                      : "bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{isAr ? cat.label_ar : cat.label_en}</span>
-                  <span className={`text-[9px] px-1 rounded-full font-mono ${
-                    isCatActive ? "bg-white/20 text-white" : "bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-400"
-                  }`}>
-                    {cat.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                <section key={cat.id} className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${accent}`}>
+                        <CatIcon className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <h3
+                          className="text-xs sm:text-[13px] font-bold truncate"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {catTitle}
+                        </h3>
+                        <p
+                          className="text-[11px] truncate hidden sm:block"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {catDesc}
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className="text-[11px] font-mono tabular-nums shrink-0"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {cat.count}
+                    </span>
+                  </div>
 
-          {/* Sub-Tabs for Active Category */}
-          <div className="flex flex-wrap items-center gap-1">
-            {currentCategoryTabs.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => handleSelectTab(tab.id)}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    isActive
-                      ? "bg-slate-900 text-white dark:bg-sky-500 dark:text-slate-950 shadow-2xs font-extrabold"
-                      : "bg-slate-50 dark:bg-slate-900/60 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/60 dark:border-slate-800"
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{isAr ? tab.label_ar : tab.label_en}</span>
-                </button>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-2.5">
+                    {cat.tabs.map((tb) => {
+                      const TbIcon = tb.icon;
+                      const tbTitle = lbl(tb.label_ar, tb.label_en);
+                      const tbDesc = lbl(tb.subLabel_ar, tb.subLabel_en);
+                      return (
+                        <button
+                          key={tb.id}
+                          type="button"
+                          onClick={() => handleSelectTab(tb.id)}
+                          className="group rounded-2xl border p-4 flex flex-col items-center text-center gap-2.5 transition-all duration-150 hover:-translate-y-0.5 hover:border-sky-500/60 hover:shadow-sm cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--bg-card)",
+                            borderColor: "var(--border-default)",
+                          }}
+                        >
+                          <div
+                            className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105 ${accent}`}
+                          >
+                            <TbIcon className="w-5.5 h-5.5" />
+                          </div>
+                          <div className="min-w-0 w-full space-y-0.5">
+                            <div
+                              className="text-xs font-bold leading-snug line-clamp-1 group-hover:text-sky-600 dark:group-hover:text-sky-400 transition-colors"
+                              style={{ color: "var(--text-primary)" }}
+                            >
+                              {tbTitle}
+                            </div>
+                            <div
+                              className="text-[10.5px] leading-snug line-clamp-2 min-h-[26px]"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {tbDesc}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
               );
             })}
           </div>
         </div>
-      )}
+      ) : (
+        /* ═══════════════════════════════════════════════════════════
+         * VIEW 2: EXECUTIVE SPLIT SETTINGS WORKSPACE
+         * Left Categorized Navigation Sidebar + Full-Width Content
+         * ═══════════════════════════════════════════════════════════ */
+        <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
+          {/* Top Immersive Header Bar with Back to Hub & Category Tabs */}
+          <div
+            className="rounded-xl border p-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-xs"
+            style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-default)" }}
+          >
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setActiveView("icons")}
+                className="px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer hover:opacity-85"
+                style={{
+                  backgroundColor: "var(--bg-app)",
+                  borderColor: "var(--border-default)",
+                  color: "var(--brand-primary)",
+                }}
+              >
+                <span>←</span>
+                <span>{lbl("الرئيسية", "Settings Hub")}</span>
+              </button>
+              <div className="flex items-center gap-2">
+                {currentTabObj && (() => {
+                  const IconComponent = currentTabObj.icon;
+                  return (
+                    <div className="flex items-center gap-2">
+                      <div
+                        className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-white"
+                        style={{ background: "var(--brand-gradient)" }}
+                      >
+                        <IconComponent className="w-3.5 h-3.5" />
+                      </div>
+                      <span className="text-xs font-bold truncate" style={{ color: "var(--text-primary)" }}>
+                        {lbl(currentTabObj.label_ar, currentTabObj.label_en)}
+                      </span>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
 
-      {/* ═══ Section Sub-Header / Breadcrumb Indicator ═══ */}
-      {currentTabObj && (
-        <div className="flex items-center justify-between px-1 text-xs" style={{ color: "var(--text-muted)" }}>
-          <div className="flex items-center gap-1.5 font-medium">
-            <span>{isAr ? currentCategoryObj.label_ar : currentCategoryObj.label_en}</span>
-            <span>/</span>
-            <span className="font-bold text-foreground">
-              {isAr ? currentTabObj.label_ar : currentTabObj.label_en}
-            </span>
-            <span className="hidden sm:inline opacity-70">
-              — {isAr ? currentTabObj.subLabel_ar : currentTabObj.subLabel_en}
-            </span>
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+              {currentCategoryTabs.map((tab) => {
+                const TabIcon = tab.icon;
+                const isAct = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => handleSelectTab(tab.id)}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 border transition cursor-pointer"
+                    style={
+                      isAct
+                        ? {
+                            backgroundColor: "var(--brand-primary)",
+                            color: "white",
+                            borderColor: "transparent",
+                          }
+                        : {
+                            backgroundColor: "var(--bg-app)",
+                            borderColor: "var(--border-default)",
+                            color: "var(--text-primary)",
+                          }
+                    }
+                  >
+                    <TabIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{lbl(tab.label_ar, tab.label_en)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Main Full-Width Immersive Content Area */}
+          <div className="flex-1 min-w-0 min-h-0 overflow-y-auto pb-4">
+            {activeTab === "general" && (
+              <GeneralTab
+                settings={settings}
+                setSettings={setSettings}
+                lang={langMode}
+                setLang={setLang}
+                onChangeSystemLangMode={handleChangeSystemLangMode}
+                user={user}
+                t={t}
+              />
+            )}
+            {activeTab === "ai-architect" && (
+              <div className={isFullscreen ? "h-full min-h-[420px]" : "h-[calc(100vh-11rem)] min-h-[420px]"}>
+                <AiSystemArchitectTab
+                  settings={settings}
+                  setSettings={setSettings}
+                  user={user}
+                  setSyncStatus={setSyncStatus}
+                  setTab={setTab}
+                />
+              </div>
+            )}
+            {activeTab === "fleet-setup" && (
+              <SettingsFleetManager
+                fleet={fleet}
+                rawFleet={rawFleet}
+                setFleet={setFleet}
+                camoList={camoList}
+                setCamoList={setCamoList}
+                melList={melList}
+                setSyncStatus={setSyncStatus}
+              />
+            )}
+            {activeTab === "crew-setup" && (
+              <SettingsCrewManager
+                crew={crew}
+                setCrew={setCrew}
+                fleet={fleet}
+                users={users}
+                setUsers={setUsers}
+                settings={settings}
+                setSyncStatus={setSyncStatus}
+              />
+            )}
+            {activeTab === "positions" && (
+              <PositionsSettingsTab
+                settings={settings}
+                setSettings={setSettings}
+                fleet={fleet}
+                t={t}
+                lang={effectiveLang}
+                langMode={langMode}
+                setSyncStatus={setSyncStatus}
+              />
+            )}
+            {activeTab === "appearance" && (
+              <AppearanceTab
+                settings={settings}
+                setSettings={setSettings}
+                lang={langMode}
+                user={user}
+                t={t}
+                flights={flights}
+                fleet={fleet}
+                crew={crew}
+              />
+            )}
+            {activeTab === "dashboards" && (
+              <DashboardSettingsTab
+                roles={roles}
+                users={users}
+                flights={flights}
+                crew={crew}
+                fleet={fleet}
+                camoList={camoList}
+                melList={melList}
+                leave={leave}
+                roster={roster}
+                standby={standby}
+                training={training}
+                auditLogs={auditLogs}
+                loginHistory={loginHistory}
+                settings={settings}
+                setTab={setTab}
+                lang={effectiveLang}
+                langMode={langMode}
+              />
+            )}
+            {activeTab === "sounds" && <SoundsTab lang={langMode} t={t} user={user} />}
+            {activeTab === "email" && (
+              <EmailModule
+                crew={crew}
+                users={users}
+                setSyncStatus={setSyncStatus}
+              />
+            )}
+            {activeTab === "users" && (
+              <UsersModule
+                users={users}
+                setUsers={setUsers}
+                roles={roles}
+                crew={crew}
+                setCrew={setCrew}
+                fleet={fleet}
+                settings={settings}
+                lang={effectiveLang}
+                langMode={langMode}
+                setSyncStatus={setSyncStatus}
+              />
+            )}
+            {activeTab === "departments" && (
+              <DepartmentsSettingsTab
+                settings={settings}
+                setSettings={setSettings}
+                users={users}
+                setSyncStatus={setSyncStatus}
+              />
+            )}
+            {activeTab === "units" && (
+              <UnitsSettingsTab
+                settings={settings}
+                setSettings={setSettings}
+                users={users}
+                crew={crew}
+                setSyncStatus={setSyncStatus}
+              />
+            )}
+            {activeTab === "roles" && (
+              <RolesModule
+                roles={roles}
+                setRoles={setRoles}
+                setSyncStatus={setSyncStatus}
+                users={users}
+              />
+            )}
+            {activeTab === "login-history" && (
+              <LoginHistoryModule
+                loginHistory={loginHistory}
+                setLoginHistory={setLoginHistory}
+                currentUser={user}
+              />
+            )}
+            {activeTab === "audit-log" && (
+              <AuditLogModule auditLogs={auditLogs} setAuditLogs={setAuditLogs} />
+            )}
+            {activeTab === "data-management" && (
+              <DataManagementTab
+                user={user}
+                settings={settings}
+                lang={langMode}
+                setSyncStatus={setSyncStatus}
+              />
+            )}
+            {activeTab === "whatsapp" && (
+              <WhatsAppModule
+                crew={crew}
+                users={users}
+                setSyncStatus={setSyncStatus}
+              />
+            )}
+            {activeTab === "whatsappSettings" && (
+              <WhatsAppSettingsTab />
+            )}
+            {activeTab === "permissions" && (
+              <PermissionsModule
+                roles={roles}
+                setRoles={setRoles}
+                setSyncStatus={setSyncStatus}
+                users={users}
+              />
+            )}
+            {activeTab === "flight-settings" && (
+              <FlightSettingsTab lang={effectiveLang} langMode={langMode} t={t} user={user} />
+            )}
+            {activeTab === "groundServices" && (
+              <GroundServicesSettingsTab
+                settings={settings}
+                setSettings={setSettings}
+                users={users}
+                setUsers={setUsers}
+                user={user}
+                t={t}
+              />
+            )}
+            {activeTab === "messages-settings" && (
+              <MessagesSettingsTab
+                settings={settings}
+                setSettings={setSettings}
+                users={users}
+                setUsers={setUsers}
+              />
+            )}
+            {activeTab === "reports-settings" && (
+              <ReportsSettingsTab
+                settings={settings}
+                setSettings={setSettings}
+                users={users}
+                setUsers={setUsers}
+              />
+            )}
+            {activeTab === "lease-templates" && (
+              <LeaseTemplatesSettingsTab fleet={fleet} />
+            )}
+            {activeTab === "ftl-settings" && (
+              <FtlSettingsTab
+                settings={settings}
+                setSettings={setSettings}
+                setSyncStatus={setSyncStatus}
+              />
+            )}
+            {activeTab === "airports" && (
+              <AirportsManagementTab lang={effectiveLang} langMode={langMode} t={t} user={user} />
+            )}
+            {activeTab === "special-docs" && (
+              <SpecialDocumentsTab
+                flights={flights}
+                fleet={fleet}
+                camoList={camoList}
+                crew={crew}
+                settings={settings}
+                user={user}
+                langMode={langMode}
+                setSyncStatus={setSyncStatus}
+              />
+            )}
           </div>
         </div>
       )}
-
-      {/* ═══ Tab Content ═══ */}
-      <div>
-        {activeTab === "general" && (
-          <GeneralTab
-            settings={settings}
-            setSettings={setSettings}
-            lang={lang}
-            setLang={setLang}
-            user={user}
-            t={t}
-          />
-        )}
-        {activeTab === "positions" && (
-          <PositionsSettingsTab
-            settings={settings}
-            setSettings={setSettings}
-            t={t}
-            lang={langCode}
-            setSyncStatus={setSyncStatus}
-          />
-        )}
-        {activeTab === "appearance" && (
-          <AppearanceTab
-            settings={settings}
-            setSettings={setSettings}
-            lang={lang}
-            user={user}
-            t={t}
-            flights={flights}
-            fleet={fleet}
-            crew={crew}
-          />
-        )}
-        {activeTab === "dashboards" && (
-          <DashboardSettingsTab
-            roles={roles}
-            users={users}
-            flights={flights}
-            crew={crew}
-            fleet={fleet}
-            camoList={camoList}
-            melList={melList}
-            leave={leave}
-            roster={roster}
-            standby={standby}
-            training={training}
-            auditLogs={auditLogs}
-            loginHistory={loginHistory}
-            settings={settings}
-            setTab={setTab}
-            lang={langCode}
-          />
-        )}
-        {activeTab === "sounds" && <SoundsTab lang={lang} t={t} user={user} />}
-        {activeTab === "email" && (
-          <EmailModule
-            crew={crew}
-            users={users}
-            setSyncStatus={setSyncStatus}
-          />
-        )}
-        {activeTab === "users" && (
-          <UsersModule
-            users={users}
-            setUsers={setUsers}
-            roles={roles}
-            lang={langCode}
-            setSyncStatus={setSyncStatus}
-          />
-        )}
-        {activeTab === "roles" && (
-          <RolesModule
-            roles={roles}
-            setRoles={setRoles}
-            setSyncStatus={setSyncStatus}
-          />
-        )}
-        {activeTab === "login-history" && (
-          <LoginHistoryModule
-            loginHistory={loginHistory}
-            setLoginHistory={setLoginHistory}
-            currentUser={user}
-          />
-        )}
-        {activeTab === "audit-log" && (
-          <AuditLogModule auditLogs={auditLogs} setAuditLogs={setAuditLogs} />
-        )}
-        {activeTab === "whatsapp" && (
-          <WhatsAppModule
-            crew={crew}
-            users={users}
-            setSyncStatus={setSyncStatus}
-          />
-        )}
-        {activeTab === "whatsappSettings" && (
-          <WhatsAppSettingsTab />
-        )}
-        {activeTab === "permissions" && (
-          <PermissionsModule
-            roles={roles}
-            setRoles={setRoles}
-            setSyncStatus={setSyncStatus}
-          />
-        )}
-        {activeTab === "flight-settings" && (
-          <FlightSettingsTab lang={lang} t={t} user={user} />
-        )}
-        {activeTab === "airports" && (
-          <AirportsManagementTab lang={lang} t={t} user={user} />
-        )}
-      </div>
     </div>
   );
 }
@@ -1155,7 +1802,7 @@ export function SettingsModule({
 /* ═══════════════════════════════════════════════════════════
  * GENERAL TAB
  * ═══════════════════════════════════════════════════════════ */
-function GeneralTab({ settings, setSettings, lang, setLang, user, t }) {
+function GeneralTab({ settings, setSettings, lang, setLang, onChangeSystemLangMode, user, t }) {
   const [draft, setDraft] = useState(settings || {});
   const [saving, setSaving] = useState(false);
 
@@ -1248,6 +1895,7 @@ function GeneralTab({ settings, setSettings, lang, setLang, user, t }) {
     try {
       const chosenTf = draft.timeFormat === "12" ? "12" : "24";
       const chosenTm = draft.timeMode === "LOCAL" ? "LOCAL" : "UTC";
+      const chosenLangMode = normalizeLangMode(lang);
       if (typeof window !== "undefined") {
         try {
           window.localStorage.setItem("aeroops.timeFormat", chosenTf);
@@ -1262,9 +1910,19 @@ function GeneralTab({ settings, setSettings, lang, setLang, user, t }) {
           new CustomEvent("aeroops:timeModeChanged", { detail: chosenTm })
         );
       }
-      await settingsAPI.save({ ...draft, timeFormat: chosenTf, timeMode: chosenTm });
+      await settingsAPI.save({
+        ...draft,
+        timeFormat: chosenTf,
+        timeMode: chosenTm,
+        languageMode: chosenLangMode,
+      });
       const fresh = await settingsAPI.get();
-      setSettings({ ...(fresh || draft), timeFormat: chosenTf, timeMode: chosenTm });
+      setSettings({
+        ...(fresh || draft),
+        timeFormat: chosenTf,
+        timeMode: chosenTm,
+        languageMode: chosenLangMode,
+      });
       showToast("✅ " + (t.settingsSaved || "تم الحفظ"));
     } catch (e) {
       showToast("❌ " + (t.failedSave || "فشل الحفظ") + ": " + e.message);
@@ -1309,40 +1967,41 @@ function GeneralTab({ settings, setSettings, lang, setLang, user, t }) {
     boxShadow: "var(--shadow-sm)",
   };
 
-  const isAr = lang === "ar";
+  const langMode = normalizeLangMode(lang);
+  const lbl = (ar, en) => biText(langMode, ar, en);
 
   return (
-    <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+    <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-2 items-start">
       {!editable && (
-        <div className="lg:col-span-12 p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-500 text-xs font-bold flex items-center gap-2">
-          <Lock className="w-4 h-4 shrink-0" /> {t.readOnly || "عرض فقط"}
+        <div className="lg:col-span-12 p-2 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-500 text-xs font-bold flex items-center gap-2">
+          <Lock className="w-3.5 h-3.5 shrink-0" /> {t.readOnly || lbl("عرض فقط", "Read-only")}
         </div>
       )}
 
       {/* Left Column (8 cols): Company Identity & Time/Language Standards */}
-      <section className="lg:col-span-8 p-4 rounded-xl space-y-3" style={sectionStyle}>
-        <div className="flex items-center justify-between pb-2 border-b" style={{ borderColor: "var(--border-default)" }}>
-          <h4 className="text-sm font-bold flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
-            <div className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ backgroundColor: "var(--bg-app)", color: "var(--brand-primary)" }}>
-              <Globe className="w-4 h-4" />
+      <section className="lg:col-span-8 p-2.5 rounded-lg space-y-2" style={sectionStyle}>
+        <div className="flex items-center justify-between pb-1.5 border-b" style={{ borderColor: "var(--border-default)" }}>
+          <h4 className="text-xs font-bold flex items-center gap-1.5" style={{ color: "var(--text-primary)" }}>
+            <div className="w-6 h-6 rounded-md flex items-center justify-center" style={{ backgroundColor: "var(--bg-app)", color: "var(--brand-primary)" }}>
+              <Globe className="w-3.5 h-3.5" />
             </div>
-            <span>{isAr ? "الهوية التشغيلية والمعايير الزمنية" : "Company Identity & Operational Standards"}</span>
+            <span>{lbl("الهوية التشغيلية والمعايير الزمنية", "Company Identity & Operational Standards")}</span>
           </h4>
           <button
             disabled={!editable || saving}
             onClick={save}
-            className="px-4 py-1.5 disabled:opacity-50 text-white rounded-lg text-xs flex items-center gap-1.5 font-bold transition hover:opacity-95 cursor-pointer"
+            className="px-3 py-1 disabled:opacity-50 text-white rounded-md text-[11px] flex items-center gap-1 font-bold transition hover:opacity-95 cursor-pointer"
             style={{
               background: "var(--brand-gradient)",
               boxShadow: "var(--shadow-sm)",
             }}
           >
-            <Save className="w-3.5 h-3.5" />
-            <span>{saving ? "…" : t.saveChanges || (isAr ? "حفظ التغييرات" : "Save Changes")}</span>
+            <Save className="w-3 h-3" />
+            <span>{saving ? "…" : t.saveChanges || lbl("حفظ التغييرات", "Save Changes")}</span>
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <Field label={t.companyName || "Company Name (EN)"}>
             <Input
               disabled={!editable}
@@ -1362,7 +2021,7 @@ function GeneralTab({ settings, setSettings, lang, setLang, user, t }) {
           <Field label={t.operatorCode || "Operator Code"}>
             <div className="relative">
               <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none">
-                <Hash className="w-4 h-4" style={{ color: "var(--brand-primary)" }} />
+                <Hash className="w-3.5 h-3.5" style={{ color: "var(--brand-primary)" }} />
               </div>
               <Input
                 disabled={!editable}
@@ -1381,14 +2040,14 @@ function GeneralTab({ settings, setSettings, lang, setLang, user, t }) {
                 className="pl-9 font-mono font-bold tracking-widest"
                 style={{
                   letterSpacing: "2px",
-                  fontSize: "14px",
+                  fontSize: "13px",
                   color: "var(--brand-primary)",
                 }}
               />
             </div>
           </Field>
 
-          <Field label={t.country || (isAr ? "الدولة" : "Country")}>
+          <Field label={t.country || lbl("الدولة", "Country")}>
             <Input
               disabled={!editable}
               value={draft.country || ""}
@@ -1397,7 +2056,7 @@ function GeneralTab({ settings, setSettings, lang, setLang, user, t }) {
             />
           </Field>
 
-          <Field label={isAr ? "نظام عرض الساعات (12H / 24H)" : "Hour Format System (12H / 24H)"}>
+          <Field label={lbl("نظام عرض الساعات (12H / 24H)", "Hour Format System (12H / 24H)")}>
             <Select
               disabled={!editable}
               value={draft.timeFormat || "24"}
@@ -1415,15 +2074,15 @@ function GeneralTab({ settings, setSettings, lang, setLang, user, t }) {
               }}
             >
               <option value="24">
-                {isAr ? "24 ساعة (مثال: 14:30) — قياسي" : "24 Hours (e.g. 14:30) — Standard"}
+                {lbl("24 ساعة (مثال: 14:30) — قياسي", "24 Hours (e.g. 14:30) — Standard")}
               </option>
               <option value="12">
-                {isAr ? "12 ساعة (مثال: 02:30 PM)" : "12 Hours (e.g. 02:30 PM)"}
+                {lbl("12 ساعة (مثال: 02:30 PM)", "12 Hours (e.g. 02:30 PM)")}
               </option>
             </Select>
           </Field>
 
-          <Field label={isAr ? "نطاق التوقيت المعتمد (زولو / محلي)" : "Base Time Mode (Zulu / Local)"}>
+          <Field label={lbl("نطاق التوقيت المعتمد (زولو / محلي)", "Base Time Mode (Zulu / Local)")}>
             <Select
               disabled={!editable}
               value={draft.timeMode === "LOCAL" ? "LOCAL" : "UTC"}
@@ -1441,34 +2100,87 @@ function GeneralTab({ settings, setSettings, lang, setLang, user, t }) {
               }}
             >
               <option value="UTC">
-                {isAr ? "توقيت زولو العالمي (UTC / Zulu) — المعيار الجوي" : "Zulu Universal Time (UTC / Zulu) — Aviation Standard"}
+                {lbl("توقيت زولو العالمي (UTC / Zulu) — المعيار الجوي", "Zulu Universal Time (UTC / Zulu) — Aviation Standard")}
               </option>
               <option value="LOCAL">
-                {isAr ? "التوقيت المحلي للجهاز (Local Time)" : "Device Local Time"}
+                {lbl("التوقيت المحلي للجهاز (Local Time)", "Device Local Time")}
               </option>
             </Select>
           </Field>
 
-          <Field label={t.language || (isAr ? "لغة الواجهة" : "Interface Language")}>
-            <Select value={lang} onChange={(e) => setLang(e.target.value)}>
-              <option value="ar">{t.arabic || "العربية"}</option>
-              <option value="en">{t.english || "English"}</option>
-            </Select>
-          </Field>
+          <div className="sm:col-span-2 p-2.5 rounded-xl border space-y-2" style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold" style={{ color: "var(--text-primary)" }}>
+                <Globe className="w-3.5 h-3.5" style={{ color: "var(--brand-primary)" }} />
+                <span>{lbl("توحيد لغة المنظومة (تغيير اللغة من الإعدادات فقط)", "Unified System Language (Controlled Exclusively from Settings)")}</span>
+              </div>
+              <span className="text-[10.5px] font-mono" style={{ color: "var(--text-muted)" }}>
+                {langMode === "ar"
+                  ? "AR · RTL"
+                  : langMode === "bi"
+                  ? "AR + EN · RTL"
+                  : "EN · LTR"}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {LANG_MODE_OPTIONS.map((opt) => {
+                const isSel = langMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() =>
+                      onChangeSystemLangMode
+                        ? onChangeSystemLangMode(opt.id)
+                        : setLang?.(opt.id)
+                    }
+                    className={`p-2 rounded-xl border text-start transition cursor-pointer flex flex-col gap-0.5 ${
+                      isSel ? "ring-1 ring-sky-500/40" : "hover:opacity-90"
+                    }`}
+                    style={{
+                      backgroundColor: isSel ? "rgba(37, 99, 235, 0.1)" : "var(--bg-card)",
+                      borderColor: isSel ? "var(--brand-primary)" : "var(--border-default)",
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span
+                        className="text-xs font-extrabold"
+                        style={{ color: isSel ? "var(--brand-primary)" : "var(--text-primary)" }}
+                      >
+                        {lbl(opt.label_ar, opt.label_en)}
+                      </span>
+                      <span
+                        className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded"
+                        style={{
+                          backgroundColor: isSel ? "var(--brand-primary)" : "var(--bg-app)",
+                          color: isSel ? "#ffffff" : "var(--text-muted)",
+                        }}
+                      >
+                        {opt.short}
+                      </span>
+                    </div>
+                    <div className="text-[10px] leading-snug" style={{ color: "var(--text-muted)" }}>
+                      {lbl(opt.desc_ar, opt.desc_en)}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </section>
 
       {/* Right Column (4 cols): Compact Logo + Stamp + System Guide PDF */}
-      <div className="lg:col-span-4 space-y-3">
+      <div className="lg:col-span-4 space-y-2">
         {/* Logo & Stamp Side-by-Side */}
-        <div className="grid grid-cols-2 gap-2.5">
-          <section className="p-3 rounded-xl flex flex-col items-center gap-2" style={sectionStyle}>
-            <h4 className="text-xs font-bold flex items-center gap-1.5 self-start" style={{ color: "var(--text-primary)" }}>
-              <Camera className="w-3.5 h-3.5" style={{ color: "var(--brand-primary)" }} />
-              <span>{t.companyLogo || (isAr ? "الشعار" : "Logo")}</span>
+        <div className="grid grid-cols-2 gap-2">
+          <section className="p-2.5 rounded-lg flex flex-col items-center gap-1.5" style={sectionStyle}>
+            <h4 className="text-[11px] font-bold flex items-center gap-1 self-start" style={{ color: "var(--text-primary)" }}>
+              <Camera className="w-3 h-3" style={{ color: "var(--brand-primary)" }} />
+              <span>{t.companyLogo || lbl("الشعار", "Logo")}</span>
             </h4>
             <div
-              className="w-16 h-16 rounded-lg overflow-hidden border border-dashed flex items-center justify-center"
+              className="w-14 h-14 rounded-lg overflow-hidden border border-dashed flex items-center justify-center"
               style={{
                 backgroundColor: "var(--bg-app)",
                 borderColor: "var(--border-default)",
@@ -1482,47 +2194,47 @@ function GeneralTab({ settings, setSettings, lang, setLang, user, t }) {
                   onError={() => setLogoError(true)}
                 />
               ) : (
-                <Plane className="w-6 h-6" style={{ color: "var(--text-muted)", opacity: 0.4 }} />
+                <Plane className="w-5 h-5" style={{ color: "var(--text-muted)", opacity: 0.4 }} />
               )}
             </div>
-            <div className="flex gap-1.5 flex-wrap justify-center">
+            <div className="flex gap-1 flex-wrap justify-center">
               <button
                 type="button"
                 disabled={!canUploadLogo || uploadingLogo}
                 onClick={() => logoRef.current?.click()}
-                className="px-2.5 py-1 rounded-lg text-white text-[11px] font-bold flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                className="px-2 py-0.5 rounded text-white text-[10.5px] font-bold flex items-center gap-1 disabled:opacity-50 cursor-pointer"
                 style={{ background: "var(--brand-gradient)" }}
               >
-                <Upload className="w-3 h-3" />
-                <span>{uploadingLogo ? "…" : isAr ? "رفع" : "Upload"}</span>
+                <Upload className="w-2.5 h-2.5" />
+                <span>{uploadingLogo ? "…" : lbl("رفع", "Upload")}</span>
               </button>
               {draft.logo && canRemoveLogo && (
                 <button
                   type="button"
                   onClick={removeLogo}
-                  className="px-2 py-1 rounded-lg bg-rose-500/15 text-rose-500 text-[11px] font-bold hover:bg-rose-500/25 cursor-pointer"
+                  className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-500 text-[10.5px] font-bold hover:bg-rose-500/25 cursor-pointer"
                 >
-                  {isAr ? "إزالة" : "Remove"}
+                  {lbl("إزالة", "Remove")}
                 </button>
               )}
             </div>
             <input ref={logoRef} type="file" accept="image/*" onChange={uploadLogo} className="hidden" />
           </section>
 
-          <section className="p-3 rounded-xl flex flex-col items-center gap-2" style={sectionStyle}>
-            <h4 className="text-xs font-bold flex items-center gap-1.5 self-start" style={{ color: "var(--text-primary)" }}>
-              <ImageIcon className="w-3.5 h-3.5" style={{ color: "var(--brand-primary)" }} />
-              <span>{t.stamp || (isAr ? "الختم" : "Stamp")}</span>
+          <section className="p-2.5 rounded-lg flex flex-col items-center gap-1.5" style={sectionStyle}>
+            <h4 className="text-[11px] font-bold flex items-center gap-1 self-start" style={{ color: "var(--text-primary)" }}>
+              <ImageIcon className="w-3 h-3" style={{ color: "var(--brand-primary)" }} />
+              <span>{t.stamp || lbl("الختم", "Stamp")}</span>
             </h4>
             <div
-              className="w-16 h-16 rounded-lg overflow-hidden border border-dashed flex items-center justify-center"
+              className="w-14 h-14 rounded-lg overflow-hidden border border-dashed flex items-center justify-center"
               style={{
                 backgroundColor: "var(--bg-app)",
                 borderColor: "var(--border-default)",
               }}
             >
               {!canViewStamp ? (
-                <Lock className="w-5 h-5" style={{ color: "var(--text-muted)" }} />
+                <Lock className="w-4 h-4" style={{ color: "var(--text-muted)" }} />
               ) : logoToDisplayUrl(draft.stamp) && !stampError ? (
                 <img
                   src={logoToDisplayUrl(draft.stamp)}
@@ -1531,73 +2243,196 @@ function GeneralTab({ settings, setSettings, lang, setLang, user, t }) {
                   onError={() => setStampError(true)}
                 />
               ) : (
-                <ImageIcon className="w-6 h-6" style={{ color: "var(--text-muted)", opacity: 0.4 }} />
+                <ImageIcon className="w-5 h-5" style={{ color: "var(--text-muted)", opacity: 0.4 }} />
               )}
             </div>
-            <div className="flex gap-1.5 flex-wrap justify-center">
+            <div className="flex gap-1 flex-wrap justify-center">
               <button
                 type="button"
                 disabled={!canEditStamp || uploadingStamp}
                 onClick={() => stampRef.current?.click()}
-                className="px-2.5 py-1 rounded-lg text-white text-[11px] font-bold flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                className="px-2 py-0.5 rounded text-white text-[10.5px] font-bold flex items-center gap-1 disabled:opacity-50 cursor-pointer"
                 style={{ background: "var(--brand-gradient)" }}
               >
-                <Upload className="w-3 h-3" />
-                <span>{uploadingStamp ? "…" : isAr ? "رفع" : "Upload"}</span>
+                <Upload className="w-2.5 h-2.5" />
+                <span>{uploadingStamp ? "…" : lbl("رفع", "Upload")}</span>
               </button>
               {draft.stamp && canEditStamp && (
                 <button
                   type="button"
                   onClick={removeStamp}
-                  className="px-2 py-1 rounded-lg bg-rose-500/15 text-rose-500 text-[11px] font-bold hover:bg-rose-500/25 cursor-pointer"
+                  className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-500 text-[10.5px] font-bold hover:bg-rose-500/25 cursor-pointer"
                 >
-                  {isAr ? "إزالة" : "Remove"}
+                  {lbl("إزالة", "Remove")}
                 </button>
               )}
+            </div>
+            <div className="flex items-center justify-between pt-1.5 w-full text-[10px] px-1 border-t mt-1" style={{ borderColor: "var(--border-default)" }}>
+              <span className="font-bold truncate" style={{ color: "var(--text-primary)" }}>
+                {lbl("تفعيل الختم بالمنظومة", "Enable System Stamp")}
+              </span>
+              <input
+                type="checkbox"
+                checked={draft.stampEnabled !== false}
+                onChange={async (e) => {
+                  const val = e.target.checked;
+                  const updated = { ...draft, stampEnabled: val };
+                  setDraft(updated);
+                  try {
+                    await settingsAPI.save({ stampEnabled: val });
+                    const fresh = await settingsAPI.get();
+                    setSettings(fresh || updated);
+                  } catch {}
+                }}
+                className="w-3.5 h-3.5 accent-sky-600 cursor-pointer shrink-0"
+              />
             </div>
             <input ref={stampRef} type="file" accept="image/*" onChange={uploadStamp} className="hidden" />
           </section>
         </div>
 
         {/* Executive System Guide & Features PDF Card */}
-        <section className="p-3.5 rounded-xl space-y-2.5" style={sectionStyle}>
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ backgroundColor: "var(--bg-app)", color: "var(--brand-primary)" }}>
-              <BookOpen className="w-4 h-4" />
+        <section className="p-2.5 rounded-lg space-y-2" style={sectionStyle}>
+          <div className="flex items-center gap-1.5">
+            <div className="w-7 h-7 rounded-md flex items-center justify-center shrink-0" style={{ backgroundColor: "var(--bg-app)", color: "var(--brand-primary)" }}>
+              <BookOpen className="w-3.5 h-3.5" />
             </div>
             <div className="min-w-0">
-              <h4 className="text-xs font-bold truncate" style={{ color: "var(--text-primary)" }}>
-                {isAr ? "الدليل الشامل لطريقة عمل ومزايا النظام (PDF)" : "System Guide & Features (PDF)"}
+              <h4 className="text-[11.5px] font-bold truncate" style={{ color: "var(--text-primary)" }}>
+                {lbl("الدليل الشامل لطريقة عمل ومزايا النظام (PDF)", "System Guide & Features (PDF)")}
               </h4>
               <p className="text-[10px] truncate" style={{ color: "var(--text-muted)" }}>
-                {isAr ? "وثيقة رسمية من 6 صفحات بالعربية والإنجليزية" : "Official 6-page bilingual operational guide"}
+                {lbl(
+                  `محدّث تلقائياً (${SYSTEM_GUIDE_VERSION} · ${SYSTEM_GUIDE_UPDATED_AT} · ${getAllPermissionKeys().length} صلاحية) — عربي / إنجليزي / باللغتين`,
+                  `Auto-synced (${SYSTEM_GUIDE_VERSION} · ${SYSTEM_GUIDE_UPDATED_AT} · ${getAllPermissionKeys().length} perms) — AR / EN / Both`
+                )}
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
             <button
               type="button"
-              onClick={() => generateSystemGuidePdf({ settings: draft, lang, mode: "download" })}
-              className="px-3 py-2 rounded-lg text-white text-xs font-bold flex items-center justify-center gap-1.5 transition hover:opacity-95 cursor-pointer"
+              onClick={() => generateSystemGuidePdf({ settings: draft, lang: "ar", mode: "download" })}
+              className="px-2 py-1.5 rounded-md text-white text-[11px] font-bold flex items-center justify-center gap-1 transition hover:opacity-95 cursor-pointer"
               style={{ background: "var(--brand-gradient)" }}
             >
-              <FileDown className="w-3.5 h-3.5" />
-              <span>{isAr ? "تنزيل PDF" : "Download PDF"}</span>
+              <FileDown className="w-3 h-3" />
+              <span>{lbl("عربي AR", "AR PDF")}</span>
             </button>
 
             <button
               type="button"
-              onClick={() => generateSystemGuidePdf({ settings: draft, lang, mode: "preview" })}
-              className="px-3 py-2 rounded-lg text-xs font-bold border flex items-center justify-center gap-1.5 transition cursor-pointer"
+              onClick={() => generateSystemGuidePdf({ settings: draft, lang: "en", mode: "download" })}
+              className="px-2 py-1.5 rounded-md text-[11px] font-bold border flex items-center justify-center gap-1 transition cursor-pointer"
               style={{
                 backgroundColor: "var(--bg-app)",
                 borderColor: "var(--border-default)",
                 color: "var(--text-primary)",
               }}
             >
-              <Eye className="w-3.5 h-3.5" />
-              <span>{isAr ? "معاينة" : "Preview"}</span>
+              <FileDown className="w-3 h-3" />
+              <span>{lbl("إنجليزي EN", "EN PDF")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => generateSystemGuidePdf({ settings: draft, lang: "bi", mode: "download" })}
+              className="px-2 py-1.5 rounded-md text-[11px] font-bold border border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 flex items-center justify-center gap-1 transition cursor-pointer"
+            >
+              <FileDown className="w-3 h-3" />
+              <span>{lbl("باللغتين", "AR + EN")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => generateSystemGuidePdf({ settings: draft, lang: langMode, mode: "preview" })}
+              className="px-2 py-1.5 rounded-md text-[11px] font-bold border flex items-center justify-center gap-1 transition cursor-pointer"
+              style={{
+                backgroundColor: "var(--bg-app)",
+                borderColor: "var(--border-default)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <Eye className="w-3 h-3" />
+              <span>{lbl("معاينة", "Preview")}</span>
+            </button>
+          </div>
+        </section>
+
+        {/* System Risk Assessment (SMS / ICAO Annex 19) Download Card */}
+        <section className="p-2.5 rounded-lg space-y-2 border border-rose-500/35 bg-rose-500/5" style={sectionStyle}>
+          <div className="flex items-center gap-1.5">
+            <div className="w-7 h-7 rounded-md flex items-center justify-center shrink-0 bg-rose-600/15 text-rose-600 dark:text-rose-400">
+              <ShieldAlert className="w-3.5 h-3.5" />
+            </div>
+            <div className="min-w-0">
+              <h4 className="text-[11.5px] font-bold truncate" style={{ color: "var(--text-primary)" }}>
+                {lbl("تقييم مخاطر المنظومة (Risk Assessment · SMS)", "System Risk Assessment (SMS / ICAO Annex 19)")}
+              </h4>
+              <p className="text-[10px] truncate" style={{ color: "var(--text-muted)" }}>
+                {lbl(
+                  `محدّث تلقائياً (${SYSTEM_GUIDE_VERSION} · ${SYSTEM_GUIDE_UPDATED_AT}) — مصفوفة 5×5 + 12 خطر تشغيلي وأمني`,
+                  `Auto-synced (${SYSTEM_GUIDE_VERSION} · ${SYSTEM_GUIDE_UPDATED_AT}) — 5×5 Matrix + 12 Hazards`
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+            <button
+              type="button"
+              onClick={() => generateRiskAssessmentPdf({ settings: draft, lang: "ar", mode: "download" })}
+              className="px-2 py-1.5 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer"
+            >
+              <FileDown className="w-3 h-3" />
+              <span>{lbl("عربي AR", "AR PDF")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => generateRiskAssessmentPdf({ settings: draft, lang: "en", mode: "download" })}
+              className="px-2 py-1.5 rounded-md text-[11px] font-bold border flex items-center justify-center gap-1 transition cursor-pointer"
+              style={{
+                backgroundColor: "var(--bg-app)",
+                borderColor: "var(--border-default)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <FileDown className="w-3 h-3" />
+              <span>{lbl("إنجليزي EN", "EN PDF")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => generateRiskAssessmentPdf({ settings: draft, lang: "bi", mode: "download" })}
+              className="px-2 py-1.5 rounded-md text-[11px] font-bold border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300 flex items-center justify-center gap-1 transition cursor-pointer"
+            >
+              <FileDown className="w-3 h-3" />
+              <span>{lbl("باللغتين", "AR + EN")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => exportRiskAssessmentCsv({ settings: draft })}
+              className="px-2 py-1.5 rounded-md text-[11px] font-bold border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 flex items-center justify-center gap-1 transition cursor-pointer"
+            >
+              <FileDown className="w-3 h-3" />
+              <span>Excel CSV</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => generateRiskAssessmentPdf({ settings: draft, lang: langMode, mode: "preview" })}
+              className="px-2 py-1.5 rounded-md text-[11px] font-bold border flex items-center justify-center gap-1 transition cursor-pointer"
+              style={{
+                backgroundColor: "var(--bg-app)",
+                borderColor: "var(--border-default)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <Eye className="w-3 h-3" />
+              <span>{lbl("معاينة", "Preview")}</span>
             </button>
           </div>
         </section>
@@ -1610,6 +2445,8 @@ function GeneralTab({ settings, setSettings, lang, setLang, user, t }) {
  * SOUNDS TAB
  * ═══════════════════════════════════════════════════════════ */
 function SoundsTab({ lang, t, user }) {
+  const langMode = normalizeLangMode(lang);
+  const lbl = (ar, en) => biText(langMode, ar, en);
   const {
     soundsEnabled,
     setSoundsEnabled,
@@ -1636,7 +2473,7 @@ function SoundsTab({ lang, t, user }) {
     if ("systemSounds" in patch) setSoundsEnabled(patch.systemSounds);
     if ("alertSounds" in patch) setAlertSoundsEnabled(patch.alertSounds);
     if ("volume" in patch) setSoundsVolume(patch.volume);
-    showToast("✅ تم حفظ إعدادات الأصوات والإشعارات", "success");
+    showToast(lbl("✅ تم حفظ إعدادات الأصوات والإشعارات", "✅ Audio & notification settings saved"), "success");
   };
 
   const handleRequestBrowserPerm = async () => {
@@ -1644,16 +2481,16 @@ function SoundsTab({ lang, t, user }) {
     setBrowserPerm(res);
     if (res === "granted") {
       updateConfig({ browserPush: true });
-      showToast("✅ تم تفعيل إشعارات المتصفح بنجاح", "success");
+      showToast(lbl("✅ تم تفعيل إشعارات المتصفح بنجاح", "✅ Browser notifications enabled"), "success");
     } else {
-      showToast("⚠️ تم رفض إذن إشعارات المتصفح أو غير مدعوم", "warning");
+      showToast(lbl("⚠️ تم رفض إذن إشعارات المتصفح أو غير مدعوم", "⚠️ Browser notifications denied or unsupported"), "warning");
     }
   };
 
   const handleClearHistory = () => {
     clearNotificationHistory();
     setHistory([]);
-    showToast("تم مسح سجل الإشعارات", "info");
+    showToast(lbl("تم مسح سجل الإشعارات", "Notification log cleared"), "info");
   };
 
   const cardStyle = {
@@ -1676,39 +2513,39 @@ function SoundsTab({ lang, t, user }) {
   };
 
   return (
-    <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+    <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-2 items-start">
       {!canEdit && (
-        <div className="lg:col-span-12 p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-500 text-xs font-bold flex items-center gap-2">
-          <Lock className="w-4 h-4 shrink-0" /> {t.readOnly || "عرض فقط"}
+        <div className="lg:col-span-12 p-2 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-500 text-xs font-bold flex items-center gap-2">
+          <Lock className="w-3.5 h-3.5 shrink-0" /> {t.readOnly || lbl("عرض فقط", "Read-only")}
         </div>
       )}
 
       {/* Column 1 (4 cols): System Notifications */}
-      <section className="lg:col-span-4 space-y-2.5 p-3.5 rounded-xl" style={cardStyle}>
+      <section className="lg:col-span-4 space-y-2 p-2.5 rounded-lg" style={cardStyle}>
         <div
-          className="flex items-center gap-2 pb-2"
+          className="flex items-center gap-1.5 pb-1.5"
           style={{ borderBottom: "1px solid var(--border-default)" }}
         >
-          <div className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ backgroundColor: "var(--bg-app)", color: "var(--brand-primary)" }}>
-            <Bell className="w-4 h-4" />
+          <div className="w-6 h-6 rounded-md flex items-center justify-center shrink-0" style={{ backgroundColor: "var(--bg-app)", color: "var(--brand-primary)" }}>
+            <Bell className="w-3.5 h-3.5" />
           </div>
-          <h3 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
-            {lang === "ar" ? "إشعارات الرحلات والطاقم" : "Flight & Crew Alerts"}
+          <h3 className="text-xs font-bold" style={{ color: "var(--text-primary)" }}>
+            {lbl("إشعارات الرحلات والطاقم", "Flight & Crew Alerts")}
           </h3>
         </div>
 
         {/* Flight Changes Toggle */}
-        <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg" style={innerStyle}>
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-sky-500/15 text-sky-500 shrink-0">
-              <Plane className="w-4 h-4" />
+        <div className="flex items-center justify-between gap-2 p-2 rounded-md" style={innerStyle}>
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-md flex items-center justify-center bg-sky-500/15 text-sky-500 shrink-0">
+              <Plane className="w-3.5 h-3.5" />
             </div>
             <div className="min-w-0">
-              <div className="font-bold text-xs truncate" style={{ color: "var(--text-primary)" }}>
-                {lang === "ar" ? "تحديث وجدولة الرحلات" : "Flight Updates & Scheduling"}
+              <div className="font-bold text-[11.5px] truncate" style={{ color: "var(--text-primary)" }}>
+                {lbl("تحديث وجدولة الرحلات", "Flight Updates & Scheduling")}
               </div>
-              <div className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
-                {lang === "ar" ? "عند إضافة رحلة أو تعديل حالتها" : "On flight creation or status edit"}
+              <div className="text-[10px] truncate" style={{ color: "var(--text-muted)" }}>
+                {lbl("عند إضافة رحلة أو تعديل حالتها", "On flight creation or status edit")}
               </div>
             </div>
           </div>
@@ -1716,32 +2553,32 @@ function SoundsTab({ lang, t, user }) {
             type="button"
             onClick={() => updateConfig({ flightUpdates: !notifConfig.flightUpdates })}
             disabled={!canEdit}
-            className="relative w-11 h-6 rounded-full transition disabled:opacity-50 shrink-0 cursor-pointer"
+            className="relative w-10 h-5 rounded-full transition disabled:opacity-50 shrink-0 cursor-pointer"
             style={{
               backgroundColor: notifConfig.flightUpdates ? "var(--brand-primary)" : "var(--border-default)",
             }}
           >
             <span
-              className="absolute left-0 top-1 w-4 h-4 bg-white rounded-full shadow-xs transition-transform"
+              className="absolute left-0 top-0.5 w-4 h-4 bg-white rounded-full shadow-xs transition-transform"
               style={{
-                transform: notifConfig.flightUpdates ? "translateX(24px)" : "translateX(4px)",
+                transform: notifConfig.flightUpdates ? "translateX(22px)" : "translateX(2px)",
               }}
             />
           </button>
         </div>
 
         {/* Crew Changes Toggle */}
-        <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg" style={innerStyle}>
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-emerald-500/15 text-emerald-500 shrink-0">
-              <Users className="w-4 h-4" />
+        <div className="flex items-center justify-between gap-2 p-2 rounded-md" style={innerStyle}>
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-md flex items-center justify-center bg-emerald-500/15 text-emerald-500 shrink-0">
+              <Users className="w-3.5 h-3.5" />
             </div>
             <div className="min-w-0">
-              <div className="font-bold text-xs truncate" style={{ color: "var(--text-primary)" }}>
-                {lang === "ar" ? "تعيينات وجدول الطواقم" : "Crew Assignments & Roster"}
+              <div className="font-bold text-[11.5px] truncate" style={{ color: "var(--text-primary)" }}>
+                {lbl("تعيينات وجدول الطواقم", "Crew Assignments & Roster")}
               </div>
-              <div className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
-                {lang === "ar" ? "تنبيه فوري لتعيين الطاقم" : "Instant crew roster alert"}
+              <div className="text-[10px] truncate" style={{ color: "var(--text-muted)" }}>
+                {lbl("تنبيه فوري لتعيين الطاقم", "Instant crew roster alert")}
               </div>
             </div>
           </div>
@@ -1749,37 +2586,92 @@ function SoundsTab({ lang, t, user }) {
             type="button"
             onClick={() => updateConfig({ crewUpdates: !notifConfig.crewUpdates })}
             disabled={!canEdit}
-            className="relative w-11 h-6 rounded-full transition disabled:opacity-50 shrink-0 cursor-pointer"
+            className="relative w-10 h-5 rounded-full transition disabled:opacity-50 shrink-0 cursor-pointer"
             style={{
               backgroundColor: notifConfig.crewUpdates ? "var(--brand-primary)" : "var(--border-default)",
             }}
           >
             <span
-              className="absolute left-0 top-1 w-4 h-4 bg-white rounded-full shadow-xs transition-transform"
+              className="absolute left-0 top-0.5 w-4 h-4 bg-white rounded-full shadow-xs transition-transform"
               style={{
-                transform: notifConfig.crewUpdates ? "translateX(24px)" : "translateX(4px)",
+                transform: notifConfig.crewUpdates ? "translateX(22px)" : "translateX(2px)",
               }}
             />
           </button>
         </div>
 
+        {/* Per-Department Notification Toggles */}
+        <div className="pt-1 space-y-1.5">
+          <div className="text-[10.5px] font-bold px-1 flex items-center justify-between" style={{ color: "var(--text-muted)" }}>
+            <span>{lbl("نظام إشعارات كل قسم", "Per-Department Notifications")}</span>
+            <span>{lbl("تُضبط الصلاحية من الأدوار", "Permissions in Roles")}</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-1.5 max-h-[340px] overflow-y-auto pe-0.5">
+            {NOTIFICATION_DEPARTMENTS.map((dept) => {
+              const isEnabled = notifConfig?.departments?.[dept.id] !== false;
+              const userPermitted = checkPerm(user, dept.perm);
+              return (
+                <div
+                  key={dept.id}
+                  className="flex items-center justify-between gap-2 p-2 rounded-md"
+                  style={innerStyle}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="font-bold text-[11px] truncate" style={{ color: "var(--text-primary)" }}>
+                      {biText(langMode, dept.label_ar, dept.label_en)}
+                    </div>
+                    <div className="text-[9.5px] truncate" style={{ color: "var(--text-muted)" }}>
+                      {userPermitted
+                        ? lbl("مسموح في صلاحياتك", "Permitted in your role")
+                        : lbl("مقيد بصلاحيات الدور", "Restricted by role")}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateConfig({
+                        departments: {
+                          ...(notifConfig.departments || {}),
+                          [dept.id]: !isEnabled,
+                        },
+                      })
+                    }
+                    disabled={!canEdit}
+                    className="relative w-10 h-5 rounded-full transition disabled:opacity-50 shrink-0 cursor-pointer"
+                    style={{
+                      backgroundColor: isEnabled ? "var(--brand-primary)" : "var(--border-default)",
+                    }}
+                  >
+                    <span
+                      className="absolute left-0 top-0.5 w-4 h-4 bg-white rounded-full shadow-xs transition-transform"
+                      style={{
+                        transform: isEnabled ? "translateX(22px)" : "translateX(2px)",
+                      }}
+                    />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Desktop / Browser Push */}
-        <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg" style={innerStyle}>
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-purple-500/15 text-purple-500 shrink-0">
-              <Bell className="w-4 h-4" />
+        <div className="flex items-center justify-between gap-2 p-2 rounded-md" style={innerStyle}>
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-md flex items-center justify-center bg-purple-500/15 text-purple-500 shrink-0">
+              <Bell className="w-3.5 h-3.5" />
             </div>
             <div className="min-w-0">
-              <div className="font-bold text-xs flex items-center gap-1.5 truncate" style={{ color: "var(--text-primary)" }}>
-                <span className="truncate">{lang === "ar" ? "إشعارات المتصفح (PWA)" : "Browser Alerts"}</span>
+              <div className="font-bold text-[11.5px] flex items-center gap-1.5 truncate" style={{ color: "var(--text-primary)" }}>
+                <span className="truncate">{lbl("إشعارات المتصفح (PWA)", "Browser Alerts")}</span>
                 {browserPerm === "granted" && (
                   <span className="text-[9px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/15 px-1.5 py-0.2 rounded shrink-0">
-                    {lang === "ar" ? "مفعل" : "ON"}
+                    {lbl("مفعل", "ON")}
                   </span>
                 )}
               </div>
-              <div className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
-                {lang === "ar" ? "تنبيهات سطح المكتب والهاتف" : "Desktop & mobile alerts"}
+              <div className="text-[10px] truncate" style={{ color: "var(--text-muted)" }}>
+                {lbl("تنبيهات سطح المكتب والهاتف", "Desktop & mobile alerts")}
               </div>
             </div>
           </div>
@@ -1789,15 +2681,15 @@ function SoundsTab({ lang, t, user }) {
               type="button"
               onClick={() => updateConfig({ browserPush: !notifConfig.browserPush })}
               disabled={!canEdit}
-              className="relative w-11 h-6 rounded-full transition disabled:opacity-50 shrink-0 cursor-pointer"
+              className="relative w-10 h-5 rounded-full transition disabled:opacity-50 shrink-0 cursor-pointer"
               style={{
                 backgroundColor: notifConfig.browserPush ? "var(--brand-primary)" : "var(--border-default)",
               }}
             >
               <span
-                className="absolute left-0 top-1 w-4 h-4 bg-white rounded-full shadow-xs transition-transform"
+                className="absolute left-0 top-0.5 w-4 h-4 bg-white rounded-full shadow-xs transition-transform"
                 style={{
-                  transform: notifConfig.browserPush ? "translateX(24px)" : "translateX(4px)",
+                  transform: notifConfig.browserPush ? "translateX(22px)" : "translateX(2px)",
                 }}
               />
             </button>
@@ -1805,49 +2697,49 @@ function SoundsTab({ lang, t, user }) {
             <button
               type="button"
               onClick={handleRequestBrowserPerm}
-              className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-white bg-purple-600 hover:bg-purple-700 shrink-0 cursor-pointer"
+              className="px-2 py-0.5 rounded-md text-[10.5px] font-bold text-white bg-purple-600 hover:bg-purple-700 shrink-0 cursor-pointer"
             >
-              {lang === "ar" ? "تفعيل الإذن" : "Allow"}
+              {lbl("تفعيل الإذن", "Allow")}
             </button>
           )}
         </div>
       </section>
 
       {/* Column 2 (4 cols): Audio Feedback & Preview */}
-      <section className="lg:col-span-4 space-y-2.5 p-3.5 rounded-xl" style={cardStyle}>
+      <section className="lg:col-span-4 space-y-2 p-2.5 rounded-lg" style={cardStyle}>
         <div
-          className="flex items-center gap-2 pb-2"
+          className="flex items-center gap-1.5 pb-1.5"
           style={{ borderBottom: "1px solid var(--border-default)" }}
         >
-          <div className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ backgroundColor: "var(--bg-app)", color: "var(--brand-primary)" }}>
-            <Volume2 className="w-4 h-4" />
+          <div className="w-6 h-6 rounded-md flex items-center justify-center shrink-0" style={{ backgroundColor: "var(--bg-app)", color: "var(--brand-primary)" }}>
+            <Volume2 className="w-3.5 h-3.5" />
           </div>
-          <h3 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
-            {lang === "ar" ? "أصوات المنظومة التفاعلية" : "Interactive Audio"}
+          <h3 className="text-xs font-bold" style={{ color: "var(--text-primary)" }}>
+            {lbl("أصوات المنظومة التفاعلية", "Interactive Audio")}
           </h3>
         </div>
 
         {/* Master Audio Toggle */}
-        <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg" style={innerStyle}>
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center justify-between gap-2 p-2 rounded-md" style={innerStyle}>
+          <div className="flex items-center gap-2 min-w-0">
             <div
-              className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+              className="w-7 h-7 rounded-md flex items-center justify-center shrink-0"
               style={{
                 backgroundColor: soundsEnabled ? "rgba(34, 197, 94, 0.15)" : "var(--bg-card)",
               }}
             >
               {soundsEnabled ? (
-                <Volume2 className="w-4 h-4 text-emerald-500" />
+                <Volume2 className="w-3.5 h-3.5 text-emerald-500" />
               ) : (
-                <VolumeX className="w-4 h-4" style={{ color: "var(--text-muted)" }} />
+                <VolumeX className="w-3.5 h-3.5" style={{ color: "var(--text-muted)" }} />
               )}
             </div>
             <div className="min-w-0">
-              <div className="font-bold text-xs truncate" style={{ color: "var(--text-primary)" }}>
-                {t.enableSounds || (lang === "ar" ? "تشغيل الأصوات العامة" : "Enable Sounds")}
+              <div className="font-bold text-[11.5px] truncate" style={{ color: "var(--text-primary)" }}>
+                {t.enableSounds || lbl("تشغيل الأصوات العامة", "Enable Sounds")}
               </div>
-              <div className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
-                {lang === "ar" ? "المؤثرات الصوتية للعمليات" : "Audio effects on actions"}
+              <div className="text-[10px] truncate" style={{ color: "var(--text-muted)" }}>
+                {lbl("المؤثرات الصوتية للعمليات", "Audio effects on actions")}
               </div>
             </div>
           </div>
@@ -1859,41 +2751,41 @@ function SoundsTab({ lang, t, user }) {
               updateConfig({ systemSounds: next });
             }}
             disabled={!canEdit}
-            className="relative w-11 h-6 rounded-full transition disabled:opacity-50 shrink-0 cursor-pointer"
+            className="relative w-10 h-5 rounded-full transition disabled:opacity-50 shrink-0 cursor-pointer"
             style={{
               backgroundColor: soundsEnabled ? "var(--brand-primary)" : "var(--border-default)",
             }}
           >
             <span
-              className="absolute left-0 top-1 w-4 h-4 bg-white rounded-full shadow-xs transition-transform"
+              className="absolute left-0 top-0.5 w-4 h-4 bg-white rounded-full shadow-xs transition-transform"
               style={{
-                transform: soundsEnabled ? "translateX(24px)" : "translateX(4px)",
+                transform: soundsEnabled ? "translateX(22px)" : "translateX(2px)",
               }}
             />
           </button>
         </div>
 
         {/* Alert Sounds Toggle */}
-        <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg" style={innerStyle}>
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center justify-between gap-2 p-2 rounded-md" style={innerStyle}>
+          <div className="flex items-center gap-2 min-w-0">
             <div
-              className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+              className="w-7 h-7 rounded-md flex items-center justify-center shrink-0"
               style={{
                 backgroundColor: alertSoundsEnabled ? "rgba(245, 158, 11, 0.15)" : "var(--bg-card)",
               }}
             >
               {alertSoundsEnabled ? (
-                <Bell className="w-4 h-4 text-amber-500" />
+                <Bell className="w-3.5 h-3.5 text-amber-500" />
               ) : (
-                <BellOff className="w-4 h-4" style={{ color: "var(--text-muted)" }} />
+                <BellOff className="w-3.5 h-3.5" style={{ color: "var(--text-muted)" }} />
               )}
             </div>
             <div className="min-w-0">
-              <div className="font-bold text-xs truncate" style={{ color: "var(--text-primary)" }}>
-                {t.enableAlertSounds || (lang === "ar" ? "نغمات وأصوات التنبيه" : "Alert Sounds")}
+              <div className="font-bold text-[11.5px] truncate" style={{ color: "var(--text-primary)" }}>
+                {t.enableAlertSounds || lbl("نغمات وأصوات التنبيه", "Alert Sounds")}
               </div>
-              <div className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
-                {lang === "ar" ? "تحذيرات الطيران الحساسة" : "Critical warnings audio"}
+              <div className="text-[10px] truncate" style={{ color: "var(--text-muted)" }}>
+                {lbl("تحذيرات الطيران الحساسة", "Critical warnings audio")}
               </div>
             </div>
           </div>
@@ -1905,15 +2797,15 @@ function SoundsTab({ lang, t, user }) {
               updateConfig({ alertSounds: next });
             }}
             disabled={!canEdit}
-            className="relative w-11 h-6 rounded-full transition disabled:opacity-50 shrink-0 cursor-pointer"
+            className="relative w-10 h-5 rounded-full transition disabled:opacity-50 shrink-0 cursor-pointer"
             style={{
               backgroundColor: alertSoundsEnabled ? "#f59e0b" : "var(--border-default)",
             }}
           >
             <span
-              className="absolute left-0 top-1 w-4 h-4 bg-white rounded-full shadow-xs transition-transform"
+              className="absolute left-0 top-0.5 w-4 h-4 bg-white rounded-full shadow-xs transition-transform"
               style={{
-                transform: alertSoundsEnabled ? "translateX(24px)" : "translateX(4px)",
+                transform: alertSoundsEnabled ? "translateX(22px)" : "translateX(2px)",
               }}
             />
           </button>
@@ -1921,12 +2813,12 @@ function SoundsTab({ lang, t, user }) {
 
         {soundsEnabled && (
           <>
-            <div className="p-2.5 rounded-lg" style={innerStyle}>
-              <div className="flex items-center justify-between mb-1.5">
-                <div className="text-[11px] font-bold" style={{ color: "var(--text-muted)" }}>
-                  {t.volume || (lang === "ar" ? "مستوى الصوت العام" : "Volume")}
+            <div className="p-2 rounded-md" style={innerStyle}>
+              <div className="flex items-center justify-between mb-1">
+                <div className="text-[10.5px] font-bold" style={{ color: "var(--text-muted)" }}>
+                  {t.volume || lbl("مستوى الصوت العام", "Volume")}
                 </div>
-                <div className="text-xs font-mono font-bold" style={{ color: "var(--brand-primary)" }}>
+                <div className="text-[11px] font-mono font-bold" style={{ color: "var(--brand-primary)" }}>
                   {Math.round(soundsVolume * 100)}%
                 </div>
               </div>
@@ -1946,11 +2838,11 @@ function SoundsTab({ lang, t, user }) {
               />
             </div>
 
-            <div className="p-2.5 rounded-lg" style={innerStyle}>
-              <div className="text-[11px] font-bold mb-1.5" style={{ color: "var(--text-muted)" }}>
-                {t.testSounds || (lang === "ar" ? "معاينة النغمات" : "Test System Sounds")}
+            <div className="p-2 rounded-md" style={innerStyle}>
+              <div className="text-[10.5px] font-bold mb-1" style={{ color: "var(--text-muted)" }}>
+                {t.testSounds || lbl("معاينة النغمات", "Test System Sounds")}
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-3 gap-1">
                 {SOUND_TYPES.map((s) => {
                   const SIcon = SOUND_ICON_MAP[s.iconName] || Bell;
                   return (
@@ -1958,16 +2850,16 @@ function SoundsTab({ lang, t, user }) {
                       type="button"
                       key={s.key}
                       onClick={() => s.play()}
-                      className="flex flex-col items-center gap-1 p-2 rounded-lg transition active:scale-95 hover:opacity-90 cursor-pointer"
+                      className="flex flex-col items-center gap-0.5 p-1.5 rounded-md transition active:scale-95 hover:opacity-90 cursor-pointer"
                       style={{
                         backgroundColor: "var(--bg-card)",
                         border: "1px solid var(--border-default)",
                       }}
-                      title={lang === "ar" ? "انقر للاستماع للنغمة" : "Click to test sound"}
+                      title={lbl("انقر للاستماع للنغمة", "Click to test sound")}
                     >
-                      <SIcon className="w-4 h-4" style={{ color: "var(--brand-primary)" }} />
-                      <span className="text-[10px] font-bold truncate" style={{ color: "var(--text-primary)" }}>
-                        {lang === "ar" ? s.label_ar : s.label_en}
+                      <SIcon className="w-3.5 h-3.5" style={{ color: "var(--brand-primary)" }} />
+                      <span className="text-[9.5px] font-bold truncate" style={{ color: "var(--text-primary)" }}>
+                        {lbl(s.label_ar, s.label_en)}
                       </span>
                     </button>
                   );
@@ -1978,12 +2870,12 @@ function SoundsTab({ lang, t, user }) {
             <button
               type="button"
               onClick={() => testNotificationSystem()}
-              className="w-full px-3 py-2 rounded-lg text-white font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+              className="w-full px-3 py-1.5 rounded-md text-white font-bold text-[11px] flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
               style={{ background: "var(--brand-gradient)" }}
             >
               <Bell className="w-3.5 h-3.5" />
               <span>
-                {lang === "ar" ? "تجربة الإشعار والصوت الفوري" : "Test Notification & Audio"}
+                {lbl("تجربة الإشعار والصوت الفوري", "Test Notification & Audio")}
               </span>
             </button>
           </>
@@ -1991,35 +2883,35 @@ function SoundsTab({ lang, t, user }) {
       </section>
 
       {/* Column 3 (4 cols): Recent Notifications Log */}
-      <section className="lg:col-span-4 space-y-2.5 p-3.5 rounded-xl" style={cardStyle}>
-        <div className="flex items-center justify-between pb-2 border-b" style={{ borderColor: "var(--border-default)" }}>
-          <div className="flex items-center gap-2 font-bold text-sm" style={{ color: "var(--text-primary)" }}>
-            <div className="w-7 h-7 rounded-lg flex items-center justify-center bg-sky-500/10 text-sky-500 shrink-0">
-              <Clock className="w-4 h-4" />
+      <section className="lg:col-span-4 space-y-2 p-2.5 rounded-lg" style={cardStyle}>
+        <div className="flex items-center justify-between pb-1.5 border-b" style={{ borderColor: "var(--border-default)" }}>
+          <div className="flex items-center gap-1.5 font-bold text-xs" style={{ color: "var(--text-primary)" }}>
+            <div className="w-6 h-6 rounded-md flex items-center justify-center bg-sky-500/10 text-sky-500 shrink-0">
+              <Clock className="w-3.5 h-3.5" />
             </div>
-            <span>{lang === "ar" ? `سجل الإشعارات (${history.length})` : `Notifications (${history.length})`}</span>
+            <span>{lbl(`سجل الإشعارات (${history.length})`, `Notifications (${history.length})`)}</span>
           </div>
           {history.length > 0 && (
             <button
               type="button"
               onClick={handleClearHistory}
-              className="text-xs font-semibold text-rose-500 hover:underline cursor-pointer"
+              className="text-[11px] font-semibold text-rose-500 hover:underline cursor-pointer"
             >
-              {lang === "ar" ? "مسح السجل" : "Clear"}
+              {lbl("مسح السجل", "Clear")}
             </button>
           )}
         </div>
 
         {history.length === 0 ? (
-          <div className="text-center py-8 text-xs" style={{ color: "var(--text-muted)" }}>
-            {lang === "ar" ? "لا توجد إشعارات سابقة مسجلة" : "No recorded notifications"}
+          <div className="text-center py-6 text-xs" style={{ color: "var(--text-muted)" }}>
+            {lbl("لا توجد إشعارات سابقة مسجلة", "No recorded notifications")}
           </div>
         ) : (
-          <div className="space-y-1.5 max-h-[380px] overflow-y-auto pr-1">
+          <div className="space-y-1 max-h-[340px] overflow-y-auto pr-1">
             {history.slice(0, 15).map((item) => (
               <div
                 key={item.id}
-                className="p-2 rounded-lg border text-xs flex items-start justify-between gap-2"
+                className="p-1.5 rounded-md border text-[11px] flex items-start justify-between gap-2"
                 style={innerStyle}
               >
                 <div className="min-w-0">
@@ -2027,12 +2919,12 @@ function SoundsTab({ lang, t, user }) {
                     {item.title}
                   </div>
                   {item.body && (
-                    <div className="text-[11px] line-clamp-2" style={{ color: "var(--text-muted)" }}>
+                    <div className="text-[10px] line-clamp-2" style={{ color: "var(--text-muted)" }}>
                       {item.body}
                     </div>
                   )}
                 </div>
-                <div className="text-[10px] font-mono shrink-0" style={{ color: "var(--text-muted)" }}>
+                <div className="text-[9.5px] font-mono shrink-0" style={{ color: "var(--text-muted)" }}>
                   {new Date(item.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                 </div>
               </div>
@@ -2059,14 +2951,19 @@ function AppearanceTab({
 }) {
   const [draft, setDraft] = useState(settings || {});
   const [saving, setSaving] = useState(false);
-  const [activeSubSection, setActiveSubSection] = useState("all");
-  const isAr = lang === "ar";
-  const [headerToolsList, setHeaderToolsList] = useState(() => getHeaderToolsConfig());
+  const [activeSubSection, setActiveSubSection] = useState("themes");
+  const [isDarkModeLocal, setIsDarkModeLocal] = useState(() =>
+    typeof document !== "undefined" ? document.documentElement.classList.contains("dark") : false
+  );
+  const langMode = normalizeLangMode(lang);
+  const lbl = (ar, en) => biText(langMode, ar, en);
+  const [headerToolsList, setHeaderToolsList] = useState(() =>
+    getHeaderToolsConfig().filter((it) => it.id !== "lang")
+  );
   const [contextMenuDraft, setContextMenuDraft] = useState(() =>
     getFlightContextMenuConfig()
   );
   const [opForms, setOpForms] = useState(() => listOperationalFormsSync());
-  const [showAiFormScanner, setShowAiFormScanner] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -2076,10 +2973,22 @@ function AppearanceTab({
       })
       .catch(() => {});
     const onFormsUpdated = () => setOpForms(listOperationalFormsSync());
+    const onMenuCfgUpdated = () => {
+      const latestMenu = getFlightContextMenuConfig();
+      const latestPermitCfg = getPermitPopupDisplayConfig();
+      setContextMenuDraft(latestMenu);
+      setDraft((prev) => ({
+        ...prev,
+        flightContextMenuConfig: latestMenu,
+        permitPopupDisplayConfig: latestPermitCfg,
+      }));
+    };
     window.addEventListener("aeroops:forms-updated", onFormsUpdated);
+    window.addEventListener(FLIGHT_CONTEXT_MENU_EVENT, onMenuCfgUpdated);
     return () => {
       mounted = false;
       window.removeEventListener("aeroops:forms-updated", onFormsUpdated);
+      window.removeEventListener(FLIGHT_CONTEXT_MENU_EVENT, onMenuCfgUpdated);
     };
   }, []);
 
@@ -2109,17 +3018,173 @@ function AppearanceTab({
       }
       showToast(
         nextShow
-          ? isAr
-            ? `✅ يظهر النموذج "${updated.name}" الآن في القائمة المنسدلة للرحلة`
-            : `"${updated.name}" added to flight dropdown menu`
-          : isAr
-          ? `تم إخفاء "${updated.name}" من القائمة المنسدلة للرحلة`
-          : `"${updated.name}" hidden from flight dropdown menu`,
+          ? lbl(
+              `✅ يظهر النموذج "${updated.name}" الآن في القائمة المنسدلة للرحلة`,
+              `"${updated.name}" added to flight dropdown menu`
+            )
+          : lbl(
+              `تم إخفاء "${updated.name}" من القائمة المنسدلة للرحلة`,
+              `"${updated.name}" hidden from flight dropdown menu`
+            ),
         "info"
       );
     } catch (err) {
-      showToast("❌ تعذر تحديث حالة النموذج: " + err.message, "error");
+      showToast("❌ " + lbl("تعذر تحديث حالة النموذج: ", "Failed to update form status: ") + err.message, "error");
     }
+  };
+
+  const jlFormRecord = useMemo(
+    () => opForms.find((f) => String(f?.id) === JOURNEY_LOG_FORM_ID),
+    [opForms]
+  );
+
+  const rqstFormRecord = useMemo(
+    () => opForms.find((f) => String(f?.id) === PERMIT_RQST_FORM_ID),
+    [opForms]
+  );
+
+  const isJourneyLogFormEnabled = useMemo(() => {
+    if (jlFormRecord) return jlFormRecord.showInContextMenu !== false;
+    if (typeof draft.enableJourneyLogForm === "boolean") return draft.enableJourneyLogForm;
+    if (typeof draft.tabPreferences?.__enableJourneyLogForm === "boolean") {
+      return draft.tabPreferences.__enableJourneyLogForm;
+    }
+    try {
+      return localStorage.getItem("aeroops.enableJourneyLogForm") !== "false";
+    } catch {
+      return true;
+    }
+  }, [jlFormRecord, draft.enableJourneyLogForm, draft.tabPreferences]);
+
+  const isPermitRqstFormEnabled = useMemo(() => {
+    if (rqstFormRecord) return rqstFormRecord.showInContextMenu !== false;
+    if (typeof draft.enablePermitRqstForm === "boolean") return draft.enablePermitRqstForm;
+    if (typeof draft.tabPreferences?.__enablePermitRqstForm === "boolean") {
+      return draft.tabPreferences.__enablePermitRqstForm;
+    }
+    try {
+      return localStorage.getItem("aeroops.enablePermitRqstForm") !== "false";
+    } catch {
+      return true;
+    }
+  }, [rqstFormRecord, draft.enablePermitRqstForm, draft.tabPreferences]);
+
+  const isScheduleJlPhotoEnabled = useMemo(() => {
+    if (typeof draft.enableScheduleJlPhoto === "boolean") return draft.enableScheduleJlPhoto;
+    if (typeof draft.tabPreferences?.__enableScheduleJlPhoto === "boolean") {
+      return draft.tabPreferences.__enableScheduleJlPhoto;
+    }
+    try {
+      return localStorage.getItem("aeroops.enableScheduleJlPhoto") !== "false";
+    } catch {
+      return true;
+    }
+  }, [draft.enableScheduleJlPhoto, draft.tabPreferences]);
+
+  const handleToggleJourneyLogForm = async (nextEnabled) => {
+    const flag = typeof nextEnabled === "boolean" ? nextEnabled : !isJourneyLogFormEnabled;
+    try {
+      await setJourneyLogFormEnabledInSettings(flag);
+      setOpForms(listOperationalFormsSync());
+      let nextMenu = contextMenuDraft;
+      if (flag) {
+        const parentDisabled = contextMenuDraft.some(
+          (it) => it.id === "operational_forms" && it.enabled === false
+        );
+        if (parentDisabled) {
+          nextMenu = contextMenuDraft.map((it) =>
+            it.id === "operational_forms" ? { ...it, enabled: true } : it
+          );
+          setContextMenuDraft(nextMenu);
+          saveFlightContextMenuConfig(nextMenu);
+        }
+      }
+      const nextDraft = {
+        ...draft,
+        enableJourneyLogForm: flag,
+        flightContextMenuConfig: nextMenu,
+      };
+      setDraft(nextDraft);
+      notifyAndSyncLive(nextDraft);
+      showToast(
+        flag
+          ? lbl(
+              "✅ تم تفعيل نموذج Journey Log (LWA/FO/F03 REV 00) في النماذج والقائمة المنسدلة للرحلة",
+              "Official Journey Log (LWA/FO/F03 REV 00) enabled in Forms & Flight Menu"
+            )
+          : lbl(
+              "تم إيقاف ظهور نموذج Journey Log في القائمة المنسدلة للرحلة",
+              "Official Journey Log disabled in Flight Menu"
+            ),
+        "info"
+      );
+    } catch (err) {
+      showToast("❌ " + lbl("تعذر تحديث إعداد نموذج سجل الرحلة: ", "Failed updating Journey Log form setting: ") + err.message, "error");
+    }
+  };
+
+  const handleTogglePermitRqstForm = async (nextEnabled) => {
+    const flag = typeof nextEnabled === "boolean" ? nextEnabled : !isPermitRqstFormEnabled;
+    try {
+      await setPermitRqstFormEnabledInSettings(flag);
+      setOpForms(listOperationalFormsSync());
+      let nextMenu = contextMenuDraft;
+      if (flag) {
+        const parentDisabled = contextMenuDraft.some(
+          (it) => it.id === "operational_forms" && it.enabled === false
+        );
+        if (parentDisabled) {
+          nextMenu = contextMenuDraft.map((it) =>
+            it.id === "operational_forms" ? { ...it, enabled: true } : it
+          );
+          setContextMenuDraft(nextMenu);
+          saveFlightContextMenuConfig(nextMenu);
+        }
+      }
+      const nextDraft = {
+        ...draft,
+        enablePermitRqstForm: flag,
+        flightContextMenuConfig: nextMenu,
+      };
+      setDraft(nextDraft);
+      notifyAndSyncLive(nextDraft);
+      showToast(
+        flag
+          ? lbl(
+              "✅ تم تفعيل نموذج طلب تصريح الطيران و PPR في النماذج والقائمة المنسدلة للرحلة",
+              "Flight Permit & PPR Request form enabled in Forms & Flight Menu"
+            )
+          : lbl(
+              "تم إيقاف ظهور نموذج طلب تصريح الطيران و PPR في القائمة المنسدلة للرحلة",
+              "Flight Permit & PPR Request form disabled in Flight Menu"
+            ),
+        "info"
+      );
+    } catch (err) {
+      showToast("❌ " + lbl("تعذر تحديث إعداد نموذج التصريح و PPR: ", "Failed updating Permit & PPR setting: ") + err.message, "error");
+    }
+  };
+
+  const handleToggleScheduleJlPhoto = (nextEnabled) => {
+    const flag = typeof nextEnabled === "boolean" ? nextEnabled : !isScheduleJlPhotoEnabled;
+    try {
+      localStorage.setItem("aeroops.enableScheduleJlPhoto", String(flag));
+    } catch {}
+    const nextDraft = { ...draft, enableScheduleJlPhoto: flag };
+    setDraft(nextDraft);
+    notifyAndSyncLive(nextDraft);
+    showToast(
+      flag
+        ? lbl(
+            "✅ تم تفعيل تصوير وحفظ الجورني لوق في ماي سكجول وكرو بورتال",
+            "My Schedule Journey Log camera capture enabled"
+          )
+        : lbl(
+            "تم إيقاف ميزة تصوير الجورني لوق في ماي سكجول",
+            "My Schedule Journey Log camera capture disabled"
+          ),
+      "info"
+    );
   };
 
   const toggleFlightMenuItem = (id) => {
@@ -2158,9 +3223,10 @@ function AppearanceTab({
     setDraft(nextDraft);
     notifyAndSyncLive(nextDraft);
     showToast(
-      isAr
-        ? "تمت استعادة الترتيب والعناصر الافتراضية للقائمة المنسدلة للرحلة"
-        : "Reset flight dropdown menu to defaults",
+      lbl(
+        "تمت استعادة الترتيب والعناصر الافتراضية للقائمة المنسدلة للرحلة",
+        "Reset flight dropdown menu to defaults"
+      ),
       "info"
     );
   };
@@ -2184,13 +3250,13 @@ function AppearanceTab({
       item.id === id ? { ...item, enabled: !item.enabled } : item
     );
     syncHeaderToolsChange(updated);
-    showToast(isAr ? "تم تحديث إظهار/إخفاء الأداة" : "Tool visibility updated", "success");
+    showToast(lbl("تم تحديث إظهار/إخفاء الأداة", "Tool visibility updated"), "success");
   };
 
   const handleToggleHeaderToolDirect = (id) => {
     const updated = toggleHeaderToolDirect(headerToolsList, id);
     syncHeaderToolsChange(updated);
-    showToast(isAr ? "تم تحديث مكان عرض الأداة" : "Tool placement updated", "success");
+    showToast(lbl("تم تحديث مكان عرض الأداة", "Tool placement updated"), "success");
   };
 
   const handleMoveHeaderToolUp = (idx) => {
@@ -2264,11 +3330,31 @@ function AppearanceTab({
     const onFlightMenuChange = () => {
       setContextMenuDraft(getFlightContextMenuConfig());
     };
+    const onThemeExternal = (e) => {
+      const nextTheme = e?.detail;
+      if (nextTheme) {
+        setDraft((prev) => ({
+          ...(prev || {}),
+          globalTheme: nextTheme,
+          portalTheme: nextTheme,
+        }));
+      }
+      if (typeof document !== "undefined") {
+        setIsDarkModeLocal(document.documentElement.classList.contains("dark"));
+      }
+    };
+    const onDarkExternal = (e) => {
+      setIsDarkModeLocal(Boolean(e?.detail));
+    };
     window.addEventListener(SCHEDULE_DESIGN_EVENT, onDesignChange);
     window.addEventListener(FLIGHT_CONTEXT_MENU_EVENT, onFlightMenuChange);
+    window.addEventListener("aeroops:themeChanged", onThemeExternal);
+    window.addEventListener("aeroops:darkModeChanged", onDarkExternal);
     return () => {
       window.removeEventListener(SCHEDULE_DESIGN_EVENT, onDesignChange);
       window.removeEventListener(FLIGHT_CONTEXT_MENU_EVENT, onFlightMenuChange);
+      window.removeEventListener("aeroops:themeChanged", onThemeExternal);
+      window.removeEventListener("aeroops:darkModeChanged", onDarkExternal);
     };
   }, []);
 
@@ -2298,15 +3384,18 @@ function AppearanceTab({
   const canChangeNavLayout = checkPerm(user, "settings.nav_layout");
   const canChangeTabPrefs = checkPerm(user, "settings.tab_prefs");
   const canConfigureHeaderTools = checkPerm(user, "settings.header_tools") || canChangeTabPrefs;
-  const canUseAiFormScanner = checkPerm(user, "forms.ai_scanner");
 
   const [menuModalOpen, setMenuModalOpen] = useState(false);
   const [editingMenu, setEditingMenu] = useState(null);
+  const [expandedMenuId, setExpandedMenuId] = useState(null);
+  const [tabSearch, setTabSearch] = useState("");
   const [menuDraft, setMenuDraft] = useState({
     id: "",
     label_ar: "",
     label_en: "",
     icon: "Layers",
+    defaultTab: "",
+    assignedTabs: [],
   });
 
   const customMenus = useMemo(() => {
@@ -2363,12 +3452,24 @@ function AppearanceTab({
     return [];
   }, [draft.navItemsOrder, draft.tabPreferences]);
 
+  const defaultOccTab = useMemo(() => {
+    if (draft.defaultOccTab) return draft.defaultOccTab;
+    if (draft.tabPreferences?.__defaultOccTab) return draft.tabPreferences.__defaultOccTab;
+    if (settings?.defaultOccTab) return settings.defaultOccTab;
+    try {
+      const raw = localStorage.getItem("aeroops.defaultOccTab");
+      if (raw) return raw;
+    } catch {}
+    return "schedule";
+  }, [draft.defaultOccTab, draft.tabPreferences, settings?.defaultOccTab]);
+
   const notifyAndSyncLive = (updatedDraft) => {
     try {
       const cleanCustomMenus = updatedDraft.customMenus || customMenus;
       const cleanTabOrder = updatedDraft.tabOrder || tabOrder;
       const cleanMoreMenu = updatedDraft.moreMenuConfig || moreMenuConfig;
       const cleanNavItemsOrder = updatedDraft.navItemsOrder || navItemsOrder;
+      const cleanDefaultOccTab = updatedDraft.defaultOccTab || defaultOccTab || "schedule";
       const cleanHeaderToolsList = updatedDraft.headerToolsList || headerToolsList;
       const cleanHeaderToolsLayout =
         updatedDraft.headerToolsLayout ||
@@ -2382,18 +3483,40 @@ function AppearanceTab({
         getScheduleDesign(DEFAULT_SCHEDULE_DESIGN);
       const cleanFlightContextMenu =
         updatedDraft.flightContextMenuConfig || contextMenuDraft;
+      const cleanEnableScheduleJlPhoto =
+        typeof updatedDraft.enableScheduleJlPhoto === "boolean"
+          ? updatedDraft.enableScheduleJlPhoto
+          : typeof updatedDraft.tabPreferences?.__enableScheduleJlPhoto === "boolean"
+          ? updatedDraft.tabPreferences.__enableScheduleJlPhoto
+          : isScheduleJlPhotoEnabled;
+      const cleanEnableJourneyLogForm =
+        typeof updatedDraft.enableJourneyLogForm === "boolean"
+          ? updatedDraft.enableJourneyLogForm
+          : typeof updatedDraft.tabPreferences?.__enableJourneyLogForm === "boolean"
+          ? updatedDraft.tabPreferences.__enableJourneyLogForm
+          : isJourneyLogFormEnabled;
+      const cleanEnablePermitRqstForm =
+        typeof updatedDraft.enablePermitRqstForm === "boolean"
+          ? updatedDraft.enablePermitRqstForm
+          : typeof updatedDraft.tabPreferences?.__enablePermitRqstForm === "boolean"
+          ? updatedDraft.tabPreferences.__enablePermitRqstForm
+          : isPermitRqstFormEnabled;
       const cleanTabPreferences = {
         ...(updatedDraft.tabPreferences || {}),
         __customMenus: cleanCustomMenus,
         __tabOrder: cleanTabOrder,
         __moreMenuConfig: cleanMoreMenu,
         __navItemsOrder: cleanNavItemsOrder,
+        __defaultOccTab: cleanDefaultOccTab,
         __headerToolsList: cleanHeaderToolsList,
         __headerToolsLayout: cleanHeaderToolsLayout,
         __crewContactCard: cleanCrewCard,
         __airportCard: cleanAirportCard,
         __scheduleDesign: cleanScheduleDesign,
         __flightContextMenuConfig: cleanFlightContextMenu,
+        __enableScheduleJlPhoto: cleanEnableScheduleJlPhoto,
+        __enableJourneyLogForm: cleanEnableJourneyLogForm,
+        __enablePermitRqstForm: cleanEnablePermitRqstForm,
       };
 
       localStorage.setItem("aeroops.tabPreferences", JSON.stringify(cleanTabPreferences));
@@ -2401,8 +3524,12 @@ function AppearanceTab({
       localStorage.setItem("aeroops.tabOrder", JSON.stringify(cleanTabOrder));
       localStorage.setItem("aeroops.moreMenu", JSON.stringify(cleanMoreMenu));
       localStorage.setItem("aeroops.navItemsOrder", JSON.stringify(cleanNavItemsOrder));
+      localStorage.setItem("aeroops.defaultOccTab", cleanDefaultOccTab);
       localStorage.setItem("aeroops.crewContactCard", JSON.stringify(cleanCrewCard));
       localStorage.setItem("aeroops.airportCard", JSON.stringify(cleanAirportCard));
+      localStorage.setItem("aeroops.enableScheduleJlPhoto", String(cleanEnableScheduleJlPhoto));
+      localStorage.setItem("aeroops.enableJourneyLogForm", String(cleanEnableJourneyLogForm));
+      localStorage.setItem("aeroops.enablePermitRqstForm", String(cleanEnablePermitRqstForm));
 
       try {
         const cache = JSON.parse(localStorage.getItem("aeroops.settingsCache") || "{}");
@@ -2410,7 +3537,11 @@ function AppearanceTab({
         if (updatedDraft.portalCustomIcons !== undefined) cache.portalCustomIcons = updatedDraft.portalCustomIcons;
         if (updatedDraft.portalWatermarkLogo !== undefined) cache.portalWatermarkLogo = updatedDraft.portalWatermarkLogo;
         if (updatedDraft.portalWatermarkOpacity !== undefined) cache.portalWatermarkOpacity = updatedDraft.portalWatermarkOpacity;
+        cache.defaultOccTab = cleanDefaultOccTab;
         cache.scheduleDesign = cleanScheduleDesign;
+        cache.enableScheduleJlPhoto = cleanEnableScheduleJlPhoto;
+        cache.enableJourneyLogForm = cleanEnableJourneyLogForm;
+        cache.enablePermitRqstForm = cleanEnablePermitRqstForm;
         localStorage.setItem("aeroops.settingsCache", JSON.stringify(cache));
       } catch {}
 
@@ -2422,9 +3553,13 @@ function AppearanceTab({
         tabOrder: cleanTabOrder,
         moreMenuConfig: cleanMoreMenu,
         navItemsOrder: cleanNavItemsOrder,
+        defaultOccTab: cleanDefaultOccTab,
         crewContactCard: cleanCrewCard,
         airportCard: cleanAirportCard,
         scheduleDesign: cleanScheduleDesign,
+        enableScheduleJlPhoto: cleanEnableScheduleJlPhoto,
+        enableJourneyLogForm: cleanEnableJourneyLogForm,
+        enablePermitRqstForm: cleanEnablePermitRqstForm,
         portalIconStyle: updatedDraft.portalIconStyle !== undefined ? updatedDraft.portalIconStyle : prev?.portalIconStyle,
         portalCustomIcons: updatedDraft.portalCustomIcons !== undefined ? updatedDraft.portalCustomIcons : prev?.portalCustomIcons,
         portalWatermarkLogo: updatedDraft.portalWatermarkLogo !== undefined ? updatedDraft.portalWatermarkLogo : prev?.portalWatermarkLogo,
@@ -2437,13 +3572,72 @@ function AppearanceTab({
     }
   };
 
-  const setTabPosition = (id, position) => {
+  const updateDefaultOccTab = (nextTabId) => {
+    const cleanVal = nextTabId || "schedule";
     const updatedDraft = {
       ...draft,
-      tabPreferences: { ...(draft.tabPreferences || {}), [id]: position },
+      defaultOccTab: cleanVal,
+      tabPreferences: {
+        ...(draft.tabPreferences || {}),
+        __defaultOccTab: cleanVal,
+      },
     };
     setDraft(updatedDraft);
     notifyAndSyncLive(updatedDraft);
+  };
+
+  const updateCustomMenuDefaultTab = (menuId, nextDefaultTab) => {
+    const updatedMenus = customMenus.map((m) =>
+      m.id === menuId ? { ...m, defaultTab: nextDefaultTab } : m
+    );
+    const updatedDraft = {
+      ...draft,
+      customMenus: updatedMenus,
+      tabPreferences: {
+        ...(draft.tabPreferences || {}),
+        __customMenus: updatedMenus,
+      },
+    };
+    setDraft(updatedDraft);
+    notifyAndSyncLive(updatedDraft);
+  };
+
+  const updateMoreMenuConfig = (partial) => {
+    const nextMore = { ...moreMenuConfig, ...partial };
+    const updatedDraft = {
+      ...draft,
+      moreMenuConfig: nextMore,
+      tabPreferences: {
+        ...(draft.tabPreferences || {}),
+        __moreMenuConfig: nextMore,
+      },
+    };
+    setDraft(updatedDraft);
+    notifyAndSyncLive(updatedDraft);
+  };
+
+  const setTabPosition = (id, position) => {
+    const nextMore =
+      position === "more" && !moreMenuConfig?.enabled
+        ? { ...moreMenuConfig, enabled: true }
+        : moreMenuConfig;
+    const updatedDraft = {
+      ...draft,
+      moreMenuConfig: nextMore,
+      tabPreferences: {
+        ...(draft.tabPreferences || {}),
+        [id]: position,
+        __moreMenuConfig: nextMore,
+      },
+    };
+    setDraft(updatedDraft);
+    notifyAndSyncLive(updatedDraft);
+  };
+
+  const toggleTabInCustomMenu = (tabId, menuId) => {
+    const curPos = getTabPosition(tabId);
+    const nextPos = curPos === menuId ? "primary" : menuId;
+    setTabPosition(tabId, nextPos);
   };
 
   const getMenuTabsCount = (menuId) => {
@@ -2452,35 +3646,50 @@ function AppearanceTab({
 
   const handleSaveMenu = (data) => {
     const list = [...customMenus];
+    const targetId = editingMenu ? editingMenu.id : `menu_${Date.now()}`;
+    const { assignedTabs, ...menuMeta } = data;
     let updated;
     if (editingMenu) {
       updated = list.map((m) =>
-        m.id === editingMenu.id ? { ...m, ...data } : m
+        m.id === editingMenu.id ? { ...m, ...menuMeta } : m
       );
     } else {
-      const newId = `menu_${Date.now()}`;
-      updated = [...list, { id: newId, ...data }];
+      updated = [...list, { id: targetId, ...menuMeta }];
     }
+
+    const updatedPrefs = { ...(draft.tabPreferences || {}) };
+    if (Array.isArray(assignedTabs)) {
+      const assignedSet = new Set(assignedTabs);
+      ALL_TABS_CONFIG.forEach((tb) => {
+        const curPos = updatedPrefs[tb.id] || DEFAULT_TAB_PREFERENCES[tb.id] || "more";
+        if (assignedSet.has(tb.id)) {
+          updatedPrefs[tb.id] = targetId;
+        } else if (curPos === targetId) {
+          updatedPrefs[tb.id] = "primary";
+        }
+      });
+    }
+    updatedPrefs.__customMenus = updated;
+
     const updatedDraft = {
       ...draft,
       customMenus: updated,
-      tabPreferences: {
-        ...(draft.tabPreferences || {}),
-        __customMenus: updated,
-      },
+      tabPreferences: updatedPrefs,
     };
     setDraft(updatedDraft);
     notifyAndSyncLive(updatedDraft);
     setMenuModalOpen(false);
     setEditingMenu(null);
-    showToast(isAr ? "تم حفظ القائمة بنجاح" : "Menu saved successfully");
+    setExpandedMenuId(targetId);
+    showToast(lbl("تم حفظ القائمة وتطبيق الأقسام المختارة بنجاح", "Menu & assigned modules saved"));
   };
 
   const handleDeleteMenu = async (menuId) => {
     const ok = await confirmAction(
-      isAr
-        ? "هل أنت متأكد من حذف هذه القائمة؟ سيتم نقل جميع التبويبات التابعة لها تلقائياً إلى قائمة المزيد (More)."
-        : "Are you sure you want to delete this menu? Tabs inside it will be moved to 'More'."
+      lbl(
+        "هل أنت متأكد من حذف هذه القائمة؟ سيتم نقل جميع التبويبات التابعة لها تلقائياً إلى قائمة المزيد (More).",
+        "Are you sure you want to delete this menu? Tabs inside it will be moved to 'More'."
+      )
     );
     if (!ok) return;
 
@@ -2501,9 +3710,10 @@ function AppearanceTab({
     setDraft(updatedDraft);
     notifyAndSyncLive(updatedDraft);
     showToast(
-      isAr
-        ? "تم حذف القائمة ونقل التبويبات إلى المزيد"
-        : "Menu deleted and tabs moved to More"
+      lbl(
+        "تم حذف القائمة ونقل التبويبات إلى المزيد",
+        "Menu deleted and tabs moved to More"
+      )
     );
   };
 
@@ -2598,7 +3808,9 @@ function AppearanceTab({
     });
 
     // More menu
-    const moreTabsCount = ALL_TABS_CONFIG.filter((t) => getTabPosition(t.id) === "more").length;
+    const moreTabsCount = ALL_TABS_CONFIG.filter(
+      (t) => getTabPosition(t.id) === "more"
+    ).length;
     if (moreMenuConfig.enabled && moreTabsCount > 0) {
       items.push({
         id: "more",
@@ -2703,9 +3915,10 @@ function AppearanceTab({
     window.dispatchEvent(new Event("aeroops:prefsChanged"));
 
     showToast(
-      isAr
-        ? `✨ تم تطبيق نمط (${themeObj?.nameAr || themeId}) فورياً على كامل النظام وكرو بورتال`
-        : `✨ Applied theme (${themeObj?.name || themeId}) across system & Crew Portal`,
+      lbl(
+        `✨ تم تطبيق نمط (${themeObj?.nameAr || themeId}) فورياً على كامل النظام وكرو بورتال`,
+        `✨ Applied theme (${themeObj?.name || themeId}) across system & Crew Portal`
+      ),
       "info"
     );
   };
@@ -2717,9 +3930,10 @@ function AppearanceTab({
     setDraft(nextDraft);
     notifyAndSyncLive(nextDraft);
     showToast(
-      isAr
-        ? `تم اعتماد تصميم جدول الرحلات: ${designObj?.nameAr || applied}`
-        : `Applied Schedule Board design: ${designObj?.nameEn || applied}`,
+      lbl(
+        `تم اعتماد تصميم جدول الرحلات: ${designObj?.nameAr || applied}`,
+        `Applied Schedule Board design: ${designObj?.nameEn || applied}`
+      ),
       "success"
     );
   };
@@ -2743,18 +3957,25 @@ function AppearanceTab({
         (typeof window !== "undefined" && localStorage.getItem("aeroops.headerToolsLayout")) ||
         "direct";
       const cleanFlightContextMenu = contextMenuDraft;
+      const cleanEnableScheduleJlPhoto = isScheduleJlPhotoEnabled;
+      const cleanEnableJourneyLogForm = isJourneyLogFormEnabled;
+      const cleanEnablePermitRqstForm = isPermitRqstFormEnabled;
       const cleanTabPreferences = {
         ...(draft.tabPreferences || {}),
         __customMenus: cleanCustomMenus,
         __tabOrder: cleanTabOrder,
         __moreMenuConfig: cleanMoreMenu,
         __navItemsOrder: cleanNavItemsOrder,
+        __defaultOccTab: defaultOccTab || "schedule",
         __headerToolsList: cleanHeaderToolsList,
         __headerToolsLayout: cleanHeaderToolsLayout,
         __crewContactCard: crewCardDraft,
         __airportCard: airportCardDraft,
         __scheduleDesign: cleanScheduleDesign,
         __flightContextMenuConfig: cleanFlightContextMenu,
+        __enableScheduleJlPhoto: cleanEnableScheduleJlPhoto,
+        __enableJourneyLogForm: cleanEnableJourneyLogForm,
+        __enablePermitRqstForm: cleanEnablePermitRqstForm,
       };
       const payload = {
         ...settings,
@@ -2763,6 +3984,9 @@ function AppearanceTab({
         portalTheme: unifiedTheme,
         scheduleDesign: cleanScheduleDesign,
         flightContextMenuConfig: cleanFlightContextMenu,
+        enableScheduleJlPhoto: cleanEnableScheduleJlPhoto,
+        enableJourneyLogForm: cleanEnableJourneyLogForm,
+        enablePermitRqstForm: cleanEnablePermitRqstForm,
         portalIconStyle: draft.portalIconStyle || "vector3d",
         portalCustomIcons: draft.portalCustomIcons || {},
         portalWatermarkLogo: draft.portalWatermarkLogo || "",
@@ -2771,6 +3995,7 @@ function AppearanceTab({
         tabOrder: cleanTabOrder,
         moreMenuConfig: cleanMoreMenu,
         navItemsOrder: cleanNavItemsOrder,
+        defaultOccTab: defaultOccTab || "schedule",
         headerToolsList: cleanHeaderToolsList,
         headerToolsLayout: cleanHeaderToolsLayout,
         tabPreferences: cleanTabPreferences,
@@ -2780,6 +4005,9 @@ function AppearanceTab({
       await settingsAPI.save(payload);
       applyScheduleDesign(cleanScheduleDesign, { persist: true });
       saveFlightContextMenuConfig(cleanFlightContextMenu);
+      localStorage.setItem("aeroops.enableScheduleJlPhoto", String(cleanEnableScheduleJlPhoto));
+      localStorage.setItem("aeroops.enableJourneyLogForm", String(cleanEnableJourneyLogForm));
+      localStorage.setItem("aeroops.enablePermitRqstForm", String(cleanEnablePermitRqstForm));
       const fresh = await settingsAPI.get();
       setSettings(
         fresh
@@ -2789,12 +4017,16 @@ function AppearanceTab({
               portalTheme: unifiedTheme,
               scheduleDesign: cleanScheduleDesign,
               flightContextMenuConfig: cleanFlightContextMenu,
+              enableScheduleJlPhoto: cleanEnableScheduleJlPhoto,
+              enableJourneyLogForm: cleanEnableJourneyLogForm,
+              enablePermitRqstForm: cleanEnablePermitRqstForm,
               portalIconStyle: draft.portalIconStyle || fresh.portalIconStyle || "vector3d",
               portalCustomIcons: draft.portalCustomIcons || fresh.portalCustomIcons || {},
               portalWatermarkLogo: draft.portalWatermarkLogo !== undefined ? draft.portalWatermarkLogo : fresh.portalWatermarkLogo,
               portalWatermarkOpacity: draft.portalWatermarkOpacity !== undefined ? draft.portalWatermarkOpacity : fresh.portalWatermarkOpacity,
               moreMenuConfig: cleanMoreMenu,
               navItemsOrder: cleanNavItemsOrder,
+              defaultOccTab: defaultOccTab || fresh.defaultOccTab || "schedule",
               headerToolsList: cleanHeaderToolsList,
               headerToolsLayout: cleanHeaderToolsLayout,
               crewContactCard: crewCardDraft,
@@ -2807,6 +4039,7 @@ function AppearanceTab({
       localStorage.setItem("aeroops.tabOrder", JSON.stringify(cleanTabOrder));
       localStorage.setItem("aeroops.moreMenu", JSON.stringify(cleanMoreMenu));
       localStorage.setItem("aeroops.navItemsOrder", JSON.stringify(cleanNavItemsOrder));
+      localStorage.setItem("aeroops.defaultOccTab", defaultOccTab || "schedule");
       localStorage.setItem("aeroops.navLayout", draft.navLayout || "top");
       localStorage.setItem("aeroops.headerToolsLayout", cleanHeaderToolsLayout);
       saveHeaderToolsConfig(cleanHeaderToolsList);
@@ -2816,12 +4049,13 @@ function AppearanceTab({
       window.dispatchEvent(new Event("aeroops:headerToolsLayoutChanged"));
       window.dispatchEvent(new Event("aeroops:prefsChanged"));
       showToast(
-        isAr
-          ? "✅ تم حفظ التغييرات وتعميم القوائم والنمط والشريط الرئيسي وتصميم الجدول"
-          : "✅ Settings saved & synced across system"
+        lbl(
+          "✅ تم حفظ التغييرات وتعميم القوائم والنمط والشريط الرئيسي وتصميم الجدول",
+          "✅ Settings saved & synced across system"
+        )
       );
     } catch (e) {
-      showToast("❌ " + (t.failedSave || "فشل الحفظ") + ": " + e.message);
+      showToast("❌ " + lbl("فشل الحفظ", "Save failed") + ": " + e.message);
     } finally {
       setSaving(false);
     }
@@ -2835,15 +4069,31 @@ function AppearanceTab({
     setContextMenuDraft(DEFAULT_FLIGHT_CONTEXT_MENU_ITEMS);
     saveFlightContextMenuConfig(DEFAULT_FLIGHT_CONTEXT_MENU_ITEMS);
     applyScheduleDesign(DEFAULT_SCHEDULE_DESIGN, { persist: true });
+    localStorage.setItem("aeroops.enableScheduleJlPhoto", "true");
+    localStorage.setItem("aeroops.enableJourneyLogForm", "true");
+    localStorage.setItem("aeroops.enablePermitRqstForm", "true");
+    localStorage.setItem("aeroops.defaultOccTab", "schedule");
+    setJourneyLogFormEnabledInSettings(true).catch(() => {});
+    setPermitRqstFormEnabledInSettings(true).catch(() => {});
     setDraft({
       ...draft,
-      tabPreferences: { ...DEFAULT_TAB_PREFERENCES },
+      tabPreferences: {
+        ...DEFAULT_TAB_PREFERENCES,
+        __defaultOccTab: "schedule",
+        __enableScheduleJlPhoto: true,
+        __enableJourneyLogForm: true,
+        __enablePermitRqstForm: true,
+      },
       customMenus: [],
+      defaultOccTab: "schedule",
       navLayout: "top",
       globalTheme: DEFAULT_GLOBAL_THEME,
       portalTheme: DEFAULT_GLOBAL_THEME,
       scheduleDesign: DEFAULT_SCHEDULE_DESIGN,
       flightContextMenuConfig: DEFAULT_FLIGHT_CONTEXT_MENU_ITEMS,
+      enableScheduleJlPhoto: true,
+      enableJourneyLogForm: true,
+      enablePermitRqstForm: true,
     });
     if (canChangeTheme) {
       selectUnifiedTheme(DEFAULT_GLOBAL_THEME);
@@ -2865,30 +4115,30 @@ function AppearanceTab({
     getScheduleDesign(DEFAULT_SCHEDULE_DESIGN);
 
   const SUB_SECTIONS = [
-    { id: "all", ar: "عرض شامل (الكل)", en: "All Sections" },
-    { id: "schedule_design", ar: "تصميم جدول الرحلات", en: "Schedule Designs" },
-    { id: "flight_menu", ar: "القائمة المنسدلة للرحلة", en: "Flight Dropdown Menu" },
-    { id: "themes", ar: "الثيمات والأنماط", en: "Themes" },
-    { id: "header_nav", ar: "الشريط العلوي والقائمة المجمعة", en: "Top Bar & Grouped Menu" },
-    { id: "menus_tabs", ar: "التبويبات والقوائم المخصصة", en: "Menus & Tabs" },
+    { id: "themes", ar: "الثيمات وتصميم الجدول", en: "Themes & Schedule" },
+    { id: "header_nav", ar: "الشريط العلوي والتنقل", en: "Top Bar & Nav" },
+    { id: "menus_tabs", ar: "القوائم والتبويبات", en: "Menus & Tabs" },
+    { id: "flight_menu", ar: "منسدلة الرحلة والنماذج", en: "Flight Menu & Forms" },
     { id: "portal", ar: "بوابة الطاقم", en: "Crew Portal" },
     { id: "crew_card", ar: "بطاقات الطاقم والمطار", en: "Crew & Airport Cards" },
+    { id: "schedule_design", ar: "قوالب الجدول", en: "Schedule Layouts" },
+    { id: "all", ar: "عرض شامل", en: "All Sections" },
   ];
 
   return (
-    <div className="w-full space-y-3">
+    <div className="w-full space-y-2.5">
       {!editable && (
         <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-500 text-xs flex items-center gap-2 font-bold">
-          <Lock className="w-4 h-4 shrink-0" /> {t.readOnly || "عرض فقط"}
+          <Lock className="w-4 h-4 shrink-0" /> {t.readOnly || lbl("عرض فقط", "Read-only")}
         </div>
       )}
 
       {/* Compact Sticky Filter + Action Strip */}
       <div
-        className="p-2 rounded-xl flex flex-wrap items-center justify-between gap-2"
+        className="p-1.5 rounded-xl flex flex-wrap items-center justify-between gap-2"
         style={cardStyle}
       >
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
           {SUB_SECTIONS.map((sec) => {
             const isSel = activeSubSection === sec.id;
             return (
@@ -2896,7 +4146,7 @@ function AppearanceTab({
                 key={sec.id}
                 type="button"
                 onClick={() => setActiveSubSection(sec.id)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
                   isSel ? "text-white shadow-2xs" : "hover:opacity-80"
                 }`}
                 style={
@@ -2909,7 +4159,7 @@ function AppearanceTab({
                       }
                 }
               >
-                {isAr ? sec.ar : sec.en}
+                {lbl(sec.ar, sec.en)}
               </button>
             );
           })}
@@ -2920,224 +4170,165 @@ function AppearanceTab({
             type="button"
             disabled={!canChangeTabPrefs}
             onClick={resetToDefault}
-            className="px-2.5 py-1 rounded-lg text-xs font-bold border transition disabled:opacity-50 cursor-pointer"
+            className="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
             style={{
               backgroundColor: "var(--bg-app)",
               borderColor: "var(--border-default)",
               color: "var(--text-muted)",
             }}
           >
-            {isAr ? "الافتراضي" : "Reset"}
+            {lbl("الافتراضي", "Reset")}
           </button>
           <button
             type="button"
             disabled={!editable || saving}
             onClick={save}
-            className="px-3.5 py-1 rounded-lg text-white text-xs font-bold flex items-center gap-1.5 transition active:scale-95 disabled:opacity-50 cursor-pointer"
+            className="px-3 py-1 rounded-lg text-white text-[11px] font-bold flex items-center gap-1.5 transition active:scale-95 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
             style={{
               background: "var(--brand-gradient)",
               boxShadow: "var(--shadow-sm)",
             }}
           >
             <Save className="w-3.5 h-3.5" />
-            <span>{saving ? "…" : isAr ? "حفظ وتثبيت المظهر" : "Save & Sync"}</span>
+            <span>{saving ? "…" : lbl("حفظ وتثبيت المظهر", "Save & Sync")}</span>
           </button>
         </div>
       </div>
 
-      {/* ═══ SECTION 1: UNIFIED THEMES GALLERY ═══ */}
+      {/* ═══ SECTION 1: COMPACT EXECUTIVE THEMES SELECTOR ═══ */}
       {(activeSubSection === "all" || activeSubSection === "themes") && (
-      <section className="p-3.5 rounded-xl space-y-3" style={cardStyle}>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b" style={{ borderColor: "var(--border-default)" }}>
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ backgroundColor: "var(--bg-app)", color: "var(--brand-primary)" }}>
+      <section className="p-3 rounded-xl space-y-2.5" style={cardStyle}>
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b"
+          style={{ borderColor: "var(--border-default)" }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <div
+              className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+              style={{ backgroundColor: "var(--bg-app)", color: "var(--brand-primary)" }}
+            >
               <Palette className="w-4 h-4" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h4
-                className="text-sm font-bold flex items-center gap-1.5"
+                className="text-xs sm:text-sm font-bold flex items-center gap-1.5 truncate"
                 style={{ color: "var(--text-primary)" }}
               >
-                <span>
-                  {isAr
-                    ? "أنماط وهوية المنظومة الموحدة (System & Crew Portal)"
-                    : "Unified System & Crew Portal Themes"}
-                </span>
+                <span>{lbl("ثيمات المنظومة والشريط العلوي", "System & Top Bar Themes")}</span>
                 {!canChangeTheme && (
-                  <Lock className="w-3.5 h-3.5" style={{ color: "var(--text-muted)" }} />
+                  <Lock className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-muted)" }} />
                 )}
               </h4>
-              <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                {isAr
-                  ? "يُطبّق فورياً بنقرة واحدة على كامل المنظومة وبوابة الطاقم في الوضعين النهاري والليلي"
-                  : "Applied instantaneously across all modules and Crew Portal in light & dark modes"}
+              <p className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
+                {lbl(
+                  "مرتبط مباشرة بالشريط العلوي وبوابة الطاقم — اختر أي ثيم للتطبيق الفوري",
+                  "Synced directly with the main top bar & Crew Portal — click any theme to apply"
+                )}
               </p>
             </div>
           </div>
+
+          <div
+            className="inline-flex items-center rounded-lg p-0.5 border shrink-0"
+            style={{
+              backgroundColor: "var(--bg-app)",
+              borderColor: "var(--border-default)",
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setIsDarkModeLocal(false);
+                window.dispatchEvent(new CustomEvent("aeroops:darkModeChanged", { detail: false }));
+              }}
+              className={`px-2 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition cursor-pointer ${
+                !isDarkModeLocal ? "text-white shadow-2xs" : "opacity-70 hover:opacity-100"
+              }`}
+              style={!isDarkModeLocal ? { backgroundColor: "var(--brand-primary)" } : { color: "var(--text-primary)" }}
+            >
+              <Sun className="w-3 h-3" />
+              <span>{lbl("نهاري", "Light")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsDarkModeLocal(true);
+                window.dispatchEvent(new CustomEvent("aeroops:darkModeChanged", { detail: true }));
+              }}
+              className={`px-2 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition cursor-pointer ${
+                isDarkModeLocal ? "text-white shadow-2xs" : "opacity-70 hover:opacity-100"
+              }`}
+              style={isDarkModeLocal ? { backgroundColor: "var(--brand-primary)" } : { color: "var(--text-primary)" }}
+            >
+              <Moon className="w-3 h-3" />
+              <span>{lbl("ليلي", "Dark")}</span>
+            </button>
+          </div>
         </div>
 
-        {/* 10 Themes Visual Cards Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5">
+        {/* Compact Miniaturized Theme Swatch Grid */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-2">
           {themeList.map((themeObj) => {
             const isSelected = activeUnifiedTheme === themeObj.id;
-            const isDefault = themeObj.id === DEFAULT_GLOBAL_THEME;
+            const topbarHex = themeObj.vars?.["--bg-topbar"] || "#1b365d";
+            const accentHex = themeObj.preview || themeObj.vars?.["--brand-primary"];
+            const surfaceHex = isDarkModeLocal
+              ? themeObj.darkVars?.["--bg-app"] || "#0f172a"
+              : themeObj.vars?.["--bg-app"] || "#f8fafc";
             return (
-              <div
+              <button
                 key={themeObj.id}
+                type="button"
                 onClick={() => selectUnifiedTheme(themeObj.id)}
-                className="relative rounded-2xl border-2 transition overflow-hidden text-start group cursor-pointer flex flex-col justify-between"
+                className="group relative rounded-xl border p-2 text-start transition flex items-center gap-2.5 cursor-pointer hover:border-sky-500/60"
                 style={{
-                  borderColor: isSelected
-                    ? "var(--brand-primary)"
-                    : "var(--border-default)",
-                  boxShadow: isSelected
-                    ? `0 0 0 3px var(--brand-accent), 0 8px 20px rgba(0, 0, 0, 0.12)`
-                    : "var(--shadow-sm)",
-                  backgroundColor: "var(--bg-card)",
+                  backgroundColor: isSelected ? "var(--bg-app)" : "var(--bg-card)",
+                  borderColor: isSelected ? "var(--brand-primary)" : "var(--border-default)",
+                  boxShadow: isSelected ? "0 0 0 1px var(--brand-primary)" : undefined,
                 }}
               >
-                {/* Top Theme Gradient Swatch */}
+                {/* Mini Split Swatch (Top Bar + Accent + Canvas) */}
                 <div
-                  className="h-3 w-full"
-                  style={{ background: themeObj.vars["--brand-gradient"] }}
-                />
-
-                {/* Card Inner Content */}
-                <div className="p-3.5 space-y-3 flex-1 flex flex-col justify-between">
-                  {/* Badges & Status */}
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span
-                      className="text-[10px] font-bold px-2 py-0.5 rounded-full"
-                      style={{
-                        backgroundColor: isSelected
-                          ? "var(--brand-primary)"
-                          : "var(--bg-app)",
-                        color: isSelected ? "#ffffff" : "var(--text-muted)",
-                      }}
-                    >
-                      {themeObj.badge || (isDefault ? "الافتراضي" : "Aviation")}
-                    </span>
-
-                    {isSelected ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/15 px-2 py-0.5 rounded-full">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>{isAr ? "مفعل حالياً" : "Active"}</span>
-                      </span>
-                    ) : (
-                      <span className="text-[10px] font-medium text-muted-foreground opacity-60 group-hover:opacity-100 transition">
-                        {isAr ? "انقر للتفعيل" : "Click to apply"}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* UI Simulation Mockup Mini Preview */}
-                  <div
-                    className="w-full rounded-xl p-2 space-y-1.5 relative overflow-hidden border"
-                    style={{
-                      backgroundColor: themeObj.vars["--bg-app"],
-                      borderColor: themeObj.vars["--border-default"],
-                    }}
-                  >
-                    {/* Simulated Header */}
-                    <div
-                      className="h-5 px-2 rounded-lg flex items-center justify-between border"
-                      style={{
-                        backgroundColor: themeObj.vars["--bg-header"],
-                        borderColor: themeObj.vars["--border-default"],
-                      }}
-                    >
-                      <div className="flex items-center gap-1">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full"
-                          style={{ backgroundColor: themeObj.vars["--brand-primary"] }}
-                        />
-                        <span
-                          className="w-8 h-1.5 rounded"
-                          style={{ backgroundColor: themeObj.vars["--text-primary"], opacity: 0.7 }}
-                        />
-                      </div>
-                      <span
-                        className="w-3.5 h-1.5 rounded"
-                        style={{ backgroundColor: themeObj.vars["--text-muted"], opacity: 0.5 }}
-                      />
-                    </div>
-
-                    {/* Simulated Main Content Card */}
-                    <div
-                      className="p-2 rounded-lg border space-y-1.5"
-                      style={{
-                        backgroundColor: themeObj.vars["--bg-card"],
-                        borderColor: themeObj.vars["--border-default"],
-                      }}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span
-                          className="w-16 h-2 rounded font-mono"
-                          style={{ backgroundColor: themeObj.vars["--text-primary"], opacity: 0.8 }}
-                        />
-                        <span
-                          className="px-1.5 py-0.5 rounded text-[8px] font-bold text-white"
-                          style={{ backgroundColor: themeObj.vars["--brand-primary"] }}
-                        >
-                          FLIGHT
-                        </span>
-                      </div>
-                      <div className="flex gap-1">
-                        <span
-                          className="flex-1 h-3 rounded"
-                          style={{ backgroundColor: themeObj.vars["--bg-app"] }}
-                        />
-                        <span
-                          className="w-6 h-3 rounded"
-                          style={{ backgroundColor: themeObj.vars["--brand-secondary"] }}
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Theme Info */}
-                  <div>
-                    <h5
-                      className="font-bold text-sm leading-tight flex items-center justify-between"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      <span>{isAr ? themeObj.nameAr : themeObj.name}</span>
-                    </h5>
-                    <div
-                      className="text-[11px] font-medium opacity-75 mt-0.5"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      {themeObj.name}
-                    </div>
-                    {themeObj.tagAr && (
-                      <div
-                        className="text-[11px] mt-1 line-clamp-1 opacity-90"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {isAr ? themeObj.tagAr : themeObj.tagAr}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Bottom Action Footer */}
-                <div
-                  className="px-3.5 py-2 border-t flex items-center justify-between text-xs font-bold transition"
+                  className="w-9 h-9 rounded-lg border shrink-0 overflow-hidden flex flex-col"
                   style={{
-                    borderColor: "var(--border-default)",
-                    backgroundColor: isSelected
-                      ? "var(--brand-primary)"
-                      : "var(--bg-app)",
-                    color: isSelected ? "#ffffff" : "var(--text-primary)",
+                    borderColor: isSelected ? "var(--brand-primary)" : "var(--border-default)",
                   }}
                 >
-                  <span>{isSelected ? (isAr ? "النمط النشط المعتمد ✓" : "Active Theme ✓") : (isAr ? "تطبيق فوري على المنظومة" : "Apply to System & Portal")}</span>
-                  <span
-                    className="w-3.5 h-3.5 rounded-full border border-white/50 shrink-0"
-                    style={{ backgroundColor: themeObj.preview }}
-                  />
+                  <div className="h-3 w-full" style={{ backgroundColor: topbarHex }} />
+                  <div
+                    className="flex-1 w-full flex items-center justify-end p-1"
+                    style={{ backgroundColor: surfaceHex }}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-white/70"
+                      style={{ backgroundColor: accentHex }}
+                    />
+                  </div>
                 </div>
-              </div>
+
+                {/* Compact Name & Subtitle */}
+                <div className="min-w-0 flex-1">
+                  <div
+                    className="text-xs font-bold truncate leading-tight"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {lbl(themeObj.nameAr, themeObj.name)}
+                  </div>
+                  <div
+                    className="text-[10px] truncate mt-0.5"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {themeObj.badge || themeObj.name}
+                  </div>
+                </div>
+
+                {isSelected && (
+                  <CheckCircle2
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: "var(--brand-primary)" }}
+                  />
+                )}
+              </button>
             );
           })}
         </div>
@@ -3160,19 +4351,21 @@ function AppearanceTab({
             </div>
             <div>
               <h4 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
-                {isAr
-                  ? "تصاميم جدول الرحلات الاحترافية (Schedule Board Designs)"
-                  : "Executive Schedule Board Layouts"}
+                {lbl(
+                  "تصاميم جدول الرحلات الاحترافية (Schedule Board Designs)",
+                  "Executive Schedule Board Layouts"
+                )}
               </h4>
               <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                {isAr
-                  ? "اختر القالب البصري لجدول العمليات — يتغيّر فوراً كما يمكن تبديله مباشرة من شريط الجدول"
-                  : "Switch between 5 OCC layouts anytime here or directly from the Schedule Board toolbar"}
+                {lbl(
+                  "اختر القالب البصري لجدول العمليات — يتغيّر فوراً كما يمكن تبديله مباشرة من شريط الجدول",
+                  "Switch between 5 OCC layouts anytime here or directly from the Schedule Board toolbar"
+                )}
               </p>
             </div>
           </div>
           <span className="text-[11px] font-mono font-semibold" style={{ color: "var(--text-muted)" }}>
-            {SCHEDULE_DESIGNS.length} {isAr ? "تصاميم معتمدة" : "Layouts"}
+            {SCHEDULE_DESIGNS.length} {lbl("تصاميم معتمدة", "Layouts")}
           </span>
         </div>
 
@@ -3199,7 +4392,7 @@ function AppearanceTab({
                       {dsn.badge}
                     </span>
                     <span style={{ color: isSel ? "var(--brand-primary)" : "var(--text-muted)" }}>
-                      {isSel ? (isAr ? "نشط ✓" : "Active ✓") : isAr ? "تطبيق" : "Select"}
+                      {isSel ? lbl("نشط ✓", "Active ✓") : lbl("تطبيق", "Select")}
                     </span>
                   </div>
 
@@ -3266,10 +4459,10 @@ function AppearanceTab({
 
                   <div>
                     <div className="text-xs font-bold leading-snug" style={{ color: "var(--text-primary)" }}>
-                      {isAr ? dsn.nameAr : dsn.nameEn}
+                      {lbl(dsn.nameAr, dsn.nameEn)}
                     </div>
                     <div className="text-[11px] leading-snug mt-0.5 line-clamp-2" style={{ color: "var(--text-muted)" }}>
-                      {isAr ? dsn.subtitleAr : dsn.subtitleEn}
+                      {lbl(dsn.subtitleAr, dsn.subtitleEn)}
                     </div>
                   </div>
                 </div>
@@ -3282,7 +4475,7 @@ function AppearanceTab({
                     color: isSel ? "#ffffff" : "var(--text-primary)",
                   }}
                 >
-                  <span>{isSel ? (isAr ? "التصميم المعتمد" : "Active Layout") : (isAr ? "تفعيل التصميم" : "Use Layout")}</span>
+                  <span>{isSel ? lbl("التصميم المعتمد", "Active Layout") : lbl("تفعيل التصميم", "Use Layout")}</span>
                   <span className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: dsn.accentColor }} />
                 </div>
               </button>
@@ -3305,7 +4498,7 @@ function AppearanceTab({
               <div className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ backgroundColor: "var(--bg-app)", color: "var(--brand-primary)" }}>
                 <Layout className="w-4 h-4" />
               </div>
-              <span>{isAr ? "تخطيط شريط التنقل الرئيسي" : "Navigation Layout"}</span>
+              <span>{lbl("تخطيط شريط التنقل الرئيسي", "Navigation Layout")}</span>
               {!canChangeNavLayout && <Lock className="w-3.5 h-3.5" style={{ color: "var(--text-muted)" }} />}
             </h4>
 
@@ -3314,14 +4507,14 @@ function AppearanceTab({
                 {
                   id: "top",
                   icon: Layout,
-                  label: isAr ? "أفقي أعلى الصفحة (Top Nav)" : "Top Navigation",
-                  desc: isAr ? "شريط علوي مدمج مع قوائم سريعة" : "Classic horizontal bar with dropdowns",
+                  label: lbl("أفقي أعلى الصفحة (Top Nav)", "Top Navigation"),
+                  desc: lbl("شريط علوي مدمج مع قوائم سريعة", "Classic horizontal bar with dropdowns"),
                 },
                 {
                   id: "side",
                   icon: PanelLeft,
-                  label: isAr ? "جانبي عمودي (Sidebar)" : "Side Navigation",
-                  desc: isAr ? "قائمة جانبية قابلة للطي لعمليات الطيران" : "Vertical collapsible sidebar",
+                  label: lbl("جانبي عمودي (Sidebar)", "Side Navigation"),
+                  desc: lbl("قائمة جانبية قابلة للطي لعمليات الطيران", "Vertical collapsible sidebar"),
                 },
               ].map((opt) => {
                 const Icon = opt.icon;
@@ -3367,12 +4560,13 @@ function AppearanceTab({
                 <div className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ backgroundColor: "var(--bg-app)", color: "var(--brand-primary)" }}>
                   <SlidersHorizontal className="w-4 h-4" />
                 </div>
-                <span>{isAr ? "نمط أدوات الشريط العلوي" : "Top Header Tools Display Mode"}</span>
+                <span>{lbl("نمط أدوات الشريط العلوي", "Top Header Tools Display Mode")}</span>
               </h4>
               <p className="text-[11px] mt-1" style={{ color: "var(--text-muted)" }}>
-                {isAr
-                  ? "تحكم في عرض الأدوات مباشرة على الشريط أو تجميعها داخل زر 3 أشرطة"
-                  : "Show tool buttons directly on top bar or group them inside the 3-bars menu"}
+                {lbl(
+                  "تحكم في عرض الأدوات مباشرة على الشريط أو تجميعها داخل زر 3 أشرطة",
+                  "Show tool buttons directly on top bar or group them inside the 3-bars menu"
+                )}
               </p>
             </div>
 
@@ -3381,14 +4575,14 @@ function AppearanceTab({
                 {
                   id: "direct",
                   icon: Grid,
-                  label: isAr ? "عرض مباشر على الشريط (Direct)" : "Direct on Header Bar",
-                  desc: isAr ? "أزرار مستقلة على الشريط العلوي" : "Separate buttons on top bar",
+                  label: lbl("عرض مباشر على الشريط (Direct)", "Direct on Header Bar"),
+                  desc: lbl("أزرار مستقلة على الشريط العلوي", "Separate buttons on top bar"),
                 },
                 {
                   id: "menu",
                   icon: Menu,
-                  label: isAr ? "تجميع داخل 3 أشرطة (Grouped Menu)" : "Grouped in 3-Bars Menu",
-                  desc: isAr ? "تجميع الأدوات داخل قائمة مختصرة أنيقة" : "Collapse tools in a clean menu",
+                  label: lbl("تجميع داخل 3 أشرطة (Grouped Menu)", "Grouped in 3-Bars Menu"),
+                  desc: lbl("تجميع الأدوات داخل قائمة مختصرة أنيقة", "Collapse tools in a clean menu"),
                 },
               ].map((opt) => {
                 const Icon = opt.icon;
@@ -3411,11 +4605,9 @@ function AppearanceTab({
                       }
                       notifyAndSyncLive(nextDraft);
                       showToast(
-                        isAr
-                          ? opt.id === "menu"
-                            ? "تم تفعيل نمط تجميع الأيقونات داخل قائمة 3 أشرطة"
-                            : "تم تفعيل نمط العرض المباشر للأيقونات على الشريط"
-                          : "Header tools layout updated"
+                        opt.id === "menu"
+                          ? lbl("تم تفعيل نمط تجميع الأيقونات داخل قائمة 3 أشرطة", "Header tools set to Grouped Menu")
+                          : lbl("تم تفعيل نمط العرض المباشر للأيقونات على الشريط", "Header tools set to Direct Bar")
                       );
                     }}
                     className="p-2.5 rounded-lg border-2 transition flex items-center gap-2.5 text-start cursor-pointer disabled:opacity-50"
@@ -3457,34 +4649,35 @@ function AppearanceTab({
               </div>
               <div>
                 <h4 className="text-xs font-bold" style={{ color: "var(--text-primary)" }}>
-                  {isAr
-                    ? "ترتيب وإظهار الأيقونات في الشريط الرئيسي وقائمة 3 أشرطة"
-                    : "Top Bar & Grouped Menu Items Order & Visibility"}
+                  {lbl(
+                    "ترتيب وإظهار الأيقونات في الشريط الرئيسي وقائمة 3 أشرطة",
+                    "Top Bar & Grouped Menu Items Order & Visibility"
+                  )}
                 </h4>
                 <p className="text-[10px]" style={{ color: "var(--text-muted)" }}>
-                  {isAr ? "حدد كل أداة: مباشرة على الشريط أم في القائمة المجمعة ورتّب ظهورها" : "Choose direct bar vs grouped menu per tool and reorder"}
+                  {lbl("حدد كل أداة: مباشرة على الشريط أم في القائمة المجمعة ورتّب ظهورها", "Choose direct bar vs grouped menu per tool and reorder")}
                 </p>
               </div>
             </div>
             <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full" style={{ backgroundColor: "var(--bg-app)", color: "var(--brand-primary)" }}>
-              {headerToolsList.filter((t) => t.enabled).length} / {headerToolsList.length} {isAr ? "مُفعّل" : "Active"}
+              {headerToolsList.filter((t) => t.enabled).length} / {headerToolsList.length} {lbl("مُفعّل", "Active")}
             </span>
           </div>
 
           <div className="space-y-1.5">
-            {headerToolsList.map((tool, idx) => {
+            {headerToolsList.filter((tool) => tool.id !== "lang").map((tool, idx) => {
               const ToolIcon =
-                tool.id === "airports"
+                tool.id === "ai_architect"
+                  ? Sparkles
+                  : tool.id === "airports"
                   ? Compass
                   : tool.id === "settings"
                   ? SettingsIcon
-                  : tool.id === "lang"
-                  ? Globe
                   : tool.id === "notifications"
                   ? Bell
                   : tool.id === "directory"
                   ? Phone
-                  : Sun;
+                  : Palette;
 
               return (
                 <div
@@ -3522,7 +4715,7 @@ function AppearanceTab({
 
                     <div className="min-w-0">
                       <div className="text-xs font-bold truncate" style={{ color: "var(--text-primary)" }}>
-                        {isAr ? tool.label_ar : tool.label_en}
+                        {lbl(tool.label_ar, tool.label_en)}
                       </div>
                       <div className="text-[10px] font-mono truncate" style={{ color: "var(--text-muted)" }}>
                         {tool.id}
@@ -3549,17 +4742,17 @@ function AppearanceTab({
                               borderColor: "var(--border-default)",
                             }
                       }
-                      title={isAr ? "تبديل بين العرض المباشر أو قائمة 3 أشرطة" : "Toggle Direct vs Grouped Menu"}
+                      title={lbl("تبديل بين العرض المباشر أو قائمة 3 أشرطة", "Toggle Direct vs Grouped Menu")}
                     >
                       {tool.showDirect !== false ? (
                         <>
                           <Zap className="w-3 h-3" />
-                          <span>{isAr ? "مباشر" : "Direct"}</span>
+                          <span>{lbl("مباشر", "Direct")}</span>
                         </>
                       ) : (
                         <>
                           <Menu className="w-3 h-3" />
-                          <span>{isAr ? "3 أشرطة" : "Menu"}</span>
+                          <span>{lbl("3 أشرطة", "Menu")}</span>
                         </>
                       )}
                     </button>
@@ -3574,7 +4767,7 @@ function AppearanceTab({
                         borderColor: "var(--border-default)",
                         color: "var(--text-primary)",
                       }}
-                      title={isAr ? "تحريك لأعلى" : "Move Up"}
+                      title={lbl("تحريك لأعلى", "Move Up")}
                     >
                       <ArrowUp className="w-3.5 h-3.5" />
                     </button>
@@ -3589,7 +4782,7 @@ function AppearanceTab({
                         borderColor: "var(--border-default)",
                         color: "var(--text-primary)",
                       }}
-                      title={isAr ? "تحريك لأسفل" : "Move Down"}
+                      title={lbl("تحريك لأسفل", "Move Down")}
                     >
                       <ArrowDown className="w-3.5 h-3.5" />
                     </button>
@@ -3603,7 +4796,7 @@ function AppearanceTab({
                         className="w-3.5 h-3.5 rounded text-sky-600 focus:ring-sky-500 cursor-pointer"
                       />
                       <span className="text-[11px] font-bold" style={{ color: "var(--text-primary)" }}>
-                        {tool.enabled ? (isAr ? "مفعل" : "On") : (isAr ? "مخفي" : "Off")}
+                        {tool.enabled ? lbl("مفعل", "On") : lbl("مخفي", "Off")}
                       </span>
                     </label>
                   </div>
@@ -3622,12 +4815,13 @@ function AppearanceTab({
           <div>
             <h4 className="text-sm font-bold flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
               <Sparkles className="w-4 h-4 text-amber-500" />
-              {isAr ? "نمط وأيقونات بوابة الطاقم (Crew Portal)" : "Crew Portal Icons & Style"}
+              {lbl("نمط وأيقونات بوابة الطاقم (Crew Portal)", "Crew Portal Icons & Style")}
             </h4>
             <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
-              {isAr
-                ? "تخصيص أيقونات الأقسام ونمط عرضها على بوابات الطاقم (بدون إيموجي - عصرية واحترافية)"
-                : "Customize icon style and individual tab icons across Crew Portal (Clean & modern, no emojis)"}
+              {lbl(
+                "تخصيص أيقونات الأقسام ونمط عرضها على بوابات الطاقم (بدون إيموجي - عصرية واحترافية)",
+                "Customize icon style and individual tab icons across Crew Portal (Clean & modern, no emojis)"
+              )}
             </p>
           </div>
         </div>
@@ -3635,32 +4829,32 @@ function AppearanceTab({
         {/* Icon Style Selector */}
         <div className="space-y-3">
           <label className="text-xs font-bold block" style={{ color: "var(--text-primary)" }}>
-            {isAr ? "نمط التصميم البصري للأيقونات في كرو بورتال:" : "Crew Portal Visual Icon Style:"}
+            {lbl("نمط التصميم البصري للأيقونات في كرو بورتال:", "Crew Portal Visual Icon Style:")}
           </label>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {[
               {
                 id: "vector3d",
-                label: isAr ? "ثلاثية الأبعاد (3D Vector)" : "3D Vector Illuminated",
-                desc: isAr ? "أيقونات ثلاثية الأبعاد مجسمة بلمعان تفاعلي" : "3D isometric illuminated vector icons",
+                label: lbl("ثلاثية الأبعاد (3D Vector)", "3D Vector Illuminated"),
+                desc: lbl("أيقونات ثلاثية الأبعاد مجسمة بلمعان تفاعلي", "3D isometric illuminated vector icons"),
                 Icon: Layers,
               },
               {
                 id: "minimalist",
-                label: isAr ? "خطية عصرية (Lucide Minimalist)" : "Modern Minimalist Lines",
-                desc: isAr ? "أيقونات خطية عصرية مدمجة وأنيقة" : "Clean vector line icons with accent tint",
+                label: lbl("خطية عصرية (Lucide Minimalist)", "Modern Minimalist Lines"),
+                desc: lbl("أيقونات خطية عصرية مدمجة وأنيقة", "Clean vector line icons with accent tint"),
                 Icon: Grid,
               },
               {
                 id: "glassmorphism",
-                label: isAr ? "زجاجية متوهجة (Glassmorphism)" : "Glass Badged Glow",
-                desc: isAr ? "أيقونات شفافة زجاجية بتأثير التوهج" : "Glass frosted badge with ambient glow",
+                label: lbl("زجاجية متوهجة (Glassmorphism)", "Glass Badged Glow"),
+                desc: lbl("أيقونات شفافة زجاجية بتأثير التوهج", "Glass frosted badge with ambient glow"),
                 Icon: Sparkles,
               },
               {
                 id: "watermark_logo",
-                label: isAr ? "شعار الشركة المائي (Watermark Logo)" : "Company Logo Watermark",
-                desc: isAr ? "عرض شعار الشركة خلفية مائية شفافة خلف الأيقونات والكروت" : "Company logo watermark displayed behind icons & cards",
+                label: lbl("شعار الشركة المائي (Watermark Logo)", "Company Logo Watermark"),
+                desc: lbl("عرض شعار الشركة خلفية مائية شفافة خلف الأيقونات والكروت", "Company logo watermark displayed behind icons & cards"),
                 Icon: ImageIcon,
               },
             ].map((st) => {
@@ -3688,7 +4882,7 @@ function AppearanceTab({
                     />
                     {isActive && (
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500">
-                        {isAr ? "محدد" : "Selected"}
+                        {lbl("محدد", "Selected")}
                       </span>
                     )}
                   </div>
@@ -3718,12 +4912,13 @@ function AppearanceTab({
             <div>
               <div className="font-bold text-xs flex items-center gap-1.5" style={{ color: "var(--text-primary)" }}>
                 <ImageIcon className="w-4 h-4 text-sky-500" />
-                <span>{isAr ? "إعدادات شعار الشركة المائي في كرو بورتال:" : "Watermark Logo Settings:"}</span>
+                <span>{lbl("إعدادات شعار الشركة المائي في كرو بورتال:", "Watermark Logo Settings:")}</span>
               </div>
               <p className="text-[11px] mt-0.5" style={{ color: "var(--text-muted)" }}>
-                {isAr
-                  ? "يُعرض هذا الشعار كعلامة مائية شفافة أنيقة خلف كروت وأيقونات الطاقم عند اختيار نمط «شعار الشركة المائي»"
-                  : "Rendered as a watermark background behind Crew Portal cards when Watermark Logo style is active"}
+                {lbl(
+                  "يُعرض هذا الشعار كعلامة مائية شفافة أنيقة خلف كروت وأيقونات الطاقم عند اختيار نمط «شعار الشركة المائي»",
+                  "Rendered as a watermark background behind Crew Portal cards when Watermark Logo style is active"
+                )}
               </p>
             </div>
 
@@ -3743,7 +4938,7 @@ function AppearanceTab({
                 className="px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 shadow-sm transition disabled:opacity-50 flex items-center gap-1.5"
               >
                 <Upload className="w-3.5 h-3.5" />
-                <span>{uploadingWatermark ? "…" : isAr ? "تغيير الشعار المائي" : "Upload Watermark Logo"}</span>
+                <span>{uploadingWatermark ? "…" : lbl("تغيير الشعار المائي", "Upload Watermark Logo")}</span>
               </button>
               {draft.portalWatermarkLogo && (
                 <button
@@ -3751,7 +4946,7 @@ function AppearanceTab({
                   onClick={removeWatermarkLogo}
                   disabled={!editable}
                   className="px-2.5 py-1.5 rounded-lg text-xs font-bold text-rose-500 hover:bg-rose-500/10 border border-rose-500/20 transition"
-                  title={isAr ? "إزالة واستخدام الشعار الرئيسي" : "Remove & use main logo"}
+                  title={lbl("إزالة واستخدام الشعار الرئيسي", "Remove & use main logo")}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -3764,7 +4959,7 @@ function AppearanceTab({
             <div className="md:col-span-2 space-y-1">
               <div className="flex items-center justify-between text-xs font-bold">
                 <span style={{ color: "var(--text-primary)" }}>
-                  {isAr ? "درجة شفافية الشعار المائي (Opacity):" : "Watermark Opacity:"}
+                  {lbl("درجة شفافية الشعار المائي (Opacity):", "Watermark Opacity:")}
                 </span>
                 <span className="font-mono text-sky-500">
                   {Math.round((draft.portalWatermarkOpacity ?? 0.18) * 100)}%
@@ -3785,9 +4980,9 @@ function AppearanceTab({
                 className="w-full cursor-pointer accent-sky-500"
               />
               <div className="flex justify-between text-[10px]" style={{ color: "var(--text-muted)" }}>
-                <span>{isAr ? "خفيف جداً (5%)" : "Subtle (5%)"}</span>
-                <span>{isAr ? "قياسي (18%)" : "Standard (18%)"}</span>
-                <span>{isAr ? "بارز (50%)" : "Prominent (50%)"}</span>
+                <span>{lbl("خفيف جداً (5%)", "Subtle (5%)")}</span>
+                <span>{lbl("قياسي (18%)", "Standard (18%)")}</span>
+                <span>{lbl("بارز (50%)", "Prominent (50%)")}</span>
               </div>
             </div>
 
@@ -3820,17 +5015,82 @@ function AppearanceTab({
               <div className="relative z-10 space-y-1">
                 <Plane className="w-5 h-5 mx-auto" style={{ color: "var(--brand-primary)" }} />
                 <span className="font-bold text-xs block" style={{ color: "var(--text-primary)" }}>
-                  {isAr ? "معاينة كارت الطاقم" : "Crew Card Preview"}
+                  {lbl("معاينة كارت الطاقم", "Crew Card Preview")}
                 </span>
               </div>
             </div>
           </div>
         </div>
 
+        {/* Journey Log Photo Capture Feature Toggle in My Schedule & Crew Portal */}
+        <div
+          className="p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          style={{
+            backgroundColor: isScheduleJlPhotoEnabled
+              ? "rgba(16, 185, 129, 0.06)"
+              : "var(--bg-app)",
+            borderColor: isScheduleJlPhotoEnabled
+              ? "rgba(16, 185, 129, 0.4)"
+              : "var(--border-default)",
+          }}
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <div
+              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: isScheduleJlPhotoEnabled
+                  ? "rgba(16, 185, 129, 0.14)"
+                  : "var(--bg-card)",
+                color: isScheduleJlPhotoEnabled ? "#10b981" : "var(--text-muted)",
+              }}
+            >
+              <Camera className="w-4.5 h-4.5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold flex items-center gap-2 flex-wrap" style={{ color: "var(--text-primary)" }}>
+                <span>
+                  {lbl(
+                    "تفعيل تصوير وحفظ الجورني لوق في ماي سكجول وكرو بورتال (My Schedule JL Camera)",
+                    "Enable Journey Log Photo Capture in My Schedule & Crew Portal"
+                  )}
+                </span>
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                    isScheduleJlPhotoEnabled
+                      ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                      : "bg-slate-500/15 text-slate-500"
+                  }`}
+                >
+                  {isScheduleJlPhotoEnabled ? lbl("مفعّل", "Enabled") : lbl("معطّل", "Disabled")}
+                </span>
+              </div>
+              <p className="text-[11px] mt-0.5" style={{ color: "var(--text-muted)" }}>
+                {lbl(
+                  "يسمح للطواقم بالتقاط صورة أو رفع ملف صورة لسجل الرحلة الورقي مباشرة من قسم «جدولي» (My Schedule) وحفظها وأرشفتها في تبويب Journey Log داخل بوابة الطاقم.",
+                  "Allows crew members to snap or upload a paper Journey Log photo directly from My Schedule and store it in the Crew Portal Journey Log archive."
+                )}
+              </p>
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 shrink-0 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              disabled={!editable}
+              checked={isScheduleJlPhotoEnabled}
+              onChange={(e) => handleToggleScheduleJlPhoto(e.target.checked)}
+              className="w-4.5 h-4.5 rounded accent-emerald-600 cursor-pointer disabled:opacity-50"
+            />
+            <span className="text-xs font-bold" style={{ color: "var(--text-primary)" }}>
+              {isScheduleJlPhotoEnabled ? lbl("مفعّل", "Active") : lbl("تفعيل", "Enable")}
+            </span>
+          </label>
+        </div>
+
         {/* Individual Tab Customization */}
         <div className="pt-2 border-t space-y-3" style={{ borderColor: "var(--border-default)" }}>
           <label className="text-xs font-bold block" style={{ color: "var(--text-primary)" }}>
-            {isAr ? "تخصيص أيقونات الأقسام الفردية:" : "Individual Tab Icons Customization:"}
+            {lbl("تخصيص أيقونات الأقسام الفردية:", "Individual Tab Icons Customization:")}
           </label>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
             {PORTAL_TABS_CUSTOM_CONFIG.map((pt) => {
@@ -3843,7 +5103,7 @@ function AppearanceTab({
                 >
                   <div className="min-w-0">
                     <div className="text-xs font-bold truncate" style={{ color: "var(--text-primary)" }}>
-                      {isAr ? pt.label_ar : pt.label_en}
+                      {lbl(pt.label_ar, pt.label_en)}
                     </div>
                     <div className="text-[10px]" style={{ color: "var(--text-muted)" }}>
                       {currentIconName}
@@ -3885,23 +5145,63 @@ function AppearanceTab({
       {(activeSubSection === "all" || activeSubSection === "menus_tabs") && (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
         <div className="lg:col-span-5 space-y-3">
-      <section className="p-3.5 rounded-xl" style={cardStyle}>
+      {/* Default OCC / Top-Bar Shortcut Section Selector */}
+      <section className="p-3.5 rounded-xl space-y-2.5" style={cardStyle}>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h4
+              className="text-sm font-bold flex items-center gap-2"
+              style={{ color: "var(--text-primary)" }}
+            >
+              <Calendar className="w-4 h-4 shrink-0" style={{ color: "var(--brand-primary)" }} />
+              <span>{lbl("القسم الافتراضي لـ OCC في الشريط العلوي", "Default Section on OCC Click (Top Bar)")}</span>
+            </h4>
+            <p className="text-[11px] mt-1" style={{ color: "var(--text-muted)" }}>
+              {lbl(
+                "اختر القسم الذي يفتح افتراضياً عند الضغط على زر OCC / الشعار في الشريط العلوي (الافتراضي: الجدول).",
+                "Choose which module opens by default when clicking OCC / Operator code in the top bar (Default: Schedule)."
+              )}
+            </p>
+          </div>
+        </div>
+        <select
+          disabled={!canChangeTabPrefs}
+          value={defaultOccTab || "schedule"}
+          onChange={(e) => updateDefaultOccTab(e.target.value)}
+          className="w-full px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer disabled:opacity-50"
+          style={{
+            backgroundColor: "var(--bg-app)",
+            borderColor: "var(--border-default)",
+            color: "var(--text-primary)",
+          }}
+        >
+          {ALL_TABS_CONFIG.map((tb) => (
+            <option key={tb.id} value={tb.id} style={{ backgroundColor: "var(--bg-card)", color: "var(--text-primary)" }}>
+              {lbl(tb.label_ar, tb.label_en)}
+            </option>
+          ))}
+        </select>
+      </section>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+      <section className="p-3.5 rounded-xl space-y-3" style={cardStyle}>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h4
               className="text-sm font-bold flex items-center gap-2"
               style={{ color: "var(--text-primary)" }}
             >
               <Layers className="w-4 h-4 text-brand-primary" style={{ color: "var(--brand-primary)" }} />
-              {isAr
-                ? "إدارة القوائم المنسدلة الإضافية (مثل 'المزيد')"
-                : "Custom Dropdown Menus (like 'More')"}
+              {lbl(
+                "إدارة القوائم المنسدلة الإضافية (Dropdown Menus)",
+                "Custom Dropdown Menus & 'More' Menu"
+              )}
             </h4>
             <p className="text-xs mt-1" style={{ color: "var(--text-muted)" }}>
-              {isAr
-                ? "يمكنك إنشاء وتسمية قوائم منسدلة جديدة لتجميع التبويبات حسب رغبتك (مثل: العمليات، السلامة، الإدارة، الأدلة) وتحديد أيقونتها"
-                : "Create custom dropdown menus to group your modules (e.g. Operations, Safety, Admin) and pick custom icons"}
+              {lbl(
+                "أنشئ قوائم منسدلة جديدة أو خصّص قائمة «المزيد»، وأضف إليها أي قسم مثل المبيعات والرحلات العارضة والإدارة العليا بنقرة واحدة.",
+                "Create dropdown menus or configure 'More', and assign Sales & Charter, Top Management, or any module directly inside them."
+              )}
             </p>
           </div>
 
@@ -3915,6 +5215,8 @@ function AppearanceTab({
                 label_ar: "",
                 label_en: "",
                 icon: "Layers",
+                defaultTab: "",
+                assignedTabs: [],
               });
               setMenuModalOpen(true);
             }}
@@ -3922,126 +5224,303 @@ function AppearanceTab({
             style={{ background: "var(--brand-gradient)" }}
           >
             <Plus className="w-4 h-4" />
-            <span>{isAr ? "إضافة قائمة جديدة" : "Add New Menu"}</span>
+            <span>{lbl("إضافة قائمة منسدلة", "Add Dropdown Menu")}</span>
           </button>
+        </div>
+
+        {/* Built-in 'More' Dropdown Menu Toggle & Title */}
+        <div
+          className="p-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+          style={{
+            backgroundColor: moreMenuConfig?.enabled ? "rgba(245, 158, 11, 0.06)" : "var(--bg-app)",
+            borderColor: moreMenuConfig?.enabled ? "rgba(245, 158, 11, 0.35)" : "var(--border-default)",
+          }}
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <MoreHorizontal className="w-4 h-4 text-amber-500 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-bold flex items-center gap-2 flex-wrap" style={{ color: "var(--text-primary)" }}>
+                <span>{lbl("قائمة «المزيد» المنسدلة (More Dropdown)", "'More' Dropdown Menu")}</span>
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                  {ALL_TABS_CONFIG.filter((t) => getTabPosition(t.id) === "more").length} {lbl("أقسام", "tabs")}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                <input
+                  type="text"
+                  disabled={!canChangeTabPrefs}
+                  value={moreMenuConfig?.label_ar || ""}
+                  onChange={(e) => updateMoreMenuConfig({ label_ar: e.target.value })}
+                  placeholder={lbl("الاسم بالعربية (المزيد)", "Arabic Name (More)")}
+                  className="px-2 py-1 rounded-lg border text-[11px] font-medium w-32"
+                  style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}
+                />
+                <input
+                  type="text"
+                  disabled={!canChangeTabPrefs}
+                  value={moreMenuConfig?.label_en || ""}
+                  onChange={(e) => updateMoreMenuConfig({ label_en: e.target.value })}
+                  placeholder="English (More)"
+                  dir="ltr"
+                  className="px-2 py-1 rounded-lg border text-[11px] font-medium w-28"
+                  style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <label className="flex items-center gap-1.5 cursor-pointer shrink-0 select-none">
+            <input
+              type="checkbox"
+              disabled={!canChangeTabPrefs}
+              checked={Boolean(moreMenuConfig?.enabled)}
+              onChange={(e) => updateMoreMenuConfig({ enabled: e.target.checked })}
+              className="w-4 h-4 rounded accent-amber-600 cursor-pointer"
+            />
+            <span className="text-xs font-bold" style={{ color: "var(--text-primary)" }}>
+              {moreMenuConfig?.enabled ? lbl("مفعّلة", "Active") : lbl("تفعيل", "Enable")}
+            </span>
+          </label>
         </div>
 
         {customMenus.length === 0 ? (
           <div
-            className="p-6 rounded-xl border border-dashed text-center flex flex-col items-center justify-center gap-2"
+            className="p-5 rounded-xl border border-dashed text-center flex flex-col items-center justify-center gap-2"
             style={{
               borderColor: "var(--border-default)",
               backgroundColor: "var(--bg-app)",
             }}
           >
             <div
-              className="w-10 h-10 rounded-xl flex items-center justify-center"
+              className="w-9 h-9 rounded-xl flex items-center justify-center"
               style={{
                 backgroundColor: "rgba(37, 99, 235, 0.1)",
                 color: "var(--brand-primary)",
               }}
             >
-              <Layers className="w-5 h-5" />
+              <Layers className="w-4.5 h-4.5" />
             </div>
             <div className="text-xs font-bold" style={{ color: "var(--text-primary)" }}>
-              {isAr ? "لا توجد قوائم إضافية مخصصة حتى الآن" : "No custom dropdown menus yet"}
+              {lbl("لا توجد قوائم منسدلة مخصصة حتى الآن", "No custom dropdown menus yet")}
             </div>
             <div className="text-[11px] max-w-sm text-center" style={{ color: "var(--text-muted)" }}>
-              {isAr
-                ? "انقر على زر 'إضافة قائمة جديدة' أعلاه لإنشاء قائمة منسدلة خاصة مثل (المزيد) وتجميع التبويبات بداخلها."
-                : "Click 'Add New Menu' above to create a custom dropdown menu like 'More' and assign modules into it."}
+              {lbl(
+                "انقر على زر «إضافة قائمة منسدلة» أعلاه لإنشاء قائمة (مثل: الإدارة والمبيعات) واختيار الأقسام داخلها مباشرة.",
+                "Click 'Add Dropdown Menu' above to create a dropdown menu and assign Sales, Top Management, or any modules directly inside it."
+              )}
             </div>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-2">
             {customMenus.map((cm, index) => {
               const MenuIcon = getMenuIconComponent(cm.icon);
-              const tabsCount = getMenuTabsCount(cm.id);
+              const assignedTabsList = ALL_TABS_CONFIG.filter((t) => getTabPosition(t.id) === cm.id);
+              const tabsCount = assignedTabsList.length;
+              const isExpanded = expandedMenuId === cm.id;
               return (
                 <div
                   key={cm.id}
-                  className="p-2.5 rounded-lg border transition flex items-center justify-between gap-2"
+                  className="p-2.5 rounded-lg border transition space-y-2"
                   style={{
                     backgroundColor: "var(--bg-app)",
-                    borderColor: "var(--border-default)",
+                    borderColor: isExpanded ? "var(--brand-primary)" : "var(--border-default)",
                   }}
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
-                      style={{
-                        backgroundColor: "rgba(37, 99, 235, 0.1)",
-                        color: "var(--brand-primary)",
-                      }}
-                    >
-                      <MenuIcon className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <div
-                        className="text-sm font-bold truncate"
-                        style={{ color: "var(--text-primary)" }}
+                        className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                        style={{
+                          backgroundColor: "rgba(37, 99, 235, 0.1)",
+                          color: "var(--brand-primary)",
+                        }}
                       >
-                        {isAr ? cm.label_ar || cm.label_en : cm.label_en || cm.label_ar}
+                        <MenuIcon className="w-4 h-4" />
                       </div>
-                      <div className="text-[11px] text-muted-foreground flex items-center gap-2 mt-0.5">
-                        <span className="truncate">{isAr ? cm.label_en : cm.label_ar}</span>
-                        <span>•</span>
-                        <span className="font-semibold text-brand-primary" style={{ color: "var(--brand-primary)" }}>
-                          {tabsCount} {isAr ? "تبويب" : "tabs"}
-                        </span>
+                      <div className="min-w-0">
+                        <div
+                          className="text-sm font-bold truncate"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {lbl(cm.label_ar || cm.label_en, cm.label_en || cm.label_ar)}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground flex items-center gap-2 mt-0.5">
+                          <span className="truncate">{cm.label_en || cm.label_ar}</span>
+                          <span>•</span>
+                          <span className="font-semibold text-brand-primary" style={{ color: "var(--brand-primary)" }}>
+                            {tabsCount} {lbl("قسم", "modules")}
+                          </span>
+                        </div>
                       </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={!canChangeTabPrefs}
+                        onClick={() => setExpandedMenuId(isExpanded ? null : cm.id)}
+                        className="px-2 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition cursor-pointer disabled:opacity-40"
+                        style={{
+                          backgroundColor: isExpanded ? "var(--brand-primary)" : "var(--bg-card)",
+                          borderColor: isExpanded ? "var(--brand-primary)" : "var(--border-default)",
+                          color: isExpanded ? "#ffffff" : "var(--brand-primary)",
+                        }}
+                        title={lbl("اختيار الأقسام داخل هذه القائمة", "Assign Modules")}
+                      >
+                        <SlidersHorizontal className="w-3 h-3" />
+                        <span>{lbl("الأقسام", "Modules")}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!canChangeTabPrefs || index === 0}
+                        onClick={() => moveCustomMenu(index, "up")}
+                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 transition disabled:opacity-30"
+                        title={lbl("تقديم القائمة للأعلى في الشريط", "Move Menu Up")}
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canChangeTabPrefs || index === customMenus.length - 1}
+                        onClick={() => moveCustomMenu(index, "down")}
+                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 transition disabled:opacity-30"
+                        title={lbl("تأخير القائمة للأسفل في الشريط", "Move Menu Down")}
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!canChangeTabPrefs}
+                        onClick={() => {
+                          setEditingMenu(cm);
+                          setMenuDraft({
+                            id: cm.id,
+                            label_ar: cm.label_ar || "",
+                            label_en: cm.label_en || "",
+                            icon: cm.icon || "Layers",
+                            defaultTab: cm.defaultTab || "",
+                            assignedTabs: ALL_TABS_CONFIG.filter((t) => getTabPosition(t.id) === cm.id).map((t) => t.id),
+                          });
+                          setMenuModalOpen(true);
+                        }}
+                        className="p-1.5 rounded-lg transition hover:bg-slate-100 dark:hover:bg-slate-700/60 disabled:opacity-50"
+                        style={{ color: "var(--brand-primary)" }}
+                        title={lbl("تعديل الاسم والأيقونة والأقسام", "Edit Menu")}
+                      >
+                        <Edit2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canChangeTabPrefs}
+                        onClick={() => handleDeleteMenu(cm.id)}
+                        className="p-1.5 rounded-lg transition hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-500 disabled:opacity-50"
+                        title={lbl("حذف القائمة", "Delete Menu")}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      disabled={!canChangeTabPrefs || index === 0}
-                      onClick={() => moveCustomMenu(index, "up")}
-                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 transition disabled:opacity-30"
-                      title={isAr ? "تقديم القائمة للأعلى في الشريط" : "Move Menu Up"}
-                    >
-                      <ArrowUp className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!canChangeTabPrefs || index === customMenus.length - 1}
-                      onClick={() => moveCustomMenu(index, "down")}
-                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 transition disabled:opacity-30"
-                      title={isAr ? "تأخير القائمة للأسفل في الشريط" : "Move Menu Down"}
-                    >
-                      <ArrowDown className="w-3.5 h-3.5" />
-                    </button>
-
-                    <button
-                      type="button"
+                  {/* Quick Default Tab Selector on Click for this Custom Menu */}
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] font-semibold" style={{ color: "var(--text-muted)" }}>
+                      {lbl("القسم الافتراضي عند الضغط:", "Default on Click:")}
+                    </span>
+                    <select
                       disabled={!canChangeTabPrefs}
-                      onClick={() => {
-                        setEditingMenu(cm);
-                        setMenuDraft({
-                          id: cm.id,
-                          label_ar: cm.label_ar || "",
-                          label_en: cm.label_en || "",
-                          icon: cm.icon || "Layers",
-                        });
-                        setMenuModalOpen(true);
+                      value={cm.defaultTab || ""}
+                      onChange={(e) => updateCustomMenuDefaultTab(cm.id, e.target.value)}
+                      className="px-2 py-1 rounded-lg border text-[11px] font-bold max-w-[200px] cursor-pointer disabled:opacity-50"
+                      style={{
+                        backgroundColor: "var(--bg-card)",
+                        borderColor: "var(--border-default)",
+                        color: "var(--text-primary)",
                       }}
-                      className="p-1.5 rounded-lg transition hover:bg-slate-100 dark:hover:bg-slate-700/60 disabled:opacity-50"
-                      style={{ color: "var(--brand-primary)" }}
-                      title={isAr ? "تعديل الاسم أو الأيقونة" : "Edit Name or Icon"}
                     >
-                      <Edit2 className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!canChangeTabPrefs}
-                      onClick={() => handleDeleteMenu(cm.id)}
-                      className="p-1.5 rounded-lg transition hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-500 disabled:opacity-50"
-                      title={isAr ? "حذف القائمة" : "Delete Menu"}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                      <option value="">
+                        {/\bocc\b|اوس\s*سي|أو\s*سي\s*سي/i.test(`${cm.label_en || ""} ${cm.label_ar || ""}`)
+                          ? lbl("تلقائي (الجدول - Schedule)", "Auto (Schedule)")
+                          : lbl("فتح القائمة المنسدلة فقط", "Open Dropdown Only")}
+                      </option>
+                      <option value="none">{lbl("فتح القائمة المنسدلة فقط", "Open Dropdown Only")}</option>
+                      {ALL_TABS_CONFIG.map((tb) => (
+                        <option key={tb.id} value={tb.id}>
+                          {lbl(tb.label_ar, tb.label_en)}
+                          {getTabPosition(tb.id) === cm.id ? " ★" : ""}
+                        </option>
+                      ))}
+                    </select>
                   </div>
+
+                  {/* Assigned preview chips */}
+                  {tabsCount > 0 && !isExpanded && (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {assignedTabsList.map((tb) => (
+                        <span
+                          key={tb.id}
+                          className="text-[10px] font-bold px-2 py-0.5 rounded-md border"
+                          style={{
+                            backgroundColor: "var(--bg-card)",
+                            borderColor: "var(--border-default)",
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          {lbl(tb.label_ar, tb.label_en)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Quick Inline Module Assignment Grid */}
+                  {isExpanded && (
+                    <div
+                      className="p-2.5 rounded-lg border space-y-2"
+                      style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-default)" }}
+                    >
+                      <div className="text-[11px] font-bold" style={{ color: "var(--text-muted)" }}>
+                        {lbl(
+                          "اختر الأقسام المراد عرضها داخل هذه القائمة المنسدلة (بما في ذلك المبيعات والإدارة العليا):",
+                          "Toggle modules to include inside this dropdown menu (including Sales & Top Management):"
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {ALL_TABS_CONFIG.map((tb) => {
+                          const isChecked = getTabPosition(tb.id) === cm.id;
+                          const TbIcon = tb.icon;
+                          return (
+                            <button
+                              key={tb.id}
+                              type="button"
+                              disabled={!canChangeTabPrefs}
+                              onClick={() => toggleTabInCustomMenu(tb.id, cm.id)}
+                              className={`px-2 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition cursor-pointer ${
+                                isChecked ? "shadow-xs" : "opacity-75 hover:opacity-100"
+                              }`}
+                              style={
+                                isChecked
+                                  ? {
+                                      backgroundColor: "rgba(37, 99, 235, 0.14)",
+                                      borderColor: "var(--brand-primary)",
+                                      color: "var(--brand-primary)",
+                                    }
+                                  : {
+                                      backgroundColor: "var(--bg-app)",
+                                      borderColor: "var(--border-default)",
+                                      color: "var(--text-primary)",
+                                    }
+                              }
+                            >
+                              <TbIcon className="w-3 h-3 shrink-0" />
+                              <span>{lbl(tb.label_ar, tb.label_en)}</span>
+                              {isChecked && <Check className="w-3 h-3 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -4058,14 +5537,16 @@ function AppearanceTab({
               style={{ color: "var(--text-primary)" }}
             >
               <Layout className="w-4 h-4 text-brand-primary" style={{ color: "var(--brand-primary)" }} />
-              {isAr
-                ? "ترتيب وتداخل عناصر شريط التنقل العلوي المباشر"
-                : "Top Navigation Bar Unified Items Order"}
+              {lbl(
+                "ترتيب وتداخل عناصر شريط التنقل العلوي المباشر",
+                "Top Navigation Bar Unified Items Order"
+              )}
             </h4>
             <p className="text-xs mt-1" style={{ color: "var(--text-muted)" }}>
-              {isAr
-                ? "التحكم في الترتيب المباشر لجميع التبويبات والقوائم المنسدلة (بما فيها قائمة 'المزيد') على شريط التنقل العلوي في الواجهة. يمكنك ترتيبها بأي تسلسل تريده وتتحدث فورياً"
-                : "Reorder primary tabs, custom dropdown menus, and the 'More' menu seamlessly across the top navigation bar"}
+              {lbl(
+                "التحكم في الترتيب المباشر لجميع التبويبات والقوائم المنسدلة (بما فيها قائمة 'المزيد') على شريط التنقل العلوي في الواجهة. يمكنك ترتيبها بأي تسلسل تريده وتتحدث فورياً",
+                "Reorder primary tabs, custom dropdown menus, and the 'More' menu seamlessly across the top navigation bar"
+              )}
             </p>
           </div>
         </div>
@@ -4073,7 +5554,7 @@ function AppearanceTab({
         <div className="space-y-2">
           {unifiedTopBarElements.map((el, idx) => {
             const IconComp = el.icon || Layers;
-            const label = isAr ? el.label_ar : el.label_en;
+            const label = lbl(el.label_ar, el.label_en);
 
             return (
               <div
@@ -4091,7 +5572,7 @@ function AppearanceTab({
                       disabled={!canChangeTabPrefs || idx === 0}
                       onClick={() => moveTopBarItem(el.id, "up")}
                       className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition disabled:opacity-20 text-slate-500 cursor-pointer"
-                      title={isAr ? "تقديم العنصر للأمام في الشريط" : "Move Item Left/Up"}
+                      title={lbl("تقديم العنصر للأمام في الشريط", "Move Item Left/Up")}
                     >
                       <ArrowUp className="w-3.5 h-3.5" />
                     </button>
@@ -4100,7 +5581,7 @@ function AppearanceTab({
                       disabled={!canChangeTabPrefs || idx === unifiedTopBarElements.length - 1}
                       onClick={() => moveTopBarItem(el.id, "down")}
                       className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition disabled:opacity-20 text-slate-500 cursor-pointer"
-                      title={isAr ? "تأخير العنصر للخلف في الشريط" : "Move Item Right/Down"}
+                      title={lbl("تأخير العنصر للخلف في الشريط", "Move Item Right/Down")}
                     >
                       <ArrowDown className="w-3.5 h-3.5" />
                     </button>
@@ -4135,10 +5616,10 @@ function AppearanceTab({
                       <span>•</span>
                       <span className="font-semibold">
                         {el.kind === "tab"
-                          ? (isAr ? "تبويب مباشر" : "Direct Tab")
+                          ? lbl("تبويب مباشر", "Direct Tab")
                           : el.kind === "menu"
-                          ? (isAr ? "قائمة منسدلة مخصصة" : "Custom Dropdown Menu")
-                          : (isAr ? "قائمة المزيد (More)" : "More Menu")}
+                          ? lbl("قائمة منسدلة مخصصة", "Custom Dropdown Menu")
+                          : lbl("قائمة المزيد (More)", "More Menu")}
                       </span>
                     </div>
                   </div>
@@ -4167,7 +5648,7 @@ function AppearanceTab({
                           }
                     }
                   >
-                    #{idx + 1} {isAr ? "في الشريط" : "on Bar"}
+                    #{idx + 1} {lbl("في الشريط", "on Bar")}
                   </span>
                 </div>
               </div>
@@ -4184,25 +5665,52 @@ function AppearanceTab({
           style={{ color: "var(--text-primary)" }}
         >
           <Sparkles className="w-4 h-4" />
-          {isAr ? "تخصيص وترتيب تبويبات المنظومة" : "Tab Preferences & Visibility"}
+          {lbl("تخصيص وترتيب تبويبات المنظومة", "Tab Preferences & Visibility")}
           {!canChangeTabPrefs && (
             <Lock
               className="w-3.5 h-3.5"
               style={{ color: "var(--text-muted)" }}
-              title="ليس لديك صلاحية تخصيص التبويبات"
+              title={lbl("ليس لديك صلاحية تخصيص التبويبات", "No permission to customize tabs")}
             />
           )}
         </h4>
-        <p className="text-xs mb-4" style={{ color: "var(--text-muted)" }}>
-          {isAr
-            ? "اختر موضع وترتيب كل تبويب في الواجهة: يمكنك التقديم/التأخير بأزرار الأسهم، وتعيين التبويب إما في الشريط الأساسي المباشر، أو تحت إحدى القوائم المنسدلة المخصصة، أو مخفياً"
-            : "Reorder and choose which tabs appear in the primary bar, under a custom dropdown menu, or hidden entirely"}
+        <p className="text-xs mb-3" style={{ color: "var(--text-muted)" }}>
+          {lbl(
+            "اختر موضع وترتيب كل تبويب في الواجهة: الشريط الأساسي المباشر، أو قائمة «المزيد» المنسدلة، أو إحدى القوائم المنسدلة المخصصة، أو مخفياً",
+            "Reorder and assign each module (including Sales & Top Management) to Primary Bar, More Dropdown, Custom Dropdown Menu, or Hidden"
+          )}
         </p>
 
-        <div className="space-y-1.5 mt-2 max-h-96 overflow-y-auto pr-1">
-          {sortedTabs.map((tab, idx) => {
+        <div className="relative mb-2.5">
+          <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-3 opacity-50" />
+          <input
+            type="text"
+            value={tabSearch}
+            onChange={(e) => setTabSearch(e.target.value)}
+            placeholder={lbl("ابحث عن قسم (مثل: المبيعات، الإدارة العليا، التقارير)...", "Search module (e.g. Sales, Top Management)...")}
+            className="w-full ps-8 pe-3 py-1.5 rounded-xl border text-xs font-medium"
+            style={{
+              backgroundColor: "var(--bg-app)",
+              borderColor: "var(--border-default)",
+              color: "var(--text-primary)",
+            }}
+          />
+        </div>
+
+        <div className="space-y-1.5 mt-2 max-h-[560px] overflow-y-auto pr-1">
+          {sortedTabs
+            .filter((tab) => {
+              const q = tabSearch.trim().toLowerCase();
+              if (!q) return true;
+              return (
+                String(tab.label_ar || "").toLowerCase().includes(q) ||
+                String(tab.label_en || "").toLowerCase().includes(q) ||
+                String(tab.id || "").toLowerCase().includes(q)
+              );
+            })
+            .map((tab, idx) => {
             const Icon = tab.icon;
-            const label = isAr ? tab.label_ar : tab.label_en;
+            const label = lbl(tab.label_ar, tab.label_en);
             const position = getTabPosition(tab.id);
             const isCustom = customMenus.some((m) => m.id === position);
             const activeCustomMenu = customMenus.find((m) => m.id === position);
@@ -4224,7 +5732,7 @@ function AppearanceTab({
                       disabled={!canChangeTabPrefs || idx === 0}
                       onClick={() => moveTab(tab.id, "up")}
                       className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition disabled:opacity-20 text-slate-500"
-                      title={isAr ? "تقديم التبويب للأعلى" : "Move Up"}
+                      title={lbl("تقديم التبويب للأعلى", "Move Up")}
                     >
                       <ArrowUp className="w-3.5 h-3.5" />
                     </button>
@@ -4233,7 +5741,7 @@ function AppearanceTab({
                       disabled={!canChangeTabPrefs || idx === sortedTabs.length - 1}
                       onClick={() => moveTab(tab.id, "down")}
                       className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition disabled:opacity-20 text-slate-500"
-                      title={isAr ? "تأخير التبويب للأسفل" : "Move Down"}
+                      title={lbl("تأخير التبويب للأسفل", "Move Down")}
                     >
                       <ArrowDown className="w-3.5 h-3.5" />
                     </button>
@@ -4291,15 +5799,15 @@ function AppearanceTab({
                           }
                     }
                   >
-                    {position === "primary" && (isAr ? "الشريط الأساسي" : "Primary Bar")}
-                    {position === "more" && (isAr ? "قائمة المزيد (More)" : "More Menu")}
+                    {position === "primary" && lbl("الشريط الأساسي", "Primary Bar")}
+                    {position === "more" && lbl("قائمة المزيد (More)", "More Menu")}
                     {isCustom && (
                       <>
                         <Layers className="w-3 h-3" />
-                        <span>{isAr ? activeCustomMenu?.label_ar : activeCustomMenu?.label_en}</span>
+                        <span>{lbl(activeCustomMenu?.label_ar || activeCustomMenu?.label_en, activeCustomMenu?.label_en || activeCustomMenu?.label_ar)}</span>
                       </>
                     )}
-                    {position === "hidden" && (isAr ? "مخفي" : "Hidden")}
+                    {position === "hidden" && lbl("مخفي", "Hidden")}
                   </span>
 
                   {/* Destination Dropdown */}
@@ -4315,26 +5823,26 @@ function AppearanceTab({
                     }}
                   >
                     <option value="primary" style={{ backgroundColor: "var(--bg-card)", color: "var(--text-primary)" }}>
-                      {isAr ? "الشريط الأساسي (Top Bar)" : "Primary Bar"}
+                      {lbl("الشريط الأساسي (Top Bar)", "Primary Bar")}
                     </option>
                     <option value="more" style={{ backgroundColor: "var(--bg-card)", color: "var(--text-primary)" }}>
-                      {isAr ? "قائمة المزيد (More)" : "More Menu"}
+                      {lbl("قائمة المزيد (More)", "More Menu")}
                     </option>
                     {customMenus.length > 0 && (
-                      <optgroup label={isAr ? "القوائم الإضافية المخصصة" : "Custom Menus"}>
+                      <optgroup label={lbl("القوائم الإضافية المخصصة", "Custom Menus")}>
                         {customMenus.map((cm) => (
                           <option
                             key={cm.id}
                             value={cm.id}
                             style={{ backgroundColor: "var(--bg-card)", color: "var(--text-primary)" }}
                           >
-                            {isAr ? cm.label_ar || cm.label_en : cm.label_en || cm.label_ar}
+                            {lbl(cm.label_ar || cm.label_en, cm.label_en || cm.label_ar)}
                           </option>
                         ))}
                       </optgroup>
                     )}
                     <option value="hidden" style={{ backgroundColor: "var(--bg-card)", color: "var(--text-primary)" }}>
-                      {isAr ? "مخفي تماماً (Hidden)" : "Hidden"}
+                      {lbl("مخفي تماماً (Hidden)", "Hidden")}
                     </option>
                   </select>
                 </div>
@@ -4358,7 +5866,7 @@ function AppearanceTab({
               border: "1px solid var(--border-default)",
             }}
           >
-            {isAr ? "استعادة التفضيلات الافتراضية" : "Reset Tabs to Default"}
+            {lbl("استعادة التفضيلات الافتراضية", "Reset Tabs to Default")}
           </button>
         </div>
       </section>
@@ -4382,12 +5890,13 @@ function AppearanceTab({
             </div>
             <div>
               <h3 className="font-bold text-base" style={{ color: "var(--text-primary)" }}>
-                {isAr ? "تخصيص بطاقة معلومات الطاقم (Crew Contact Card)" : "Crew Contact Card Customization"}
+                {lbl("تخصيص بطاقة معلومات الطاقم (Crew Contact Card)", "Crew Contact Card Customization")}
               </h3>
               <p className="text-xs text-muted-foreground mt-0.5">
-                {isAr
-                  ? "تحكم دقيق في حجم، وحقول، وطريقة تفاعل بطاقة الطاقم التفاعلية عند تمرير الفأرة أو النقر في جدول الرحلات وسكجول"
-                  : "Full control over card size, display fields, and trigger mode in Schedule & FTL boards"}
+                {lbl(
+                  "تحكم دقيق في حجم، وحقول، وطريقة تفاعل بطاقة الطاقم التفاعلية عند تمرير الفأرة أو النقر في جدول الرحلات وسكجول",
+                  "Full control over card size, display fields, and trigger mode in Schedule & FTL boards"
+                )}
               </p>
             </div>
           </div>
@@ -4401,19 +5910,19 @@ function AppearanceTab({
               color: "var(--text-primary)",
             }}
           >
-            {isAr ? "استعادة الافتراضي" : "Reset Card"}
+            {lbl("استعادة الافتراضي", "Reset Card")}
           </button>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
           {/* Settings Controls (Cols 1-7) */}
-          <div className="lg:col-span-7 space-y-5">
+          <div className="lg:col-span-7 space-y-3">
             {/* 1. Card Size / Zoom Selector (xs..xl) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: "var(--text-primary)" }}>
                   <Sliders className="w-3.5 h-3.5 text-blue-500" />
-                  <span>{isAr ? "حجم وتكبير البطاقة (Zoom / Size)" : "Card Zoom & Size"}</span>
+                  <span>{lbl("حجم وتكبير البطاقة (Zoom / Size)", "Card Zoom & Size")}</span>
                 </label>
                 <div className="flex items-center gap-1">
                   {(() => {
@@ -4427,7 +5936,7 @@ function AppearanceTab({
                           onClick={() => updateCrewCardConfig({ cardSize: order[curIdx - 1] })}
                           className="px-2 py-0.5 rounded border text-xs font-mono font-bold disabled:opacity-40 cursor-pointer"
                           style={{ borderColor: "var(--border-default)", backgroundColor: "var(--bg-app)" }}
-                          title={isAr ? "تصغير أكثر" : "Zoom Out"}
+                          title={lbl("تصغير أكثر", "Zoom Out")}
                         >
                           −
                         </button>
@@ -4440,7 +5949,7 @@ function AppearanceTab({
                           onClick={() => updateCrewCardConfig({ cardSize: order[curIdx + 1] })}
                           className="px-2 py-0.5 rounded border text-xs font-mono font-bold disabled:opacity-40 cursor-pointer"
                           style={{ borderColor: "var(--border-default)", backgroundColor: "var(--bg-app)" }}
-                          title={isAr ? "تكبير أكثر" : "Zoom In"}
+                          title={lbl("تكبير أكثر", "Zoom In")}
                         >
                           +
                         </button>
@@ -4475,7 +5984,7 @@ function AppearanceTab({
                       }}
                     >
                       <div className="text-[11px] font-bold" style={{ color: isSel ? "var(--brand-primary)" : "var(--text-primary)" }}>
-                        {isAr ? s.label_ar : s.label_en}
+                        {lbl(s.label_ar, s.label_en)}
                       </div>
                       <div className="text-[9.5px] font-mono tabular-nums text-muted-foreground mt-0.5">
                         {s.w}
@@ -4490,7 +5999,7 @@ function AppearanceTab({
             <div className="space-y-2">
               <label className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: "var(--text-primary)" }}>
                 <MousePointer className="w-3.5 h-3.5 text-blue-500" />
-                <span>{isAr ? "طريقة الفتح والتفاعل (Trigger Mode)" : "Trigger Mode"}</span>
+                <span>{lbl("طريقة الفتح والتفاعل (Trigger Mode)", "Trigger Mode")}</span>
               </label>
               <div className="grid grid-cols-3 gap-2">
                 {[
@@ -4499,18 +6008,21 @@ function AppearanceTab({
                     label_ar: "تمرير ونقر (Both)",
                     label_en: "Hover & Click",
                     desc_ar: "يفتح بالمرور أو الضغط",
+                    desc_en: "Opens on hover or click",
                   },
                   {
                     id: "hover",
                     label_ar: "تمرير فقط (Hover)",
                     label_en: "Hover Only",
                     desc_ar: "يفتح عند الوقوف بالمؤشر",
+                    desc_en: "Opens on mouse hover",
                   },
                   {
                     id: "click",
                     label_ar: "نقر فقط (Click)",
                     label_en: "Click Only",
                     desc_ar: "يفتح عند الضغط بالماوس",
+                    desc_en: "Opens on mouse click",
                   },
                 ].map((m) => {
                   const isSel = (crewCardDraft.triggerMode || "both") === m.id;
@@ -4530,10 +6042,10 @@ function AppearanceTab({
                       }}
                     >
                       <div className="text-xs font-bold" style={{ color: isSel ? "var(--brand-primary)" : "var(--text-primary)" }}>
-                        {isAr ? m.label_ar : m.label_en}
+                        {lbl(m.label_ar, m.label_en)}
                       </div>
                       <div className="text-[10px] text-muted-foreground mt-0.5">
-                        {m.desc_ar}
+                        {lbl(m.desc_ar, m.desc_en)}
                       </div>
                     </button>
                   );
@@ -4545,7 +6057,7 @@ function AppearanceTab({
             <div className="space-y-2.5">
               <label className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: "var(--text-primary)" }}>
                 <CheckCircle2 className="w-3.5 h-3.5 text-blue-500" />
-                <span>{isAr ? "الحقول والمعلومات المعروضة (Visible Information)" : "Visible Fields & Information"}</span>
+                <span>{lbl("الحقول والمعلومات المعروضة (Visible Information)", "Visible Fields & Information")}</span>
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {[
@@ -4592,6 +6104,24 @@ function AppearanceTab({
                     icon: Mail,
                   },
                   {
+                    key: "showNationality",
+                    label_ar: "الجنسية ومقر الطاقم",
+                    label_en: "Nationality & Origin",
+                    icon: Globe,
+                  },
+                  {
+                    key: "showQualifications",
+                    label_ar: "طرازات الطائرات المصرح بها (Ratings)",
+                    label_en: "Type Ratings & Aircraft",
+                    icon: Plane,
+                  },
+                  {
+                    key: "showDocuments",
+                    label_ar: "سريان الجواز والرخصة والشهادة الطبية",
+                    label_en: "Passport, License & Medical",
+                    icon: FileText,
+                  },
+                  {
                     key: "showFtlStats",
                     label_ar: "ساعات الخدمة والقطاعات (FTL)",
                     label_en: "Daily FTL Stats & Progress",
@@ -4618,7 +6148,7 @@ function AppearanceTab({
                       <div className="flex items-center gap-2 min-w-0">
                         <IconComp className="w-3.5 h-3.5 shrink-0 text-blue-500" />
                         <span className="text-xs font-semibold truncate" style={{ color: "var(--text-primary)" }}>
-                          {isAr ? item.label_ar : item.label_en}
+                          {lbl(item.label_ar, item.label_en)}
                         </span>
                       </div>
                       <input
@@ -4639,10 +6169,10 @@ function AppearanceTab({
             <div className="text-xs font-extrabold flex items-center justify-between mb-2" style={{ color: "var(--text-primary)" }}>
               <span className="flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                <span>{isAr ? "معاينة حية ومباشرة (Live Preview)" : "Live Interactive Preview"}</span>
+                <span>{lbl("معاينة حية ومباشرة (Live Preview)", "Live Interactive Preview")}</span>
               </span>
               <span className="text-[10px] text-muted-foreground">
-                {isAr ? "تتغير فوراً مع خياراتك" : "Updates dynamically"}
+                {lbl("تتغير فوراً مع خياراتك", "Updates dynamically")}
               </span>
             </div>
 
@@ -4657,13 +6187,13 @@ function AppearanceTab({
               {/* Interactive badge test */}
               <div className="text-center space-y-1">
                 <div className="text-[11px] text-muted-foreground font-medium">
-                  {isAr ? "جرّب التفاعل مع كود الطاقم في الجدول:" : "Test trigger badge as in Schedule:"}
+                  {lbl("جرّب التفاعل مع كود الطاقم في الجدول:", "Test trigger badge as in Schedule:")}
                 </div>
                 <div className="inline-block p-2 rounded-lg bg-black/5 dark:bg-white/5 border border-black/10">
                   <CrewContactCard
                     member={{
                       id: "preview-pilot",
-                      fullName: isAr ? "كابتن أحمد المنصوري" : "Capt. Ahmed Al-Mansouri",
+                      fullName: lbl("كابتن أحمد المنصوري", "Capt. Ahmed Al-Mansouri"),
                       role: "CP",
                       rank: "Captain",
                       empNo: "1042",
@@ -4713,8 +6243,8 @@ function AppearanceTab({
                 </div>
                 <div className="text-[10px] text-muted-foreground italic">
                   {crewCardDraft.triggerMode === "click"
-                    ? (isAr ? "(انقر بالماوس على الرقم 1042 لفتح البطاقة)" : "(Click badge 1042 to open card)")
-                    : (isAr ? "(مرر الفأرة أو انقر على الرقم 1042 لفتح البطاقة)" : "(Hover or click badge 1042 to open card)")}
+                    ? lbl("(انقر بالماوس على الرقم 1042 لفتح البطاقة)", "(Click badge 1042 to open card)")
+                    : lbl("(مرر الفأرة أو انقر على الرقم 1042 لفتح البطاقة)", "(Hover or click badge 1042 to open card)")}
                 </div>
               </div>
 
@@ -4764,7 +6294,7 @@ function AppearanceTab({
                             : "text-xs"
                       }`}
                     >
-                      {isAr ? "كابتن أحمد المنصوري" : "Capt. Ahmed Al-Mansouri"}
+                      {lbl("كابتن أحمد المنصوري", "Capt. Ahmed Al-Mansouri")}
                     </div>
                     <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
                       {crewCardDraft.showRole !== false && (
@@ -4793,25 +6323,25 @@ function AppearanceTab({
                     <div className="flex items-center justify-between font-bold mb-1">
                       <span className="flex items-center gap-1">
                         <Clock className="w-3 h-3" />
-                        <span>ساعات الخدمة والقطاعات (FTL)</span>
+                        <span>{lbl("ساعات الخدمة والقطاعات (FTL)", "Duty & Sectors (FTL)")}</span>
                       </span>
                       {crewCardDraft.showFtlAlert !== false ? (
                         <span className="font-black text-rose-600 dark:text-rose-400">
-                          متجاوز للحد
+                          {lbl("متجاوز للحد", "Exceeded")}
                         </span>
                       ) : (
                         <span className="text-emerald-600 dark:text-emerald-400">
-                          ضمن الحدود ✓
+                          {lbl("ضمن الحدود ✓", "Within Limit ✓")}
                         </span>
                       )}
                     </div>
                     <div className="grid grid-cols-2 gap-1.5 text-[9px] mt-1">
                       <div className="p-1 rounded bg-white/60 dark:bg-slate-900/60 border border-black/5">
-                        <span className="block opacity-75">الحد الأقصى (Max):</span>
+                        <span className="block opacity-75">{lbl("الحد الأقصى:", "Max:")}</span>
                         <span className="font-bold font-mono">11h 00m</span>
                       </div>
                       <div className="p-1 rounded bg-white/60 dark:bg-slate-900/60 border border-black/5">
-                        <span className="block opacity-75">الفعلي (Actual):</span>
+                        <span className="block opacity-75">{lbl("الفعلي:", "Actual:")}</span>
                         <span className="font-bold font-mono text-rose-600 dark:text-rose-400">
                           17h 30m (4 Sct)
                         </span>
@@ -4860,7 +6390,7 @@ function AppearanceTab({
                     <div className="flex items-center gap-1.5 text-muted-foreground text-[10px] pt-0.5">
                       <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0" />
                       <span>
-                        مقر العمل (Base): <strong className="text-foreground">TIP (Tripoli)</strong>
+                        {lbl("مقر العمل (Base):", "Base:")} <strong className="text-foreground">TIP (Tripoli)</strong>
                       </span>
                     </div>
                   )}
@@ -4885,12 +6415,13 @@ function AppearanceTab({
               </div>
               <div>
                 <h4 className="font-bold text-sm" style={{ color: "var(--text-primary)" }}>
-                  {isAr ? "تخصيص بطاقة المطار التفاعلية (Airport Hover Card)" : "Airport Card Size & Fields"}
+                  {lbl("تخصيص بطاقة المطار التفاعلية (Airport Hover Card)", "Airport Card Size & Fields")}
                 </h4>
                 <p className="text-xs text-muted-foreground">
-                  {isAr
-                    ? "تكبير وتصغير بطاقة معلومات المطار والشروق/الغروب والحقول الظاهرة عند المرور على كود المطار في الجدول"
-                    : "Adjust airport popover size, sunrise/sunset strip, and aerodrome spec tiles"}
+                  {lbl(
+                    "تكبير وتصغير بطاقة معلومات المطار والشروق/الغروب والحقول الظاهرة عند المرور على كود المطار في الجدول",
+                    "Adjust airport popover size, sunrise/sunset strip, and aerodrome spec tiles"
+                  )}
                 </p>
               </div>
             </div>
@@ -4904,18 +6435,18 @@ function AppearanceTab({
                 color: "var(--text-primary)",
               }}
             >
-              {isAr ? "الافتراضي" : "Reset"}
+              {lbl("الافتراضي", "Reset")}
             </button>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            <div className="lg:col-span-7 space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+            <div className="lg:col-span-7 space-y-2.5">
               {/* Size + Zoom Controls */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: "var(--text-primary)" }}>
                     <Sliders className="w-3.5 h-3.5 text-sky-500" />
-                    <span>{isAr ? "حجم وتكبير بطاقة المطار (Zoom / Size)" : "Airport Card Size"}</span>
+                    <span>{lbl("حجم وتكبير بطاقة المطار (Zoom / Size)", "Airport Card Size")}</span>
                   </label>
                   <div className="flex items-center gap-1">
                     {(() => {
@@ -4975,7 +6506,7 @@ function AppearanceTab({
                         }}
                       >
                         <div className="text-[11px] font-bold" style={{ color: isSel ? "#0284c7" : "var(--text-primary)" }}>
-                          {isAr ? s.label_ar : s.label_en}
+                          {lbl(s.label_ar, s.label_en)}
                         </div>
                         <div className="text-[9.5px] font-mono tabular-nums text-muted-foreground mt-0.5">
                           {s.w}
@@ -5009,7 +6540,7 @@ function AppearanceTab({
                     >
                       <span className="flex items-center gap-1.5 text-[11px] font-semibold truncate">
                         <IconC className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-                        <span className="truncate">{isAr ? item.ar : item.en}</span>
+                        <span className="truncate">{lbl(item.ar, item.en)}</span>
                       </span>
                       <input
                         type="checkbox"
@@ -5032,7 +6563,7 @@ function AppearanceTab({
               }}
             >
               <div className="text-[11px] text-muted-foreground font-medium">
-                {isAr ? "مرر الفأرة أو انقر لمعاينة بطاقة المطار:" : "Hover or click to preview Airport Card:"}
+                {lbl("مرر الفأرة أو انقر لمعاينة بطاقة المطار:", "Hover or click to preview Airport Card:")}
               </div>
               <AirportHoverCard code="HLLM" configOverride={airportCardDraft}>
                 <span className="px-3 py-1 rounded-lg font-mono font-black text-xs bg-sky-500/15 text-sky-600 dark:text-sky-300 border border-sky-500/30 cursor-pointer">
@@ -5040,7 +6571,7 @@ function AppearanceTab({
                 </span>
               </AirportHoverCard>
               <div className="text-[10px] font-mono tabular-nums text-muted-foreground">
-                {isAr ? "العرض الحالي:" : "Current width:"} {AIRPORT_CARD_SIZE_MAP[airportCardDraft.cardSize || "sm"]?.width || 258}px
+                {lbl("العرض الحالي:", "Current width:")} {AIRPORT_CARD_SIZE_MAP[airportCardDraft.cardSize || "sm"]?.width || 258}px
               </div>
             </div>
           </div>
@@ -5064,31 +6595,20 @@ function AppearanceTab({
             </div>
             <div>
               <h4 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
-                {isAr
-                  ? "تخصيص القائمة المنسدلة للرحلة في جدول العمليات (⋮ / Right-Click)"
-                  : "Customize Schedule Flight Dropdown Menu"}
+                {lbl(
+                  "تخصيص القائمة المنسدلة للرحلة في جدول العمليات (⋮ / Right-Click)",
+                  "Customize Schedule Flight Dropdown Menu"
+                )}
               </h4>
               <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                {isAr
-                  ? "اختر العناصر التي تظهر عند فتح قائمة خيارات الرحلة (بما فيها GenDec بالختم وبدونه والرحلة المكتملة JL) مع إمكانية ترتيبها"
-                  : "Enable, disable, and reorder items displayed in the Schedule row dropdown menu"}
+                {lbl(
+                  "اختر العناصر التي تظهر عند فتح قائمة خيارات الرحلة (بما فيها GenDec بالختم وبدونه والرحلة المكتملة JL) مع إمكانية ترتيبها",
+                  "Enable, disable, and reorder items displayed in the Schedule row dropdown menu"
+                )}
               </p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {canUseAiFormScanner && (
-              <button
-                type="button"
-                onClick={() => setShowAiFormScanner(true)}
-                className="px-3 py-1.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 shadow-xs transition hover:opacity-95 cursor-pointer"
-                style={{ background: "linear-gradient(135deg, #059669, #0284c7)" }}
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                {isAr
-                  ? "+ إضافة نموذج بالذكاء الاصطناعي (صورة / PDF)"
-                  : "+ Add AI Form (Image / PDF)"}
-              </button>
-            )}
             <button
               type="button"
               disabled={!canChangeTabPrefs}
@@ -5100,7 +6620,7 @@ function AppearanceTab({
                 color: "var(--text-muted)",
               }}
             >
-              {isAr ? "استعادة الافتراضي" : "Reset Menu"}
+              {lbl("استعادة الافتراضي", "Reset Menu")}
             </button>
           </div>
         </div>
@@ -5125,7 +6645,7 @@ function AppearanceTab({
                       disabled={!canChangeTabPrefs || idx === 0}
                       onClick={() => moveFlightMenuItem(idx, "up")}
                       className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-25 cursor-pointer"
-                      title={isAr ? "تحريك للأعلى" : "Move Up"}
+                      title={lbl("تحريك للأعلى", "Move Up")}
                     >
                       <ArrowUp className="w-3 h-3" />
                     </button>
@@ -5134,7 +6654,7 @@ function AppearanceTab({
                       disabled={!canChangeTabPrefs || idx === contextMenuDraft.length - 1}
                       onClick={() => moveFlightMenuItem(idx, "down")}
                       className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-25 cursor-pointer"
-                      title={isAr ? "تحريك للأسفل" : "Move Down"}
+                      title={lbl("تحريك للأسفل", "Move Down")}
                     >
                       <ArrowDown className="w-3 h-3" />
                     </button>
@@ -5142,11 +6662,11 @@ function AppearanceTab({
 
                   <div className="min-w-0">
                     <div className="text-xs font-bold truncate" style={{ color: "var(--text-primary)" }}>
-                      {isAr ? item.label_ar : item.label_en}
+                      {lbl(item.label_ar, item.label_en)}
                     </div>
                     {item.desc_ar && (
                       <div className="text-[10px] truncate" style={{ color: "var(--text-muted)" }}>
-                        {isAr ? item.desc_ar : item.label_en}
+                        {lbl(item.desc_ar, item.label_en)}
                       </div>
                     )}
                   </div>
@@ -5166,6 +6686,23 @@ function AppearanceTab({
           })}
         </div>
 
+        {/* ── Full Permits & Operational Forms Popup Display Controls ── */}
+        <div
+          className="mt-3 pt-3 border-t space-y-2.5"
+          style={{ borderColor: "var(--border-default)" }}
+        >
+          <div className="flex items-center gap-1.5">
+            <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-500" />
+            <h5 className="text-xs font-bold" style={{ color: "var(--text-primary)" }}>
+              {lbl(
+                "التحكم الكامل بمحتوى القائمة المنبثقة (التصاريح، النماذج، نطاق الظهور، والبيانات)",
+                "Full Permits & Popup Menu Content Controls"
+              )}
+            </h5>
+          </div>
+          <PopupMenuCustomizerPanel embedded />
+        </div>
+
         {/* ── Operational Forms & AI-Recognized Forms Linked to Flight Context Menu ── */}
         <div
           className="mt-3 pt-3 border-t space-y-2.5"
@@ -5178,16 +6715,148 @@ function AppearanceTab({
                 style={{ color: "var(--text-primary)" }}
               >
                 <FileText className="w-3.5 h-3.5 text-emerald-500" />
-                {isAr
-                  ? `النماذج التشغيلية والنماذج المضافة بالذكاء الاصطناعي في القائمة المنسدلة (${opForms.filter((f) => f.showInContextMenu !== false).length}/${opForms.length})`
-                  : `Operational & AI Forms in Flight Dropdown Menu (${opForms.filter((f) => f.showInContextMenu !== false).length}/${opForms.length})`}
+                {lbl(
+                  `النماذج التشغيلية والنماذج المضافة بالذكاء الاصطناعي في القائمة المنسدلة (${opForms.filter((f) => f.showInContextMenu !== false).length}/${opForms.length})`,
+                  `Operational & AI Forms in Flight Dropdown Menu (${opForms.filter((f) => f.showInContextMenu !== false).length}/${opForms.length})`
+                )}
               </h5>
               <p className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>
-                {isAr
-                  ? "فعّل أو أوقف ظهور أي نموذج داخل القائمة المنسدلة للرحلة، أو أضف نموذجاً جديداً (صورة / PDF) للتعرف عليه بالذكاء الاصطناعي وإدراجه فوراً."
-                  : "Toggle which operational or AI-scanned forms appear directly inside the flight right-click dropdown menu."}
+                {lbl(
+                  "فعّل أو أوقف ظهور أي نموذج داخل القائمة المنسدلة للرحلة، أو أضف نموذجاً جديداً (صورة / PDF) للتعرف عليه بالذكاء الاصطناعي وإدراجه فوراً.",
+                  "Toggle which operational or AI-scanned forms appear directly inside the flight right-click dropdown menu."
+                )}
               </p>
             </div>
+          </div>
+
+          {/* Official Journey Log (LWA/FO/F03 REV 00) Activation Banner */}
+          <div
+            className="p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+            style={{
+              backgroundColor: isJourneyLogFormEnabled
+                ? "rgba(14, 165, 233, 0.07)"
+                : "var(--bg-app)",
+              borderColor: isJourneyLogFormEnabled
+                ? "rgba(14, 165, 233, 0.4)"
+                : "var(--border-default)",
+            }}
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div
+                className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: isJourneyLogFormEnabled
+                    ? "rgba(14, 165, 233, 0.15)"
+                    : "var(--bg-card)",
+                  color: isJourneyLogFormEnabled ? "#0284c7" : "var(--text-muted)",
+                }}
+              >
+                <FileSignature className="w-4.5 h-4.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-bold flex items-center gap-2 flex-wrap" style={{ color: "var(--text-primary)" }}>
+                  <span>
+                    {lbl(
+                      "تفعيل نموذج سجل الرحلة الرسمي (Journey Log LWA/FO/F03 REV 00) في النماذج والقائمة المنسدلة للرحلة",
+                      "Activate Official Journey Log (LWA/FO/F03 REV 00) in Forms & Flight Dropdown Menu"
+                    )}
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                      isJourneyLogFormEnabled
+                        ? "bg-sky-500/15 text-sky-600 dark:text-sky-400"
+                        : "bg-slate-500/15 text-slate-500"
+                    }`}
+                  >
+                    {isJourneyLogFormEnabled ? lbl("مفعّل", "Active") : lbl("معطّل", "Inactive")}
+                  </span>
+                </div>
+                <p className="text-[11px] mt-0.5" style={{ color: "var(--text-muted)" }}>
+                  {lbl(
+                    "يربط حقول النموذج الرسمي تلقائياً بمعلومات الرحلة (نوع الطائرة، التسجيل، التاريخ، القطاعات 1-5، الأوقات الفعلية، الحمولة، الوقود، التأخير، وتشكيلة الطاقم) ويظهره في قائمة خيارات الرحلة بالجدول.",
+                    "Automatically binds flight details, sectors 1-5, actual times, load/fuel, delays, and assigned crew to the official PDF template and exposes it in the flight dropdown menu."
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 shrink-0 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                disabled={!canChangeTabPrefs}
+                checked={isJourneyLogFormEnabled}
+                onChange={(e) => handleToggleJourneyLogForm(e.target.checked)}
+                className="w-4.5 h-4.5 rounded accent-sky-600 cursor-pointer disabled:opacity-50"
+              />
+              <span className="text-xs font-bold" style={{ color: "var(--text-primary)" }}>
+                {isJourneyLogFormEnabled ? lbl("مفعّل", "Active") : lbl("تفعيل", "Enable")}
+              </span>
+            </label>
+          </div>
+
+          {/* Flight Permit & PPR Request (RQST) Activation Banner */}
+          <div
+            className="p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+            style={{
+              backgroundColor: isPermitRqstFormEnabled
+                ? "rgba(16, 185, 129, 0.07)"
+                : "var(--bg-app)",
+              borderColor: isPermitRqstFormEnabled
+                ? "rgba(16, 185, 129, 0.4)"
+                : "var(--border-default)",
+            }}
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div
+                className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: isPermitRqstFormEnabled
+                    ? "rgba(16, 185, 129, 0.15)"
+                    : "var(--bg-card)",
+                  color: isPermitRqstFormEnabled ? "#059669" : "var(--text-muted)",
+                }}
+              >
+                <FileText className="w-4.5 h-4.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-bold flex items-center gap-2 flex-wrap" style={{ color: "var(--text-primary)" }}>
+                  <span>
+                    {lbl(
+                      "تفعيل نموذج طلب تصريح الطيران و PPR (Flight Permit & PPR Request) في النماذج والقائمة المنسدلة للرحلة",
+                      "Activate Flight Permit & PPR Request Form (RQST) in Forms & Flight Dropdown Menu"
+                    )}
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                      isPermitRqstFormEnabled
+                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                        : "bg-slate-500/15 text-slate-500"
+                    }`}
+                  >
+                    {isPermitRqstFormEnabled ? lbl("مفعّل", "Active") : lbl("معطّل", "Inactive")}
+                  </span>
+                </div>
+                <p className="text-[11px] mt-0.5" style={{ color: "var(--text-muted)" }}>
+                  {lbl(
+                    "يربط النموذج الرسمي تلقائياً بطراز الطائرة، التسجيل، مطارات الإقلاع والوصول، مواعيد الذهاب والعودة (DTG UTC)، المسار، وطبيعة الرحلة ويظهره في القائمة المنسدلة للرحلة بالجدول.",
+                    "Automatically populates aircraft type, registration, outbound & return airports, UTC DTG schedules, itinerary, and flight nature on the official Flight Permit & PPR Request PDF."
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 shrink-0 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                disabled={!canChangeTabPrefs}
+                checked={isPermitRqstFormEnabled}
+                onChange={(e) => handleTogglePermitRqstForm(e.target.checked)}
+                className="w-4.5 h-4.5 rounded accent-emerald-600 cursor-pointer disabled:opacity-50"
+              />
+              <span className="text-xs font-bold" style={{ color: "var(--text-primary)" }}>
+                {isPermitRqstFormEnabled ? lbl("مفعّل", "Active") : lbl("تفعيل", "Enable")}
+              </span>
+            </label>
           </div>
 
           {opForms.length === 0 ? (
@@ -5199,21 +6868,8 @@ function AppearanceTab({
               }}
             >
               <div className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
-                {isAr
-                  ? "لا توجد نماذج تشغيلية محفوظة حالياً."
-                  : "No operational forms saved yet."}
+                {lbl("لا توجد نماذج تشغيلية محفوظة حالياً.", "No operational forms saved yet.")}
               </div>
-              {canUseAiFormScanner && (
-                <button
-                  type="button"
-                  onClick={() => setShowAiFormScanner(true)}
-                  className="px-3 py-1.5 rounded-lg text-xs font-bold text-white inline-flex items-center gap-1.5"
-                  style={{ background: "linear-gradient(135deg, #059669, #0284c7)" }}
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                  {isAr ? "ارفع صورة أو PDF للتعرف الذكي وإضافته للقائمة" : "Upload Image/PDF for AI Recognition"}
-                </button>
-              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
@@ -5251,7 +6907,7 @@ function AppearanceTab({
                         <span>·</span>
                         <span>{form.category || "General"}</span>
                         <span>·</span>
-                        <span>{fieldCount} حقل</span>
+                        <span>{fieldCount} {lbl("حقل", "fields")}</span>
                       </div>
                     </div>
                     <input
@@ -5280,14 +6936,14 @@ function AppearanceTab({
         }}
       >
         <Save className="w-4 h-4" />{" "}
-        {saving ? "…" : isAr ? "حفظ وتثبيت إعدادات المظهر والأنماط" : "Save & Sync Appearance Settings"}
+        {saving ? "…" : lbl("حفظ وتثبيت إعدادات المظهر والأنماط", "Save & Sync Appearance Settings")}
       </button>
 
       {/* ═══ MODAL: ADD / EDIT CUSTOM MENU ═══ */}
       {menuModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
           <div
-            className="w-full max-w-md rounded-2xl p-5 border shadow-2xl space-y-4"
+            className="w-full max-w-lg rounded-2xl p-5 border shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
             style={{
               backgroundColor: "var(--bg-card)",
               borderColor: "var(--border-default)",
@@ -5303,12 +6959,8 @@ function AppearanceTab({
                 </div>
                 <h4 className="font-bold text-sm" style={{ color: "var(--text-primary)" }}>
                   {editingMenu
-                    ? isAr
-                      ? "تعديل القائمة المنسدلة"
-                      : "Edit Dropdown Menu"
-                    : isAr
-                    ? "إضافة قائمة منسدلة جديدة"
-                    : "Add New Dropdown Menu"}
+                    ? lbl("تعديل القائمة المنسدلة والأقسام", "Edit Dropdown Menu & Modules")
+                    : lbl("إضافة قائمة منسدلة جديدة", "Add New Dropdown Menu")}
                 </h4>
               </div>
               <button
@@ -5322,50 +6974,52 @@ function AppearanceTab({
             </div>
 
             <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-bold mb-1" style={{ color: "var(--text-primary)" }}>
-                  {isAr ? "اسم القائمة بالعربية *" : "Menu Name (Arabic) *"}
-                </label>
-                <input
-                  type="text"
-                  value={menuDraft.label_ar}
-                  onChange={(e) => setMenuDraft({ ...menuDraft, label_ar: e.target.value })}
-                  placeholder={isAr ? "مثال: العمليات والرحلات" : "e.g. العمليات"}
-                  dir="rtl"
-                  className="w-full px-3 py-2 rounded-xl border text-sm font-medium"
-                  style={{
-                    backgroundColor: "var(--bg-app)",
-                    borderColor: "var(--border-default)",
-                    color: "var(--text-primary)",
-                  }}
-                />
-              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-bold mb-1" style={{ color: "var(--text-primary)" }}>
+                    {lbl("اسم القائمة بالعربية *", "Menu Name (Arabic) *")}
+                  </label>
+                  <input
+                    type="text"
+                    value={menuDraft.label_ar}
+                    onChange={(e) => setMenuDraft({ ...menuDraft, label_ar: e.target.value })}
+                    placeholder={lbl("مثال: المبيعات والإدارة", "e.g. المبيعات والإدارة")}
+                    dir="rtl"
+                    className="w-full px-3 py-2 rounded-xl border text-sm font-medium"
+                    style={{
+                      backgroundColor: "var(--bg-app)",
+                      borderColor: "var(--border-default)",
+                      color: "var(--text-primary)",
+                    }}
+                  />
+                </div>
 
-              <div>
-                <label className="block text-xs font-bold mb-1" style={{ color: "var(--text-primary)" }}>
-                  {isAr ? "اسم القائمة بالإنجليزية *" : "Menu Name (English) *"}
-                </label>
-                <input
-                  type="text"
-                  value={menuDraft.label_en}
-                  onChange={(e) => setMenuDraft({ ...menuDraft, label_en: e.target.value })}
-                  placeholder="e.g. Operations & Flights"
-                  dir="ltr"
-                  className="w-full px-3 py-2 rounded-xl border text-sm font-medium"
-                  style={{
-                    backgroundColor: "var(--bg-app)",
-                    borderColor: "var(--border-default)",
-                    color: "var(--text-primary)",
-                  }}
-                />
+                <div>
+                  <label className="block text-xs font-bold mb-1" style={{ color: "var(--text-primary)" }}>
+                    {lbl("اسم القائمة بالإنجليزية *", "Menu Name (English) *")}
+                  </label>
+                  <input
+                    type="text"
+                    value={menuDraft.label_en}
+                    onChange={(e) => setMenuDraft({ ...menuDraft, label_en: e.target.value })}
+                    placeholder="e.g. Sales & Executive"
+                    dir="ltr"
+                    className="w-full px-3 py-2 rounded-xl border text-sm font-medium"
+                    style={{
+                      backgroundColor: "var(--bg-app)",
+                      borderColor: "var(--border-default)",
+                      color: "var(--text-primary)",
+                    }}
+                  />
+                </div>
               </div>
 
               <div>
                 <label className="block text-xs font-bold mb-1.5" style={{ color: "var(--text-primary)" }}>
-                  {isAr ? "اختر أيقونة القائمة" : "Pick Menu Icon"}
+                  {lbl("اختر أيقونة القائمة", "Pick Menu Icon")}
                 </label>
                 <div
-                  className="grid grid-cols-4 sm:grid-cols-8 gap-2 p-2 rounded-xl border max-h-40 overflow-y-auto"
+                  className="grid grid-cols-5 sm:grid-cols-9 gap-1.5 p-2 rounded-xl border max-h-32 overflow-y-auto"
                   style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
                 >
                   {CUSTOM_MENU_ICON_OPTIONS.map((item) => {
@@ -5388,11 +7042,84 @@ function AppearanceTab({
                         }}
                         title={item.label}
                       >
-                        <IconComp className="w-5 h-5" />
+                        <IconComp className="w-4.5 h-4.5" />
                       </button>
                     );
                   })}
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold mb-1.5" style={{ color: "var(--text-primary)" }}>
+                  {lbl(
+                    `الأقسام المندرجة داخل هذه القائمة (${(menuDraft.assignedTabs || []).length})`,
+                    `Modules Inside This Dropdown Menu (${(menuDraft.assignedTabs || []).length})`
+                  )}
+                </label>
+                <div
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-2 rounded-xl border max-h-48 overflow-y-auto"
+                  style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
+                >
+                  {ALL_TABS_CONFIG.map((tb) => {
+                    const TbIcon = tb.icon;
+                    const assignedList = Array.isArray(menuDraft.assignedTabs) ? menuDraft.assignedTabs : [];
+                    const isChecked = assignedList.includes(tb.id);
+                    return (
+                      <label
+                        key={tb.id}
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer transition text-xs"
+                        style={{
+                          backgroundColor: isChecked ? "rgba(37, 99, 235, 0.1)" : "var(--bg-card)",
+                          borderColor: isChecked ? "var(--brand-primary)" : "var(--border-default)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        <span className="flex items-center gap-1.5 min-w-0 font-semibold">
+                          <TbIcon className="w-3.5 h-3.5 shrink-0" style={{ color: isChecked ? "var(--brand-primary)" : "var(--text-muted)" }} />
+                          <span className="truncate">{lbl(tb.label_ar, tb.label_en)}</span>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={(e) => {
+                            const nextAssigned = e.target.checked
+                              ? [...assignedList, tb.id]
+                              : assignedList.filter((x) => x !== tb.id);
+                            setMenuDraft({ ...menuDraft, assignedTabs: nextAssigned });
+                          }}
+                          className="w-3.5 h-3.5 rounded accent-blue-600 cursor-pointer shrink-0"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1" style={{ color: "var(--text-primary)" }}>
+                  {lbl("القسم الافتراضي عند الضغط على القائمة", "Default Tab on Menu Click")}
+                </label>
+                <select
+                  value={menuDraft.defaultTab || ""}
+                  onChange={(e) => setMenuDraft({ ...menuDraft, defaultTab: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border text-xs font-bold"
+                  style={{
+                    backgroundColor: "var(--bg-app)",
+                    borderColor: "var(--border-default)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  <option value="">
+                    {lbl("تلقائي (يفتح الجدول تلقائياً لقوائم OCC)", "Auto (Opens Schedule for OCC menus)")}
+                  </option>
+                  <option value="none">
+                    {lbl("فتح القائمة المنسدلة فقط بدون انتقال", "Open Dropdown Only")}
+                  </option>
+                  {ALL_TABS_CONFIG.map((tb) => (
+                    <option key={tb.id} value={tb.id}>
+                      {lbl(tb.label_ar, tb.label_en)}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
@@ -5407,58 +7134,283 @@ function AppearanceTab({
                   color: "var(--text-primary)",
                 }}
               >
-                {isAr ? "إلغاء" : "Cancel"}
+                {lbl("إلغاء", "Cancel")}
               </button>
               <button
                 type="button"
                 onClick={() => {
                   if (!menuDraft.label_ar.trim() && !menuDraft.label_en.trim()) {
-                    showToast(isAr ? "يرجى كتابة اسم القائمة" : "Please enter a menu name");
+                    showToast(lbl("يرجى كتابة اسم القائمة", "Please enter a menu name"));
                     return;
                   }
                   handleSaveMenu({
                     label_ar: menuDraft.label_ar.trim() || menuDraft.label_en.trim(),
                     label_en: menuDraft.label_en.trim() || menuDraft.label_ar.trim(),
                     icon: menuDraft.icon || "Layers",
+                    defaultTab: menuDraft.defaultTab || "",
+                    assignedTabs: Array.isArray(menuDraft.assignedTabs) ? menuDraft.assignedTabs : [],
                   });
                 }}
                 className="px-4 py-2 rounded-xl text-xs font-bold text-white transition shadow-sm cursor-pointer"
                 style={{ background: "var(--brand-gradient)" }}
               >
-                {isAr ? "حفظ وتطبيق" : "Save Menu"}
+                {lbl("حفظ وتطبيق", "Save Menu")}
               </button>
             </div>
           </div>
         </div>
       )}
+    </div>
+  );
+}
 
-      {showAiFormScanner && (
-        <SmartDocumentScannerModal
-          mode="form"
+/* ═══════════════════════════════════════════════════════════
+ * SPECIAL DOCUMENTS TAB (المستندات الخاصة — النماذج والتصاريح)
+ * ═══════════════════════════════════════════════════════════ */
+function SpecialDocumentsTab({
+  flights = [],
+  fleet = [],
+  camoList = [],
+  crew = [],
+  settings = {},
+  user,
+  langMode,
+  setSyncStatus,
+}) {
+  const lbl = useCallback((ar, en) => biText(langMode, ar, en), [langMode]);
+  const [subTab, setSubTab] = useState("forms");
+  const [spareReg, setSpareReg] = useState("");
+  const [spareType, setSpareType] = useState("");
+  const [customSpares, setCustomSpares] = useState(() => getCustomSpareAircraftList());
+  const [opForms, setOpForms] = useState(() => listOperationalFormsSync());
+
+  useEffect(() => {
+    const syncSpares = () => setCustomSpares(getCustomSpareAircraftList());
+    const syncForms = () => setOpForms(listOperationalFormsSync());
+    window.addEventListener("aeroops:spare-acft-updated", syncSpares);
+    window.addEventListener("aeroops:forms-updated", syncForms);
+    return () => {
+      window.removeEventListener("aeroops:spare-acft-updated", syncSpares);
+      window.removeEventListener("aeroops:forms-updated", syncForms);
+    };
+  }, []);
+
+  const spareCatalog = useMemo(
+    () => getSpareAircraftCatalog(fleet, settings),
+    [fleet, settings, customSpares]
+  );
+
+  const jlForm = opForms.find((f) => String(f?.id) === JOURNEY_LOG_FORM_ID);
+  const rqstForm = opForms.find((f) => String(f?.id) === PERMIT_RQST_FORM_ID);
+
+  const tabs = [
+    { id: "forms", labelAr: "النماذج التشغيلية (Forms)", labelEn: "Operational Forms" },
+    { id: "popup-control", labelAr: "التحكم بالقائمة المنبثقة", labelEn: "Popup Menu Controls" },
+    { id: "constants", labelAr: "الطائرات البديلة والنشر السريع", labelEn: "Spare Aircraft & Quick Publish" },
+  ];
+
+  const handleAddSpare = () => {
+    if (!spareReg.trim()) return showToast("⚠️ أدخل تسجيل الطائرة البديلة", "warning");
+    setCustomSpares(addCustomSpareAircraft(spareReg, spareType));
+    setSpareReg("");
+    setSpareType("");
+    showToast("✅ تم حفظ الطائرة البديلة في القائمة", "success");
+  };
+
+  return (
+    <div className="space-y-4">
+      <div
+        className="rounded-xl p-3 border flex flex-wrap items-center justify-between gap-2.5"
+        style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-default)" }}
+      >
+        <div>
+          <h2 className="text-sm sm:text-base font-bold" style={{ color: "var(--text-primary)" }}>
+            {lbl("المستندات الخاصة — النماذج التشغيلية", "Special Documents — Operational Forms")}
+          </h2>
+          <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+            {lbl(
+              "إضافة وتعديل النماذج التشغيلية وتخصيص الحقول وربطها بالدول وتنسيقات التاريخ؛ وتظهر المصرح بنشرها تلقائياً في القائمة المنسدلة للرحلة.",
+              "Create & configure Operational Forms, map system fields, set route countries, and publish to the flight dropdown menu."
+            )}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-1 p-1 rounded-xl" style={{ backgroundColor: "var(--bg-app)" }}>
+          {tabs.map((tb) => {
+            const active = subTab === tb.id;
+            return (
+              <button
+                key={tb.id}
+                type="button"
+                onClick={() => setSubTab(tb.id)}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0"
+                style={
+                  active
+                    ? { background: "var(--brand-gradient)", color: "#ffffff" }
+                    : { color: "var(--text-muted)" }
+                }
+              >
+                {lbl(tb.labelAr, tb.labelEn)}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {subTab === "forms" && (
+        <FormsModule
           flights={flights}
           fleet={fleet}
+          camoList={camoList}
           crew={crew}
           settings={settings}
           user={user}
-          onTemplateSaved={() => {
-            setOpForms(listOperationalFormsSync());
-            fetchOperationalForms().then(setOpForms).catch(() => {});
-            const parentDisabled = contextMenuDraft.some(
-              (it) => it.id === "operational_forms" && it.enabled === false
-            );
-            if (parentDisabled) {
-              const nextMenu = contextMenuDraft.map((it) =>
-                it.id === "operational_forms" ? { ...it, enabled: true } : it
-              );
-              setContextMenuDraft(nextMenu);
-              saveFlightContextMenuConfig(nextMenu);
-              const nextDraft = { ...draft, flightContextMenuConfig: nextMenu };
-              setDraft(nextDraft);
-              notifyAndSyncLive(nextDraft);
-            }
-          }}
-          onClose={() => setShowAiFormScanner(false)}
+          setSyncStatus={setSyncStatus}
+          embedded
+          filterDocType="form"
+          defaultDocType="form"
         />
+      )}
+
+      {subTab === "popup-control" && (
+        <div
+          className="rounded-xl p-4 border"
+          style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-default)" }}
+        >
+          <PopupMenuCustomizerPanel embedded />
+        </div>
+      )}
+
+      {subTab === "constants" && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Built-in Quick Publish Toggles */}
+          <div
+            className="rounded-xl p-4 border space-y-3"
+            style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-default)" }}
+          >
+            <h3 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
+              {lbl("تفعيل المستندات المعتمدة في القائمة المنسدلة للجدول", "Built-in Schedule Context Menu Toggles")}
+            </h3>
+            <label
+              className="flex items-center justify-between gap-2 p-2.5 rounded-lg border text-xs cursor-pointer"
+              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
+            >
+              <div>
+                <div className="font-bold" style={{ color: "var(--text-primary)" }}>
+                  سجل الرحلة الرسمي (Journey Log LWA/FO/F03)
+                </div>
+                <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                  فئة: نموذج تشغيلي (Form)
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={jlForm ? jlForm.showInContextMenu !== false : true}
+                onChange={async (e) => {
+                  await setJourneyLogFormEnabledInSettings(e.target.checked);
+                  setOpForms(listOperationalFormsSync());
+                }}
+                className="w-4 h-4 accent-emerald-600"
+              />
+            </label>
+
+            <label
+              className="flex items-center justify-between gap-2 p-2.5 rounded-lg border text-xs cursor-pointer"
+              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
+            >
+              <div>
+                <div className="font-bold" style={{ color: "var(--text-primary)" }}>
+                  طلب تصريح الطيران و PPR (Flight Permit & PPR Request)
+                </div>
+                <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                  فئة: نموذج تشغيلي (Form — يدعم اختيار الهبوط/العبور، الدولة، والطائرة البديلة)
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={rqstForm ? rqstForm.showInContextMenu !== false : true}
+                onChange={async (e) => {
+                  await setPermitRqstFormEnabledInSettings(e.target.checked);
+                  setOpForms(listOperationalFormsSync());
+                }}
+                className="w-4 h-4 accent-emerald-600"
+              />
+            </label>
+          </div>
+
+          {/* Spare Aircraft Catalog Manager */}
+          <div
+            className="rounded-xl p-4 border space-y-3"
+            style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-default)" }}
+          >
+            <div>
+              <h3 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
+                {lbl("قائمة الطائرات البديلة الثابتة لنماذج التصاريح", "Spare Aircraft Catalog for Permit Forms")}
+              </h3>
+              <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                {lbl(
+                  "تُدمج مع طائرات الأسطول تلقائياً للاختيار منها في حقل الطائرة البديلة (Spare Aircraft) أثناء تعبئة التصاريح.",
+                  "Combined with fleet aircraft for direct selection in Permit forms."
+                )}
+              </p>
+            </div>
+
+            <div className="flex gap-2">
+              <Input
+                value={spareReg}
+                onChange={(e) => setSpareReg(e.target.value.toUpperCase())}
+                placeholder="التسجيل (مثال: 5A-TWO)"
+                className="font-mono text-xs flex-1"
+              />
+              <Input
+                value={spareType}
+                onChange={(e) => setSpareType(e.target.value.toUpperCase())}
+                placeholder="الطراز (مثال: CRJ9)"
+                className="font-mono text-xs w-32"
+              />
+              <button
+                type="button"
+                onClick={handleAddSpare}
+                className="px-3.5 py-2 rounded-lg text-white text-xs font-bold whitespace-nowrap shrink-0"
+                style={{ background: "var(--brand-gradient)" }}
+              >
+                + إضافة
+              </button>
+            </div>
+
+            <div className="max-h-52 overflow-y-auto space-y-1.5">
+              {spareCatalog.map((ac) => (
+                <div
+                  key={ac.reg}
+                  className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border text-xs"
+                  style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
+                >
+                  <div className="flex items-center gap-2 font-mono">
+                    <span className="font-bold" style={{ color: "var(--text-primary)" }}>
+                      {ac.reg}
+                    </span>
+                    {ac.type && (
+                      <span style={{ color: "var(--text-muted)" }}>({ac.type})</span>
+                    )}
+                    <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>
+                      · {ac.source === "fleet" ? "الأسطول" : "مضافة يدوياً"}
+                    </span>
+                  </div>
+                  {ac.source === "custom" && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomSpares(removeCustomSpareAircraft(ac.reg))}
+                      className="p-1 rounded text-rose-500 hover:bg-rose-500/15"
+                      title="حذف"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

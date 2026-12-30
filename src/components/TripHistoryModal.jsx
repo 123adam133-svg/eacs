@@ -3,6 +3,7 @@ import { X, History, ChevronUp, ChevronDown, RefreshCw } from "lucide-react";
 import { auditAPI, readSheetCache } from "../api";
 import { buildFlightHistorySnapshot } from "../utils/audit";
 import { findAirport } from "../airports";
+import { useBiText } from "../contexts";
 
 const MONTHS_SHORT = [
   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -135,8 +136,9 @@ export function TripHistoryModal({
   flight,
   crew = [],
   currentUser,
-  isAr = false,
+  isAr: _isArProp = false,
 }) {
+  const lbl = useBiText();
   const [tzMode, setTzMode] = useState("UTC"); // "UTC" | "LT" | "BASE"
   const [loading, setLoading] = useState(false);
   const [logs, setLogs] = useState(() => readSheetCache("AuditLog", []) || []);
@@ -286,7 +288,7 @@ export function TripHistoryModal({
               type="button"
               onClick={onClose}
               className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition"
-              title={isAr ? "إغلاق" : "Close"}
+              title={lbl("إغلاق", "Close")}
             >
               <X className="w-5 h-5" />
             </button>

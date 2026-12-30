@@ -15,7 +15,7 @@ import {
   ThumbsUp,
   ThumbsDown,
 } from "lucide-react";
-import { useT } from "../contexts";
+import { useT, useBiText } from "../contexts";
 import { leaveAPI } from "../api";
 import { fmtDate } from "../utils/helpers";
 import { LEAVE_TYPES, LEAVE_STATUS } from "../config/constants";
@@ -35,7 +35,7 @@ export function LeaveModule({
   currentUser,
 }) {
   const t = useT();
-  const lang = document.documentElement.lang || "en";
+  const lbl = useBiText();
 
   const [search, setSearch] = useState("");
   const [crewFilter, setCrewFilter] = useState("");
@@ -267,7 +267,7 @@ export function LeaveModule({
             <div key={k} className={`rounded-lg border p-2 ${v.color} text-xs`}>
               <span className="mr-1">{v.icon}</span>
               <b>{stats.byType[k] || 0}</b>{" "}
-              {lang === "ar" ? v.label_ar : v.label_en}
+              {lbl(v.label_ar, v.label_en)}
             </div>
           ))}
         </div>
@@ -306,7 +306,7 @@ export function LeaveModule({
           <option value="">{t.all}</option>
           {Object.entries(LEAVE_TYPES).map(([k, v]) => (
             <option key={k} value={k}>
-              {v.icon} {lang === "ar" ? v.label_ar : v.label_en}
+              {v.icon} {lbl(v.label_ar, v.label_en)}
             </option>
           ))}
         </select>
@@ -395,7 +395,7 @@ export function LeaveModule({
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${tp.color}`}
                         >
                           <span>{tp.icon}</span>
-                          {lang === "ar" ? tp.label_ar : tp.label_en}
+                          {lbl(tp.label_ar, tp.label_en)}
                         </span>
                       </td>
                       <td className="px-3 py-2 text-center font-mono text-slate-700 dark:text-slate-300">
@@ -414,7 +414,7 @@ export function LeaveModule({
                         <span
                           className={`inline-block px-2 py-0.5 rounded-full border text-[10px] font-bold ${st.color}`}
                         >
-                          {lang === "ar" ? st.label_ar : st.label_en}
+                          {lbl(st.label_ar, st.label_en)}
                         </span>
                       </td>
                       <td className="px-3 py-2 text-center">
@@ -501,9 +501,10 @@ export function LeaveModule({
                   </div>
                   <div className="font-bold text-slate-800 dark:text-slate-100">
                     {LEAVE_TYPES[selectedLeave.type]?.icon}{" "}
-                    {lang === "ar"
-                      ? LEAVE_TYPES[selectedLeave.type]?.label_ar
-                      : LEAVE_TYPES[selectedLeave.type]?.label_en}
+                    {lbl(
+                      LEAVE_TYPES[selectedLeave.type]?.label_ar,
+                      LEAVE_TYPES[selectedLeave.type]?.label_en
+                    )}
                   </div>
                 </div>
                 <div className="p-3 bg-slate-50 dark:bg-slate-900 rounded">
@@ -539,9 +540,10 @@ export function LeaveModule({
                       LEAVE_STATUS[selectedLeave.status]?.color
                     }`}
                   >
-                    {lang === "ar"
-                      ? LEAVE_STATUS[selectedLeave.status]?.label_ar
-                      : LEAVE_STATUS[selectedLeave.status]?.label_en}
+                    {lbl(
+                      LEAVE_STATUS[selectedLeave.status]?.label_ar,
+                      LEAVE_STATUS[selectedLeave.status]?.label_en
+                    )}
                   </span>
                 </div>
               </div>
@@ -659,7 +661,7 @@ export function LeaveModule({
                 >
                   {Object.entries(LEAVE_TYPES).map(([k, v]) => (
                     <option key={k} value={k}>
-                      {v.icon} {lang === "ar" ? v.label_ar : v.label_en}
+                      {v.icon} {lbl(v.label_ar, v.label_en)}
                     </option>
                   ))}
                 </select>

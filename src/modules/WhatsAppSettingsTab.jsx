@@ -12,6 +12,7 @@ import {
   EyeOff,
 } from 'lucide-react';
 import { useFirebase } from '../contexts/FirebaseProvider';
+import { useBiText } from '../contexts';
 import { Field } from '../components/ui/Field';
 import { Input } from '../components/ui/Input';
 import { Select } from '../components/ui/Select';
@@ -26,7 +27,7 @@ import {
 
 export function WhatsAppSettingsTab() {
   const { firebaseUser, authReady, signInWithGoogle } = useFirebase();
-  const lang = document.documentElement.lang || 'en';
+  const lbl = useBiText();
 
   const [form, setForm] = useState(DEFAULT_WHATSAPP_SETTINGS);
   const [cloudSynced, setCloudSynced] = useState(false);
@@ -86,14 +87,15 @@ export function WhatsAppSettingsTab() {
         return;
       }
       showToast(
-        lang === 'ar'
-          ? '✅ تم ربط حساب Google للمزامنة السحابية'
-          : '✅ Connected Google account for Cloud Firestore sync'
+        lbl(
+          '✅ تم ربط حساب Google للمزامنة السحابية',
+          '✅ Connected Google account for Cloud Firestore sync'
+        )
       );
     } catch (e) {
       if (e?.code !== 'auth/popup-closed-by-user') {
         showToast(
-          (lang === 'ar' ? '❌ تعذر تسجيل الدخول: ' : '❌ Sign-in cancelled: ') +
+          lbl('❌ تعذر تسجيل الدخول: ', '❌ Sign-in cancelled: ') +
             (e?.message || '')
         );
       }
@@ -107,12 +109,14 @@ export function WhatsAppSettingsTab() {
       setCloudSynced(Boolean(result?.savedCloud));
       showToast(
         result?.savedCloud
-          ? lang === 'ar'
-            ? '✅ تم حفظ إعدادات واتساب في السحابة بنجاح'
-            : '✅ WhatsApp settings saved to Cloud Firestore'
-          : lang === 'ar'
-          ? '✅ تم حفظ إعدادات واتساب محلياً'
-          : '✅ WhatsApp settings saved locally'
+          ? lbl(
+              '✅ تم حفظ إعدادات واتساب في السحابة بنجاح',
+              '✅ WhatsApp settings saved to Cloud Firestore'
+            )
+          : lbl(
+              '✅ تم حفظ إعدادات واتساب محلياً',
+              '✅ WhatsApp settings saved locally'
+            )
       );
     } catch (e) {
       let friendly = e?.message || 'Save failed';
@@ -129,9 +133,10 @@ export function WhatsAppSettingsTab() {
   const handleSendTest = async () => {
     if (!testPhone.trim()) {
       showToast(
-        lang === 'ar'
-          ? '⚠️ أدخل رقم الهاتف للاختبار أولاً'
-          : '⚠️ Enter a recipient phone number first'
+        lbl(
+          '⚠️ أدخل رقم الهاتف للاختبار أولاً',
+          '⚠️ Enter a recipient phone number first'
+        )
       );
       return;
     }
@@ -140,15 +145,11 @@ export function WhatsAppSettingsTab() {
       const res = await sendWhatsAppMessage(testPhone, samplePreview, form);
       if (res?.waUrl) {
         showToast(
-          lang === 'ar'
-            ? '✅ تم تجهيز رابط واتساب المباشر'
-            : '✅ Direct WhatsApp link prepared'
+          lbl('✅ تم تجهيز رابط واتساب المباشر', '✅ Direct WhatsApp link prepared')
         );
       } else {
         showToast(
-          lang === 'ar'
-            ? '✅ تم إرسال رسالة الاختبار بنجاح'
-            : '✅ Test WhatsApp template sent'
+          lbl('✅ تم إرسال رسالة الاختبار بنجاح', '✅ Test WhatsApp template sent')
         );
       }
     } catch (e) {
@@ -188,14 +189,16 @@ export function WhatsAppSettingsTab() {
           </div>
           <div>
             <h3 className="text-sm font-bold leading-tight">
-              {lang === 'ar'
-                ? 'إعدادات الربط مع واتساب للأعمال'
-                : 'WhatsApp Business Integration'}
+              {lbl(
+                'إعدادات الربط مع واتساب للأعمال',
+                'WhatsApp Business Integration'
+              )}
             </h3>
             <p className="text-[11px] text-emerald-100">
-              {lang === 'ar'
-                ? 'ربط مفتاح API ورقم الهاتف وتفعيل إشعارات الجدول التلقائية'
-                : 'Configure Business API credentials and automated flight schedule templates'}
+              {lbl(
+                'ربط مفتاح API ورقم الهاتف وتفعيل إشعارات الجدول التلقائية',
+                'Configure Business API credentials and automated flight schedule templates'
+              )}
             </p>
           </div>
         </div>
@@ -214,9 +217,10 @@ export function WhatsAppSettingsTab() {
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-emerald-800 text-xs font-bold shadow-xs hover:bg-emerald-50 transition"
           >
             <LogIn className="w-3.5 h-3.5" />
-            {lang === 'ar'
-              ? 'ربط Google للحفظ السحابي'
-              : 'Connect Google for Cloud Sync'}
+            {lbl(
+              'ربط Google للحفظ السحابي',
+              'Connect Google for Cloud Sync'
+            )}
           </button>
         )}
       </div>
@@ -225,9 +229,7 @@ export function WhatsAppSettingsTab() {
       <section className="lg:col-span-7 p-4 rounded-xl space-y-3" style={cardStyle}>
         <div className="grid md:grid-cols-2 gap-4">
           <Field
-            label={
-              lang === 'ar' ? 'مزود خدمة الإرسال' : 'Delivery Provider'
-            }
+            label={lbl('مزود خدمة الإرسال', 'Delivery Provider')}
           >
             <Select
               value={form.provider}
@@ -246,11 +248,10 @@ export function WhatsAppSettingsTab() {
           </Field>
 
           <Field
-            label={
-              lang === 'ar'
-                ? 'رقم هاتف واتساب للأعمال'
-                : 'Business Phone Number (E.164)'
-            }
+            label={lbl(
+              'رقم هاتف واتساب للأعمال',
+              'Business Phone Number (E.164)'
+            )}
           >
             <div className="relative">
               <Phone
@@ -273,11 +274,7 @@ export function WhatsAppSettingsTab() {
 
           {form.provider === 'cloud_api' && (
             <Field
-              label={
-                lang === 'ar'
-                  ? 'معرّف رقم الهاتف (Phone Number ID)'
-                  : 'Meta Phone Number ID'
-              }
+              label={lbl('معرّف رقم الهاتف', 'Meta Phone Number ID')}
             >
               <Input
                 value={form.phoneNumberId}
@@ -294,11 +291,10 @@ export function WhatsAppSettingsTab() {
           )}
 
           <Field
-            label={
-              lang === 'ar'
-                ? 'مفتاح الوصول (WhatsApp Business API Key / Token)'
-                : 'WhatsApp Business API Key / Access Token'
-            }
+            label={lbl(
+              'مفتاح الوصول (API Key / Token)',
+              'WhatsApp Business API Key / Access Token'
+            )}
             span={form.provider !== 'cloud_api'}
           >
             <div className="relative">
@@ -347,14 +343,16 @@ export function WhatsAppSettingsTab() {
               className="text-sm font-bold"
               style={{ color: 'var(--text-primary)' }}
             >
-              {lang === 'ar'
-                ? 'إرسال قالب واتساب تلقائياً عند تعيين أو تعديل رحلة'
-                : 'Auto-trigger Flight Schedule WhatsApp Templates'}
+              {lbl(
+                'إرسال قالب واتساب تلقائياً عند تعيين أو تعديل رحلة',
+                'Auto-trigger Flight Schedule WhatsApp Templates'
+              )}
             </div>
             <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              {lang === 'ar'
-                ? 'يُرسل إشعاراً فورياً لأفراد الطاقم المعينين عند إنشاء أو تحديث رحلة في الجدول'
-                : 'Automatically dispatches flight details to assigned crew members on flight create/update'}
+              {lbl(
+                'يُرسل إشعاراً فورياً لأفراد الطاقم المعينين عند إنشاء أو تحديث رحلة في الجدول',
+                'Automatically dispatches flight details to assigned crew members on flight create/update'
+              )}
             </div>
           </div>
 
@@ -394,9 +392,7 @@ export function WhatsAppSettingsTab() {
           )}
           {saving
             ? '…'
-            : lang === 'ar'
-            ? 'حفظ إعدادات واتساب'
-            : 'Save WhatsApp Configuration'}
+            : lbl('حفظ إعدادات واتساب', 'Save WhatsApp Configuration')}
         </button>
       </section>
 
@@ -406,9 +402,10 @@ export function WhatsAppSettingsTab() {
           className="text-sm font-bold"
           style={{ color: 'var(--text-primary)' }}
         >
-          {lang === 'ar'
-            ? 'معاينة واختبار قالب تحديث جدول الرحلات'
-            : 'Flight Schedule Template Preview & Test'}
+          {lbl(
+            'معاينة واختبار قالب تحديث جدول الرحلات',
+            'Flight Schedule Template Preview & Test'
+          )}
         </h4>
 
         <pre
@@ -427,11 +424,10 @@ export function WhatsAppSettingsTab() {
             <Input
               value={testPhone}
               onChange={(e) => setTestPhone(e.target.value)}
-              placeholder={
-                lang === 'ar'
-                  ? 'رقم المستلم للاختبار (+218...)'
-                  : 'Test recipient phone (+218...)'
-              }
+              placeholder={lbl(
+                'رقم المستلم للاختبار (+218...)',
+                'Test recipient phone (+218...)'
+              )}
               className="font-mono"
             />
           </div>
@@ -444,9 +440,7 @@ export function WhatsAppSettingsTab() {
             <Send className="w-3.5 h-3.5" />
             {testing
               ? '…'
-              : lang === 'ar'
-              ? 'إرسال رسالة تجريبية'
-              : 'Send Test Template'}
+              : lbl('إرسال رسالة تجريبية', 'Send Test Template')}
           </button>
         </div>
       </section>

@@ -99,7 +99,7 @@ service cloud.firestore {
         data.name.matches('^[a-zA-Z0-9_\\-]+$') &&
         data.nameAr is string && data.nameAr.size() <= 64 &&
         data.description is string && data.description.size() <= 256 &&
-        data.perms is list && data.perms.size() <= 200 &&
+        data.perms is list && data.perms.size() <= 500 &&
         (data.perms.size() == 0 || (data.perms[0] is string && data.perms[0].size() <= 64)) &&
         data.active is bool &&
         data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&

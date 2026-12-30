@@ -23,11 +23,15 @@ import {
   Copy,
   ShieldAlert,
   UserPlus,
+  ArrowUp,
+  ArrowDown,
+  Share2,
 } from "lucide-react";
 import { Input } from "../components/ui/Input";
 import { Select } from "../components/ui/Select";
 import { Time24Input } from "../components/ui/Time24Input";
 import { AirportInput } from "../components/AirportInput";
+import { ScheduleWhatsAppModal } from "../components/ScheduleWhatsAppModal";
 import { flightsAPI, writeSheetCache } from "../api";
 import { can as checkPerm } from "../config/permissions";
 import { logSafe } from "../utils/audit";
@@ -37,11 +41,14 @@ import { alertSuccess, alertError } from "../utils/sounds";
 import { showToast } from "../utils/dialog";
 import { todayISO, safeArray, safeObject } from "../utils/helpers";
 import {
-  FLIGHT_TYPES,
-  FLIGHT_STATUSES,
   getAllowedRoles,
   getPositionOptions,
+  getAircraftDefaultPositions,
+  buildCrewSlotsFromPositions,
+  moveArrayItem,
 } from "../config/constants";
+import { useFlightTypes, useFlightStatuses } from "../utils/flightSettings";
+import { useBiText, useLangMode } from "../contexts";
 
 function normalizeHHMM(val, fallback = "12:00") {
   if (!val) return fallback;
@@ -156,6 +163,8 @@ const innerStyle = {
   border: "1px solid var(--border-default)",
 };
 
+const QUICK_STATUS_KEYS = ["SCHEDULED", "CONFIRMED", "CANCELLED"];
+
 export function OperationsQuickHub({
   flights = [],
   setFlights,
@@ -164,17 +173,29 @@ export function OperationsQuickHub({
   fleet = [],
   settings = {},
   user = null,
-  lang = "ar",
   previewMode = false,
   setSyncStatus,
   onOpenFlightForms,
   onOpenSchedule,
 }) {
-  const isAr = lang === "ar";
+  const lbl = useBiText();
+  const langMode = useLangMode();
+  const flightTypes = useFlightTypes();
+  const flightStatuses = useFlightStatuses();
   const POSITION_OPTIONS = useMemo(
     () => getPositionOptions(settings),
     [settings]
   );
+  const quickStatuses = useMemo(
+    () => flightStatuses,
+    [flightStatuses]
+  );
+  const newFlightTitle =
+    langMode === "en"
+      ? "New Flight"
+      : langMode === "ar"
+      ? "نيو فلايت · رحلة جديدة"
+      : "نيو فلايت — New Flight";
 
   const canCreate =
     previewMode ||
@@ -196,42 +217,54 @@ export function OperationsQuickHub({
     checkPerm(user, "portal.flight_forms_download") ||
     checkPerm(user, "forms.view") ||
     checkPerm(user, "schedule.gendec_view");
+  const canSendWhatsApp =
+    previewMode ||
+    checkPerm(user, "portal.whatsapp_schedule") ||
+    checkPerm(user, "schedule.whatsapp_schedule") ||
+    checkPerm(user, "whatsapp.send") ||
+    checkPerm(user, "portal.operations_manage") ||
+    checkPerm(user, "schedule.edit");
 
-  const defaultCrewSlots = () => [
-    { position: POSITION_OPTIONS[0]?.key || "captain", crewId: "" },
-    { position: POSITION_OPTIONS[1]?.key || "firstOfficer", crewId: "" },
-  ];
+  const defaultCrewSlots = (acftReg = "") =>
+    buildCrewSlotsFromPositions(
+      getAircraftDefaultPositions(acftReg, fleet, settings),
+      [],
+      settings
+    );
 
-  const createInitialState = () => ({
-    editingId: null,
-    flightNo: "",
-    acft: fleet?.[0]?.reg || "",
-    date: todayISO(),
-    flightType: "SCHEDULED",
-    flightNature: "PAX",
-    status: "SCHEDULED",
-    altn: "",
-    cargo: 0,
-    notes: "",
-    sectors: [
-      {
-        flightNo: "",
-        date: todayISO(),
-        dep: "",
-        arr: "",
-        std: "08:00",
-        sta: "09:30",
-        flightType: "SCHEDULED",
-        flightNature: "PAX",
-        pax: "",
-        status: "SCHEDULED",
-        altn: "",
-        cargo: 0,
-        notes: "",
-        crewSlots: defaultCrewSlots(),
-      },
-    ],
-  });
+  const createInitialState = () => {
+    const initAcft = String(fleet?.[0]?.reg || "").trim().toUpperCase();
+    return {
+      editingId: null,
+      flightNo: initAcft,
+      acft: initAcft,
+      date: todayISO(),
+      flightType: "SCHEDULED",
+      flightNature: "PAX",
+      status: "SCHEDULED",
+      altn: "",
+      cargo: 0,
+      notes: "",
+      sectors: [
+        {
+          flightNo: initAcft,
+          date: todayISO(),
+          dep: "",
+          arr: "",
+          std: "08:00",
+          sta: "09:30",
+          flightType: "SCHEDULED",
+          flightNature: "PAX",
+          pax: "",
+          status: "SCHEDULED",
+          altn: "",
+          cargo: 0,
+          notes: "",
+          crewSlots: defaultCrewSlots(initAcft),
+        },
+      ],
+    };
+  };
 
   const [form, setForm] = useState(createInitialState);
   const [activeCrewSectorIdx, setActiveCrewSectorIdx] = useState(0);
@@ -241,11 +274,21 @@ export function OperationsQuickHub({
   const [lastSavedFlight, setLastSavedFlight] = useState(null);
   const [existingFlightSearch, setExistingFlightSearch] = useState("");
   const [showLoadPicker, setShowLoadPicker] = useState(false);
+  const [expandedSectorExtras, setExpandedSectorExtras] = useState({});
+  const [whatsappOpen, setWhatsappOpen] = useState(false);
 
   // Ensure default aircraft once fleet loads
   useEffect(() => {
     if (!form.editingId && !form.acft && fleet?.length > 0) {
-      setForm((prev) => ({ ...prev, acft: fleet[0].reg || "" }));
+      const firstReg = String(fleet[0].reg || "").trim().toUpperCase();
+      setForm((prev) => ({
+        ...prev,
+        acft: firstReg,
+        flightNo: prev.flightNo || firstReg,
+        sectors: (prev.sectors || []).map((s, idx) =>
+          idx === 0 && !s.flightNo ? { ...s, flightNo: firstReg } : s
+        ),
+      }));
     }
   }, [fleet, form.editingId, form.acft]);
 
@@ -282,8 +325,10 @@ export function OperationsQuickHub({
       altn: f.altn || "",
       cargo: f.cargo ?? 0,
       notes: f.notes || "",
-      crewSlots: loadedMainSlots.length > 0 ? loadedMainSlots : defaultCrewSlots(),
+      crewSlots: loadedMainSlots.length > 0 ? loadedMainSlots : defaultCrewSlots(f.acft || ""),
     };
+
+    const mainSignature = JSON.stringify(loadedMainSlots.map((s) => `${s.position}:${s.crewId}`));
 
     let rawLegs = [];
     if (Array.isArray(f.legs)) rawLegs = f.legs;
@@ -302,7 +347,9 @@ export function OperationsQuickHub({
               position: String(s.position),
               crewId: s.crewId ? String(s.crewId) : "",
             }))
-        : loadedMainSlots.map((s) => ({ ...s }));
+        : [];
+      const legSig = JSON.stringify(legSlots.map((s) => `${s.position}:${s.crewId}`));
+      const hasCustom = legSlots.length > 0 && legSig !== mainSignature;
       return {
         flightNo: l.flightNo || f.flightNo || "",
         date: l.date || (l.std ? String(l.std).slice(0, 10) : mainDate),
@@ -317,7 +364,8 @@ export function OperationsQuickHub({
         altn: l.altn || "",
         cargo: l.cargo ?? 0,
         notes: l.notes || "",
-        crewSlots: legSlots,
+        _customCrew: hasCustom,
+        crewSlots: legSlots.length > 0 ? legSlots : mainSector.crewSlots.map((s) => ({ ...s })),
       };
     });
 
@@ -351,6 +399,7 @@ export function OperationsQuickHub({
       const last = prev.sectors[prev.sectors.length - 1] || {};
       const nextStd = addMinutesHHMM(last.sta || "10:00", 45);
       const nextSta = addMinutesHHMM(nextStd, 90);
+      const s1Crew = safeArray(prev.sectors?.[0]?.crewSlots).map((s) => ({ ...s }));
       return {
         ...prev,
         sectors: [
@@ -369,7 +418,8 @@ export function OperationsQuickHub({
             altn: "",
             cargo: 0,
             notes: "",
-            crewSlots: [],
+            _customCrew: false,
+            crewSlots: s1Crew,
           },
         ],
       };
@@ -384,6 +434,7 @@ export function OperationsQuickHub({
       const nextStd = addMinutesHHMM(src.sta || "12:00", 45);
       const nextSta = addMinutesHHMM(nextStd, 90);
       const next = [...prev.sectors];
+      const s1Crew = safeArray(prev.sectors?.[0]?.crewSlots).map((s) => ({ ...s }));
       next.splice(idx + 1, 0, {
         ...src,
         dep: src.arr || "",
@@ -391,7 +442,8 @@ export function OperationsQuickHub({
         std: nextStd,
         sta: nextSta,
         status: "SCHEDULED",
-        crewSlots: [],
+        _customCrew: false,
+        crewSlots: s1Crew,
       });
       return { ...prev, sectors: next };
     });
@@ -400,8 +452,20 @@ export function OperationsQuickHub({
 
   const updateSector = (idx, patch) => {
     setForm((prev) => {
-      const next = [...prev.sectors];
-      next[idx] = { ...next[idx], ...patch };
+      let next = [...prev.sectors];
+      next[idx] = {
+        ...next[idx],
+        ...patch,
+        ...(idx > 0 && patch.crewSlots !== undefined ? { _customCrew: true } : {}),
+      };
+      // If Sector 1 crew changed, propagate automatically to all non-custom sectors
+      if (idx === 0 && patch.crewSlots !== undefined) {
+        next = next.map((sec, sIdx) =>
+          sIdx === 0 || sec?._customCrew
+            ? sec
+            : { ...sec, crewSlots: (patch.crewSlots || []).map((s) => ({ ...s })) }
+        );
+      }
       // If updating arr on sector idx and next sector dep is empty/chained, auto-chain dep cleanly
       if (
         patch.arr !== undefined &&
@@ -440,7 +504,7 @@ export function OperationsQuickHub({
     const nextPos = POSITION_OPTIONS.find((p) => !used.includes(p.key));
     if (!nextPos) {
       return showToast(
-        isAr ? "جميع الوظائف مضافة بالفعل لهذا السكتر" : "All positions are already added for this sector",
+        lbl("جميع الوظائف مضافة بالفعل لهذا السكتر", "All positions are already added for this sector"),
         "warning"
       );
     }
@@ -460,9 +524,10 @@ export function OperationsQuickHub({
         );
         if (dup) {
           showToast(
-            isAr
-              ? "هذا الفرد معيّن بالفعل في وظيفة أخرى لهذا السكتر"
-              : "This crew member is already assigned to another position in this sector",
+            lbl(
+              "هذا الفرد معيّن بالفعل في وظيفة أخرى لهذا السكتر",
+              "This crew member is already assigned to another position in this sector"
+            ),
             "warning"
           );
           return prev;
@@ -477,8 +542,19 @@ export function OperationsQuickHub({
           list[idx].crewId = "";
         }
       }
-      const nextSectors = [...prev.sectors];
-      nextSectors[targetIdx] = { ...sec, crewSlots: list };
+      let nextSectors = [...prev.sectors];
+      nextSectors[targetIdx] = {
+        ...sec,
+        ...(targetIdx > 0 ? { _customCrew: true } : {}),
+        crewSlots: list,
+      };
+      if (targetIdx === 0) {
+        nextSectors = nextSectors.map((s, sIdx) =>
+          sIdx === 0 || s?._customCrew
+            ? s
+            : { ...s, crewSlots: list.map((sl) => ({ ...sl })) }
+        );
+      }
       return { ...prev, sectors: nextSectors };
     });
   };
@@ -489,13 +565,20 @@ export function OperationsQuickHub({
     });
   };
 
+  const moveCrewSlot = (idx, delta) => {
+    updateSector(safeCrewSectorIdx, {
+      crewSlots: moveArrayItem(activeSectorCrewSlots, idx, delta),
+    });
+  };
+
   const copySector1CrewToActive = () => {
     const s1Crew = safeArray(form.sectors?.[0]?.crewSlots).map((s) => ({ ...s }));
     updateSector(safeCrewSectorIdx, { crewSlots: s1Crew });
     showToast(
-      isAr
-        ? `تم نسخ طاقم السكتر 1 إلى السكتر ${safeCrewSectorIdx + 1}`
-        : `Copied S1 crew to Sector ${safeCrewSectorIdx + 1}`,
+      lbl(
+        `تم نسخ طاقم السكتر 1 إلى السكتر ${safeCrewSectorIdx + 1}`,
+        `Copied S1 crew to Sector ${safeCrewSectorIdx + 1}`
+      ),
       "success"
     );
   };
@@ -510,7 +593,7 @@ export function OperationsQuickHub({
       })),
     }));
     showToast(
-      isAr ? "تم تعميم الطاقم على جميع السكترات" : "Applied crew to all sectors",
+      lbl("تم تعميم الطاقم على جميع السكترات", "Applied crew to all sectors"),
       "success"
     );
   };
@@ -579,13 +662,13 @@ export function OperationsQuickHub({
     if (saving) return;
     if (form.editingId && !canEdit) {
       return showToast(
-        isAr ? "ليس لديك صلاحية تعديل الرحلات" : "No edit permission",
+        lbl("ليس لديك صلاحية تعديل الرحلات", "No edit permission"),
         "warning"
       );
     }
     if (!form.editingId && !canCreate) {
       return showToast(
-        isAr ? "ليس لديك صلاحية إنشاء رحلات" : "No create permission",
+        lbl("ليس لديك صلاحية إنشاء رحلات", "No create permission"),
         "warning"
       );
     }
@@ -593,7 +676,7 @@ export function OperationsQuickHub({
     const cleanFlightNo = String(form.flightNo || "").trim().toUpperCase();
     if (!cleanFlightNo) {
       return showToast(
-        isAr ? "يرجى إدخال رقم الرحلة" : "Please enter Flight Number",
+        lbl("يرجى إدخال رقم الرحلة", "Please enter Flight Number"),
         "warning"
       );
     }
@@ -603,9 +686,10 @@ export function OperationsQuickHub({
     );
     if (validSectors.length === 0) {
       return showToast(
-        isAr
-          ? "يرجى إدخال مطار الإقلاع والوصول للسكتر الأول على الأقل"
-          : "Please enter departure and arrival airports for Sector 1",
+        lbl(
+          "يرجى إدخال مطار الإقلاع والوصول للسكتر الأول على الأقل",
+          "Please enter departure and arrival airports for Sector 1"
+        ),
         "warning"
       );
     }
@@ -615,9 +699,10 @@ export function OperationsQuickHub({
     const firstArr = String(first.arr || "").trim().toUpperCase();
     if (!firstDep || !firstArr) {
       return showToast(
-        isAr
-          ? "مطار الإقلاع والوصول مطلوبان للسكتر الأول"
-          : "DEP and ARR are required for Sector 1",
+        lbl(
+          "مطار الإقلاع والوصول مطلوبان للسكتر الأول",
+          "DEP and ARR are required for Sector 1"
+        ),
         "warning"
       );
     }
@@ -635,7 +720,7 @@ export function OperationsQuickHub({
     const legsPayload = validSectors.slice(1).map((s, legIdx) => {
       const pair = buildSectorIsoPair(s.date || form.date, s.std, s.sta);
       const nat = s.flightNature || form.flightNature || "PAX";
-      const prevLeg = existingObj?.legs?.[legIdx] || {};
+      const { _customCrew: _dropCustomFlag, ...prevLeg } = existingObj?.legs?.[legIdx] || {};
       return {
         ...prevLeg,
         flightNo:
@@ -704,11 +789,10 @@ export function OperationsQuickHub({
           return next;
         });
         logSafe(user, "UPDATE", "Flight", savedItem.id, cleanFlightNo, {});
-        notifyFlightChange(
-          cleanFlightNo,
-          "update",
-          `تحديث رحلة (${validSectors.length} سكترات مستقلة) من العمليات السريعة`
-        );
+        notifyFlightChange(cleanFlightNo, "update", {
+          ar: `تحديث رحلة (${validSectors.length} سكترات مستقلة) من العمليات السريعة`,
+          en: `Updated flight (${validSectors.length} independent sectors) from Quick Ops`,
+        });
       } else {
         const created = await flightsAPI.create(payload);
         savedItem = { ...payload, id: String(created.id) };
@@ -721,22 +805,20 @@ export function OperationsQuickHub({
           return next;
         });
         logSafe(user, "CREATE", "Flight", savedItem.id, cleanFlightNo, {});
-        notifyFlightChange(
-          cleanFlightNo,
-          "create",
-          `إنشاء رحلة (${validSectors.length} سكترات مستقلة) من العمليات السريعة`
-        );
+        notifyFlightChange(cleanFlightNo, "create", {
+          ar: `إنشاء رحلة (${validSectors.length} سكترات مستقلة) من العمليات السريعة`,
+          en: `Created flight (${validSectors.length} independent sectors) from Quick Ops`,
+        });
         triggerFlightWhatsAppNotifications(savedItem, crew, "ASSIGNED").catch(
           () => {}
         );
       }
 
       if (allAssignedIds.size > 0) {
-        notifyCrewChange(
-          cleanFlightNo,
-          "assign",
-          `تم تعيين ${allAssignedIds.size} من أفراد الطاقم عبر سكترات الرحلة ${cleanFlightNo}`
-        );
+        notifyCrewChange(cleanFlightNo, "assign", {
+          ar: `تم تعيين ${allAssignedIds.size} من أفراد الطاقم عبر سكترات الرحلة ${cleanFlightNo}`,
+          en: `Assigned ${allAssignedIds.size} crew members across sectors of ${cleanFlightNo}`,
+        });
       }
 
       if (typeof reloadFlights === "function") {
@@ -748,16 +830,17 @@ export function OperationsQuickHub({
       setLastSavedFlight(savedItem);
       setForm((prev) => ({ ...prev, editingId: savedItem.id }));
       showToast(
-        isAr
-          ? `تم حفظ الرحلة ${cleanFlightNo} (${validSectors.length} سكترات · ${allAssignedIds.size} طاقم)`
-          : `Saved ${cleanFlightNo} (${validSectors.length} sectors · ${allAssignedIds.size} crew)`,
+        lbl(
+          `تم حفظ الرحلة ${cleanFlightNo} (${validSectors.length} سكترات · ${allAssignedIds.size} طاقم)`,
+          `Saved ${cleanFlightNo} (${validSectors.length} sectors · ${allAssignedIds.size} crew)`
+        ),
         "success"
       );
     } catch (e) {
       setSyncStatus?.("error");
       alertError();
       showToast(
-        (isAr ? "فشل الحفظ: " : "Save failed: ") + (e?.message || e),
+        lbl("فشل الحفظ: ", "Save failed: ") + (e?.message || e),
         "error"
       );
     } finally {
@@ -768,127 +851,107 @@ export function OperationsQuickHub({
   const assignedCount = activeSectorCrewSlots.filter((s) => s.crewId).length;
 
   return (
-    <div className="w-full p-2 md:p-4 space-y-3" style={{ color: "var(--text-primary)" }}>
+    <div
+      dir={langMode === "en" ? "ltr" : "rtl"}
+      className="w-full max-w-6xl mx-auto p-2.5 sm:p-4 space-y-3 pb-10"
+      style={{ color: "var(--text-primary)" }}
+    >
       {/* ═══ TOP COMPACT BAR ═══ */}
       <div
-        className="rounded-xl p-3 flex flex-wrap items-center justify-between gap-3"
+        className="rounded-2xl p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
         style={cardStyle}
       >
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-3 min-w-0">
           <div
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0"
+            className="w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0"
             style={{ background: "var(--brand-gradient)" }}
           >
-            <PlaneTakeoff className="w-4 h-4" />
+            <PlaneTakeoff className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <h1 className="text-sm md:text-base font-bold truncate">
-              {isAr ? "مركز العمليات السريع" : "Operations Quick Builder"}
+            <h1 className="text-lg sm:text-xl font-extrabold truncate tracking-tight">
+              {form.editingId
+                ? lbl(`تعديل: ${form.flightNo}`, `Edit: ${form.flightNo}`)
+                : newFlightTitle}
             </h1>
-            <p className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
-              {isAr
-                ? "إضافة رحلة بسكتر واحد أو عدة سكترات متسلسلة وتعيين الطاقم بسرعة"
-                : "Create single or multi-sector flights with chained sectors & crew assignment"}
+            <p className="text-xs truncate" style={{ color: "var(--text-muted)" }}>
+              {lbl(
+                "إنشاء وتعديل السكترات وتعيين الطاقم بسرعة",
+                "Quick flight sectors & crew builder"
+              )}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
+          <button
+            type="button"
+            onClick={resetForm}
+            className="col-span-2 sm:col-span-1 min-h-[44px] px-4 py-2 rounded-xl text-sm sm:text-base font-extrabold border flex items-center justify-center gap-2 transition hover:opacity-90 whitespace-nowrap"
+            style={{
+              backgroundColor: "var(--bg-app)",
+              borderColor: "var(--brand-primary, #0284c7)",
+              color: "var(--brand-primary, #0284c7)",
+            }}
+          >
+            <RotateCcw className="w-4 h-4 shrink-0" />
+            <span>{newFlightTitle}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setShowLoadPicker((v) => !v)}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1.5 transition hover:opacity-90"
+            className="min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 transition hover:opacity-90 whitespace-nowrap"
             style={{
               backgroundColor: "var(--bg-app)",
               borderColor: "var(--border-default)",
               color: "var(--text-primary)",
             }}
           >
-            <Search className="w-3.5 h-3.5 text-sky-500" />
-            <span>
+            <Search className="w-4 h-4 text-sky-500 shrink-0" />
+            <span className="truncate">
               {form.editingId
-                ? isAr
-                  ? `تعديل: ${form.flightNo}`
-                  : `Editing: ${form.flightNo}`
-                : isAr
-                ? "فتح رحلة حالية للتعديل"
-                : "Load Existing Flight"}
+                ? lbl("تغيير الرحلة", "Switch Flight")
+                : lbl("تعديل رحلة", "Load Flight")}
             </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={resetForm}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1.5 transition hover:opacity-90"
-            style={{
-              backgroundColor: "var(--bg-app)",
-              borderColor: "var(--border-default)",
-              color: "var(--text-muted)",
-            }}
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>{isAr ? "رحلة جديدة" : "New Flight"}</span>
           </button>
 
           {onOpenSchedule && (
             <button
               type="button"
               onClick={onOpenSchedule}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1.5 transition hover:opacity-90"
+              className="min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 transition hover:opacity-90 whitespace-nowrap"
               style={{
                 backgroundColor: "var(--bg-app)",
                 borderColor: "var(--border-default)",
                 color: "var(--text-primary)",
               }}
             >
-              <Plane className="w-3.5 h-3.5 text-indigo-500" />
-              <span>{isAr ? "عرض الجدول" : "View Schedule"}</span>
+              <Plane className="w-4 h-4 text-indigo-500 shrink-0" />
+              <span>{lbl("الجدول", "Schedule")}</span>
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving}
-            className="px-4 py-1.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 shadow-sm transition hover:opacity-95 disabled:opacity-50"
-            style={{ background: "var(--brand-gradient)" }}
-          >
-            <Save className="w-3.5 h-3.5" />
-            <span>
-              {saving
-                ? isAr
-                  ? "جاري الحفظ..."
-                  : "Saving..."
-                : form.editingId
-                ? isAr
-                  ? "تحديث الرحلة"
-                  : "Update Flight"
-                : isAr
-                ? "حفظ الرحلة والسكترات"
-                : "Save Flight & Sectors"}
-            </span>
-          </button>
         </div>
       </div>
 
       {/* ═══ QUICK PICK EXISTING FLIGHT DROPDOWN PANEL ═══ */}
       {showLoadPicker && (
-        <div className="rounded-xl p-3 space-y-2.5" style={cardStyle}>
-          <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="rounded-2xl p-3.5 space-y-2.5" style={cardStyle}>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <span className="text-xs font-bold">
-              {isAr ? "اختر رحلة لتعديل سكتراتها أو طاقمها:" : "Select a flight to edit:"}
+              {lbl("اختر رحلة لتعديل سكتراتها أو طاقمها:", "Select a flight to edit:")}
             </span>
-            <div className="relative w-64">
+            <div className="relative w-full sm:w-64">
               <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-2.5 text-slate-400" />
               <Input
                 value={existingFlightSearch}
                 onChange={(e) => setExistingFlightSearch(e.target.value)}
-                placeholder={isAr ? "بحث برقم الرحلة أو المطار..." : "Search flight or airport..."}
-                className="ps-8 h-8 text-xs"
+                placeholder={lbl("بحث برقم الرحلة أو المطار...", "Search flight or airport...")}
+                className="ps-8 h-10 sm:h-9 text-xs"
               />
             </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-56 overflow-y-auto">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-60 overflow-y-auto">
             {recentFlights.map((f) => {
               const legsCount = Array.isArray(f.legs) ? f.legs.length : 0;
               return (
@@ -896,20 +959,20 @@ export function OperationsQuickHub({
                   key={f.id}
                   type="button"
                   onClick={() => loadExistingFlight(f)}
-                  className="p-2 rounded-lg border text-start flex items-center justify-between gap-2 hover:border-sky-500 transition"
+                  className="p-2.5 rounded-xl border text-start flex items-center justify-between gap-2 hover:border-sky-500 transition min-h-[52px]"
                   style={innerStyle}
                 >
                   <div className="min-w-0">
                     <div className="text-xs font-bold font-mono truncate">
                       {f.flightNo} · {f.dep} → {f.arr}
                     </div>
-                    <div className="text-[11px] font-mono truncate" style={{ color: "var(--text-muted)" }}>
+                    <div className="text-[11px] font-mono tabular-nums truncate" style={{ color: "var(--text-muted)" }}>
                       {f.std ? String(f.std).slice(0, 10) : "—"} · {f.acft || "—"} ·{" "}
-                      {1 + legsCount} {isAr ? "سكتر" : "sec"} ·{" "}
-                      {safeArray(f.crewSlots).length} {isAr ? "طاقم" : "crew"}
+                      {1 + legsCount} {lbl("سكتر", "sec")} ·{" "}
+                      {safeArray(f.crewSlots).length} {lbl("طاقم", "crew")}
                     </div>
                   </div>
-                  <ChevronRight className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                  <ChevronRight className="w-4 h-4 shrink-0 text-slate-400" />
                 </button>
               );
             })}
@@ -920,48 +983,49 @@ export function OperationsQuickHub({
       {/* ═══ POST-SAVE QUICK ACTION BANNER ═══ */}
       {lastSavedFlight && (
         <div
-          className="rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 border border-emerald-500/30 bg-emerald-500/10"
+          className="rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2.5 border border-emerald-500/30 bg-emerald-500/10"
         >
           <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>
-              {isAr
-                ? `تم حفظ الرحلة ${lastSavedFlight.flightNo} بنجاح (${
-                    1 + (lastSavedFlight.legs?.length || 0)
-                  } سكترات)`
-                : `Flight ${lastSavedFlight.flightNo} saved (${
-                    1 + (lastSavedFlight.legs?.length || 0)
-                  } sectors)`}
+              {lbl(
+                `تم حفظ الرحلة ${lastSavedFlight.flightNo} بنجاح (${
+                  1 + (lastSavedFlight.legs?.length || 0)
+                } سكترات)`,
+                `Flight ${lastSavedFlight.flightNo} saved (${
+                  1 + (lastSavedFlight.legs?.length || 0)
+                } sectors)`
+              )}
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 w-full sm:w-auto">
             {onOpenFlightForms && canOpenFlightForms && (
               <button
                 type="button"
                 onClick={() => onOpenFlightForms(lastSavedFlight)}
-                className="px-3 py-1 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 transition"
+                className="flex-1 sm:flex-initial min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center gap-1.5 transition whitespace-nowrap"
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>{isAr ? "فتح النماذج والـ GD لهذه الرحلة" : "Open Forms & GD"}</span>
+                <span>{lbl("النماذج والـ GD", "Open Forms & GD")}</span>
               </button>
             )}
             <button
               type="button"
               onClick={resetForm}
-              className="px-2.5 py-1 rounded-lg text-xs font-semibold border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 transition"
+              className="min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 transition whitespace-nowrap"
             >
-              {isAr ? "إضافة رحلة أخرى" : "Create Another"}
+              {newFlightTitle}
             </button>
           </div>
         </div>
       )}
 
-      {/* ═══ MASTER FLIGHT HEADER ROW ═══ */}
-      <div className="rounded-xl p-3 space-y-2.5" style={cardStyle}>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+      {/* ═══ COMPACT MASTER FLIGHT HEADER (5 CLEAN FIELDS — NO ALTN) ═══ */}
+      <div className="rounded-2xl p-3 sm:p-3.5" style={cardStyle}>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
           <div>
             <label className="text-[11px] font-bold block mb-1" style={{ color: "var(--text-muted)" }}>
-              {isAr ? "رقم الرحلة *" : "Flight No *"}
+              {lbl("رقم الرحلة *", "Flight No *")}
             </label>
             <Input
               value={form.flightNo}
@@ -969,20 +1033,51 @@ export function OperationsQuickHub({
                 setForm((p) => ({ ...p, flightNo: e.target.value.toUpperCase() }))
               }
               placeholder="LN101"
-              className="h-8 text-xs font-mono font-bold uppercase"
+              className="h-10 sm:h-9 text-xs font-mono font-bold uppercase"
             />
           </div>
 
           <div>
             <label className="text-[11px] font-bold block mb-1" style={{ color: "var(--text-muted)" }}>
-              {isAr ? "الطائرة" : "Aircraft"}
+              {lbl("الطائرة", "Aircraft")}
             </label>
             <Select
               value={form.acft}
-              onChange={(e) => setForm((p) => ({ ...p, acft: e.target.value }))}
-              className="h-8 text-xs font-mono"
+              onChange={(e) => {
+                const nextAcft = e.target.value;
+                const nextAcftUpper = String(nextAcft || "").trim().toUpperCase();
+                const defKeys = getAircraftDefaultPositions(nextAcft, fleet, settings);
+                setForm((p) => {
+                  const prevAcftUpper = String(p.acft || "").trim().toUpperCase();
+                  const prevFltUpper = String(p.flightNo || "").trim().toUpperCase();
+                  const shouldSyncFlightNo =
+                    !p.editingId && (!prevFltUpper || prevFltUpper === prevAcftUpper);
+                  const nextFlightNo = shouldSyncFlightNo ? nextAcftUpper : p.flightNo;
+                  const s1Rebuilt = buildCrewSlotsFromPositions(
+                    defKeys,
+                    p.sectors?.[0]?.crewSlots,
+                    settings
+                  );
+                  return {
+                    ...p,
+                    acft: nextAcft,
+                    flightNo: nextFlightNo,
+                    sectors: p.sectors.map((sec, idx) => {
+                      const secFlt = String(sec.flightNo || "").trim().toUpperCase();
+                      const syncedSecFlt =
+                        shouldSyncFlightNo && (!secFlt || secFlt === prevFltUpper || secFlt === prevAcftUpper)
+                          ? nextAcftUpper
+                          : sec.flightNo;
+                      return idx === 0 || !sec._customCrew
+                        ? { ...sec, flightNo: syncedSecFlt, crewSlots: s1Rebuilt.map((s) => ({ ...s })) }
+                        : { ...sec, flightNo: syncedSecFlt };
+                    }),
+                  };
+                });
+              }}
+              className="h-10 sm:h-9 text-xs font-mono"
             >
-              <option value="">{isAr ? "— اختر طائرة —" : "— Select ACFT —"}</option>
+              <option value="">{lbl("— طائرة —", "— ACFT —")}</option>
               {(fleet || []).map((a) => (
                 <option key={a.id || a.reg} value={a.reg}>
                   {a.reg} {a.type ? `(${a.type})` : ""}
@@ -993,7 +1088,7 @@ export function OperationsQuickHub({
 
           <div>
             <label className="text-[11px] font-bold block mb-1" style={{ color: "var(--text-muted)" }}>
-              {isAr ? "التاريخ" : "Date"}
+              {lbl("التاريخ", "Date")}
             </label>
             <Input
               type="date"
@@ -1009,99 +1104,80 @@ export function OperationsQuickHub({
                   })),
                 }));
               }}
-              className="h-8 text-xs font-mono"
+              className="h-10 sm:h-9 text-xs font-mono tabular-nums"
             />
           </div>
 
           <div>
             <label className="text-[11px] font-bold block mb-1" style={{ color: "var(--text-muted)" }}>
-              {isAr ? "نوع الرحلة" : "Flight Type"}
+              {lbl("النوع", "Type")}
             </label>
             <Select
               value={form.flightType}
               onChange={(e) =>
                 setForm((p) => ({ ...p, flightType: e.target.value }))
               }
-              className="h-8 text-xs"
+              className="h-10 sm:h-9 text-xs"
             >
-              {FLIGHT_TYPES.map((ft) => (
+              {flightTypes.map((ft) => (
                 <option key={ft.key} value={ft.key}>
-                  {isAr ? ft.ar : ft.en} ({ft.key})
+                  {lbl(ft.ar, ft.en)}
                 </option>
               ))}
             </Select>
           </div>
 
-          <div>
+          <div className="col-span-2 sm:col-span-1">
             <label className="text-[11px] font-bold block mb-1" style={{ color: "var(--text-muted)" }}>
-              {isAr ? "الحالة" : "Status"}
+              {lbl("الحالة (Status)", "Status")}
             </label>
             <Select
-              value={form.status}
+              value={
+                quickStatuses.some(
+                  (s) => String(s.key).toUpperCase() === String(form.status || "").toUpperCase()
+                )
+                  ? form.status
+                  : quickStatuses[0]?.key || "SCHEDULED"
+              }
               onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
-              className="h-8 text-xs"
+              className="h-10 sm:h-9 text-xs font-semibold"
             >
-              {FLIGHT_STATUSES.map((st) => (
+              {quickStatuses.map((st) => (
                 <option key={st.key} value={st.key}>
-                  {isAr ? st.ar : st.en}
+                  {lbl(st.ar, st.en)}
                 </option>
               ))}
             </Select>
-          </div>
-
-          <div>
-            <label className="text-[11px] font-bold block mb-1" style={{ color: "var(--text-muted)" }}>
-              {isAr ? "المطار البديل / ALTN" : "Alternate (ALTN)"}
-            </label>
-            <AirportInput
-              value={form.altn}
-              onChange={(v) => setForm((p) => ({ ...p, altn: v }))}
-              placeholder="ICAO"
-            />
           </div>
         </div>
       </div>
 
       {/* ═══ TWO-COLUMN MAIN WORKSPACE: SECTORS (7) + CREW ASSIGNMENT (5) ═══ */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-        {/* LEFT: DYNAMIC MULTI-SECTOR BUILDER */}
-        <div className="lg:col-span-7 rounded-xl p-3 space-y-2.5" style={cardStyle}>
-          <div
-            className="flex items-center justify-between gap-2 pb-2 border-b"
-            style={{ borderColor: "var(--border-default)" }}
-          >
+        {/* LEFT: STREAMLINED MULTI-SECTOR BUILDER */}
+        <div className="lg:col-span-7 rounded-2xl p-3 sm:p-4 space-y-3" style={cardStyle}>
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <div
-                className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
-                style={{ backgroundColor: "var(--bg-app)" }}
-              >
-                <Clock className="w-4 h-4 text-sky-500" />
-              </div>
-              <div>
-                <h2 className="text-xs md:text-sm font-bold">
-                  {isAr
-                    ? `السكترات وخط السير (${form.sectors.length})`
-                    : `Flight Sectors (${form.sectors.length})`}
-                </h2>
-                <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                  {isAr
-                    ? "يتم ربط مطار المغادرة للسكتر الجديد تلقائياً بمطار وصول السكتر السابق"
-                    : "New sectors auto-chain from the previous arrival airport"}
-                </p>
-              </div>
+              <Clock className="w-4 h-4 text-sky-500 shrink-0" />
+              <h2 className="text-sm font-bold">
+                {lbl(
+                  `قطاعات الرحلة (${form.sectors.length})`,
+                  `Flight Sectors (${form.sectors.length})`
+                )}
+              </h2>
             </div>
 
             <button
               type="button"
               onClick={addSector}
-              className="px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white flex items-center gap-1.5 shrink-0 transition"
+              className="min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white flex items-center gap-1.5 shrink-0 transition whitespace-nowrap"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{isAr ? "إضافة سكتر" : "Add Sector"}</span>
+              <Plus className="w-4 h-4" />
+              <span>{lbl("إضافة سكتر", "Add Sector")}</span>
             </button>
           </div>
 
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             {form.sectors.map((sec, idx) => {
               const dur = calcDuration24(sec.std, sec.sta);
               const nature = sec.flightNature || "PAX";
@@ -1110,20 +1186,21 @@ export function OperationsQuickHub({
               return (
                 <div
                   key={idx}
-                  className={`p-2.5 rounded-xl border space-y-2 transition ${
+                  className={`p-3 sm:p-3.5 rounded-2xl border space-y-3 transition ${
                     isCrewActiveSec ? "ring-1 ring-sky-500/40 border-sky-500/50" : ""
                   }`}
                   style={innerStyle}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-sky-500/15 text-sky-600 dark:text-sky-300">
+                  {/* Sector Top Summary & Quick Actions */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                      <span className="text-xs font-mono font-extrabold text-sky-600 dark:text-sky-400">
                         S{idx + 1}
                       </span>
                       <span className="text-xs font-mono font-bold">
                         {sec.dep || "----"} → {sec.arr || "----"}
                       </span>
-                      <span className="text-[11px] font-mono" style={{ color: "var(--text-muted)" }}>
+                      <span className="text-[11px] font-mono tabular-nums" style={{ color: "var(--text-muted)" }}>
                         · {dur}Z
                       </span>
                       <button
@@ -1135,18 +1212,111 @@ export function OperationsQuickHub({
                             : ""
                         }`}
                         style={!isCrewActiveSec ? { color: "var(--text-muted)" } : undefined}
-                        title={isAr ? "إدارة طاقم هذا السكتر" : "Manage crew for this sector"}
+                        title={lbl("إدارة طاقم هذا السكتر", "Manage crew for this sector")}
                       >
-                        · {secCrewCount} {isAr ? "طاقم" : "crew"}
+                        · {secCrewCount} {lbl("طاقم", "crew")}
                       </button>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
-                      <div className="inline-flex p-0.5 rounded-md border" style={{ borderColor: "var(--border-default)", backgroundColor: "var(--bg-card)" }}>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => duplicateSector(idx)}
+                        className="min-h-[38px] min-w-[38px] rounded-xl border hover:border-sky-500 transition flex items-center justify-center"
+                        style={{
+                          backgroundColor: "var(--bg-card)",
+                          borderColor: "var(--border-default)",
+                          color: "var(--text-muted)",
+                        }}
+                        title={lbl("إضافة سكتر متابعة بعد هذا", "Chain next sector")}
+                      >
+                        <Copy className="w-4 h-4" />
+                      </button>
+
+                      {form.sectors.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => removeSector(idx)}
+                          className="min-h-[38px] min-w-[38px] rounded-xl text-rose-500 hover:bg-rose-500/10 transition flex items-center justify-center"
+                          title={lbl("حذف السكتر", "Remove sector")}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Row 1: DEP & ARR Parallel */}
+                  <div className="grid grid-cols-2 gap-2.5 items-start">
+                    <div className="min-w-0">
+                      <label className="text-[11px] font-bold block mb-1" style={{ color: "var(--text-muted)" }}>
+                        {lbl("مطار الإقلاع (DEP) *", "DEP *")}
+                      </label>
+                      <AirportInput
+                        value={sec.dep}
+                        onChange={(v) => updateSector(idx, { dep: v })}
+                        placeholder="ICAO"
+                        className="h-10 sm:h-9 text-xs font-bold"
+                      />
+                    </div>
+
+                    <div className="min-w-0">
+                      <label className="text-[11px] font-bold block mb-1" style={{ color: "var(--text-muted)" }}>
+                        {lbl("مطار الهبوط (ARR) *", "ARR *")}
+                      </label>
+                      <AirportInput
+                        value={sec.arr}
+                        onChange={(v) => updateSector(idx, { arr: v })}
+                        placeholder="ICAO"
+                        className="h-10 sm:h-9 text-xs font-bold"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Row 2: STD & STA Parallel */}
+                  <div className="grid grid-cols-2 gap-2.5 items-end">
+                    <div className="min-w-0">
+                      <label className="text-[11px] font-bold block mb-1" style={{ color: "var(--text-muted)" }}>
+                        {lbl("توقيت الإقلاع UTC", "STD (UTC)")}
+                      </label>
+                      <Time24Input
+                        value={sec.std}
+                        onChange={(val) => updateSector(idx, { std: val })}
+                        placeholder="08:00"
+                        className="[&>div]:h-10 sm:[&>div]:h-9"
+                      />
+                    </div>
+
+                    <div className="min-w-0">
+                      <label className="text-[11px] font-bold block mb-1" style={{ color: "var(--text-muted)" }}>
+                        {lbl("توقيت الوصول UTC", "STA (UTC)")}
+                      </label>
+                      <Time24Input
+                        value={sec.sta}
+                        onChange={(val) => updateSector(idx, { sta: val })}
+                        placeholder="09:30"
+                        className="[&>div]:h-10 sm:[&>div]:h-9"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Row 3: PAX / FERRY Switch beside PAX Count */}
+                  <div className="grid grid-cols-2 gap-2.5 items-end">
+                    <div className="min-w-0">
+                      <label className="text-[11px] font-bold block mb-1" style={{ color: "var(--text-muted)" }}>
+                        {lbl("باكس / فيري", "PAX / FERRY")}
+                      </label>
+                      <div
+                        className="grid grid-cols-2 gap-1 p-1 rounded-xl border h-10 sm:h-9"
+                        style={{
+                          borderColor: "var(--border-default)",
+                          backgroundColor: "var(--bg-card)",
+                        }}
+                      >
                         <button
                           type="button"
                           onClick={() => updateSector(idx, { flightNature: "PAX" })}
-                          className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
+                          className={`rounded-lg text-xs font-bold transition whitespace-nowrap ${
                             nature === "PAX"
                               ? "bg-sky-600 text-white"
                               : "text-slate-500 dark:text-slate-300"
@@ -1159,7 +1329,7 @@ export function OperationsQuickHub({
                           onClick={() =>
                             updateSector(idx, { flightNature: "FERRY", pax: 0 })
                           }
-                          className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
+                          className={`rounded-lg text-xs font-bold transition whitespace-nowrap ${
                             nature === "FERRY"
                               ? "bg-amber-600 text-white"
                               : "text-slate-500 dark:text-slate-300"
@@ -1168,169 +1338,118 @@ export function OperationsQuickHub({
                           FERRY
                         </button>
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={() => duplicateSector(idx)}
-                        className="p-1.5 rounded-md border hover:border-sky-500 transition"
-                        style={{
-                          backgroundColor: "var(--bg-card)",
-                          borderColor: "var(--border-default)",
-                          color: "var(--text-muted)",
-                        }}
-                        title={isAr ? "إضافة سكتر متابعة بعد هذا" : "Chain next sector"}
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                      </button>
-
-                      {form.sectors.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => removeSector(idx)}
-                          className="p-1.5 rounded-md text-rose-500 hover:bg-rose-500/10 transition"
-                          title={isAr ? "حذف السكتر" : "Remove sector"}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
-                    <div>
-                      <label className="text-[10px] font-bold block mb-0.5" style={{ color: "var(--text-muted)" }}>
-                        {isAr ? "رقم السكتر" : "Leg Flt"}
-                      </label>
-                      <Input
-                        value={sec.flightNo || ""}
-                        onChange={(e) =>
-                          updateSector(idx, { flightNo: e.target.value.toUpperCase() })
-                        }
-                        placeholder={form.flightNo || "FLT"}
-                        className="h-8 text-xs font-mono uppercase"
-                      />
                     </div>
 
-                    <div>
-                      <label className="text-[10px] font-bold block mb-0.5" style={{ color: "var(--text-muted)" }}>
-                        {isAr ? "من (DEP) *" : "DEP *"}
-                      </label>
-                      <AirportInput
-                        value={sec.dep}
-                        onChange={(v) => updateSector(idx, { dep: v })}
-                        placeholder="ICAO"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] font-bold block mb-0.5" style={{ color: "var(--text-muted)" }}>
-                        {isAr ? "إلى (ARR) *" : "ARR *"}
-                      </label>
-                      <AirportInput
-                        value={sec.arr}
-                        onChange={(v) => updateSector(idx, { arr: v })}
-                        placeholder="ICAO"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] font-bold block mb-0.5" style={{ color: "var(--text-muted)" }}>
-                        {isAr ? "الإقلاع UTC" : "STD (UTC)"}
-                      </label>
-                      <Time24Input
-                        value={sec.std}
-                        onChange={(val) => updateSector(idx, { std: val })}
-                        compact={true}
-                        placeholder="0800"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] font-bold block mb-0.5" style={{ color: "var(--text-muted)" }}>
-                        {isAr ? "الوصول UTC" : "STA (UTC)"}
-                      </label>
-                      <Time24Input
-                        value={sec.sta}
-                        onChange={(val) => updateSector(idx, { sta: val })}
-                        compact={true}
-                        placeholder="0930"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] font-bold block mb-0.5" style={{ color: "var(--text-muted)" }}>
-                        {nature === "FERRY" ? "TYPE" : isAr ? "الركاب" : "PAX"}
+                    <div className="min-w-0">
+                      <label className="text-[11px] font-bold block mb-1" style={{ color: "var(--text-muted)" }}>
+                        {nature === "FERRY"
+                          ? lbl("الحمولة", "Capacity")
+                          : lbl("عدد الركاب", "PAX Count")}
                       </label>
                       {nature === "FERRY" ? (
-                        <div className="h-8 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-400 text-[11px] font-bold flex items-center justify-center font-mono">
-                          FERRY
+                        <div className="h-10 sm:h-9 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-400 text-xs font-bold flex items-center justify-center font-mono">
+                          FERRY (0 PAX)
                         </div>
                       ) : (
                         <Input
                           type="number"
                           min="0"
+                          inputMode="numeric"
                           value={sec.pax}
                           onChange={(e) => updateSector(idx, { pax: e.target.value })}
                           placeholder="0"
-                          className="h-8 text-xs font-mono"
+                          className="h-10 sm:h-9 text-xs font-mono font-bold tabular-nums"
                         />
                       )}
                     </div>
                   </div>
 
-                  {/* Per-Sector Independent Details Row: Status, ALTN, Cargo, Notes */}
-                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end pt-1 border-t border-dashed" style={{ borderColor: "var(--border-default)" }}>
-                    <div>
-                      <label className="text-[10px] font-bold block mb-0.5" style={{ color: "var(--text-muted)" }}>
-                        {isAr ? "حالة السكتر" : "Status"}
-                      </label>
-                      <Select
-                        value={sec.status || "SCHEDULED"}
-                        onChange={(e) => updateSector(idx, { status: e.target.value })}
-                        className="h-7 text-[11px]"
-                      >
-                        {FLIGHT_STATUSES.map((st) => (
-                          <option key={st.key} value={st.key}>
-                            {isAr ? st.ar : st.en}
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-                    <div>
-                      <label className="text-[10px] font-bold block mb-0.5" style={{ color: "var(--text-muted)" }}>
-                        {isAr ? "البديل ALTN" : "ALTN"}
-                      </label>
-                      <AirportInput
-                        value={sec.altn || ""}
-                        onChange={(v) => updateSector(idx, { altn: v })}
-                        placeholder="ICAO"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[10px] font-bold block mb-0.5" style={{ color: "var(--text-muted)" }}>
-                        {isAr ? "الشحن (KG)" : "Cargo"}
-                      </label>
-                      <Input
-                        type="number"
-                        min="0"
-                        value={sec.cargo ?? ""}
-                        onChange={(e) => updateSector(idx, { cargo: e.target.value })}
-                        placeholder="0"
-                        className="h-7 text-[11px] font-mono"
-                      />
-                    </div>
-                    <div className="col-span-2 sm:col-span-3">
-                      <label className="text-[10px] font-bold block mb-0.5" style={{ color: "var(--text-muted)" }}>
-                        {isAr ? `ملاحظات S${idx + 1}` : `S${idx + 1} Notes`}
-                      </label>
-                      <Input
-                        value={sec.notes || ""}
-                        onChange={(e) => updateSector(idx, { notes: e.target.value })}
-                        placeholder={isAr ? "ملاحظات خاصة بهذا السكتر..." : "Sector-specific notes..."}
-                        className="h-7 text-[11px]"
-                      />
-                    </div>
+                  {/* Collapsible Secondary Details: Leg Flt, Status, Cargo, Notes (NO ALTN) */}
+                  <div className="flex items-center justify-between pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedSectorExtras((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                      }
+                      className="min-h-[34px] text-[11px] font-bold text-sky-600 dark:text-sky-400 hover:underline flex items-center gap-1"
+                    >
+                      <span>
+                        {expandedSectorExtras[idx]
+                          ? lbl("إخفاء التفاصيل الإضافية", "Hide Extra Details")
+                          : lbl("تفاصيل إضافية (رقم السكتر / الحالة / الشحن)", "More (Leg Flt / Status / Cargo)")}
+                      </span>
+                    </button>
+                    {(Number(sec.cargo) > 0 || sec.notes) && !expandedSectorExtras[idx] && (
+                      <span className="text-[10.5px] font-mono truncate max-w-[50%]" style={{ color: "var(--text-muted)" }}>
+                        {[Number(sec.cargo) > 0 ? `${sec.cargo}kg` : "", sec.notes || ""].filter(Boolean).join(" · ")}
+                      </span>
+                    )}
                   </div>
+
+                  {expandedSectorExtras[idx] && (
+                    <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 items-end pt-1">
+                      <div>
+                        <label className="text-[10.5px] font-bold block mb-1" style={{ color: "var(--text-muted)" }}>
+                          {lbl("رقم السكتر", "Leg Flt")}
+                        </label>
+                        <Input
+                          value={sec.flightNo || ""}
+                          onChange={(e) =>
+                            updateSector(idx, { flightNo: e.target.value.toUpperCase() })
+                          }
+                          placeholder={form.flightNo || "FLT"}
+                          className="h-9 text-xs font-mono uppercase"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10.5px] font-bold block mb-1" style={{ color: "var(--text-muted)" }}>
+                          {lbl("الحالة", "Status")}
+                        </label>
+                        <Select
+                          value={
+                            quickStatuses.some(
+                              (s) => String(s.key).toUpperCase() === String(sec.status || "").toUpperCase()
+                            )
+                              ? sec.status
+                              : quickStatuses[0]?.key || "SCHEDULED"
+                          }
+                          onChange={(e) => updateSector(idx, { status: e.target.value })}
+                          className="h-9 text-xs"
+                        >
+                          {quickStatuses.map((st) => (
+                            <option key={st.key} value={st.key}>
+                              {lbl(st.ar, st.en)}
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+                      <div>
+                        <label className="text-[10.5px] font-bold block mb-1" style={{ color: "var(--text-muted)" }}>
+                          {lbl("الشحن (KG)", "Cargo")}
+                        </label>
+                        <Input
+                          type="number"
+                          min="0"
+                          inputMode="numeric"
+                          value={sec.cargo ?? ""}
+                          onChange={(e) => updateSector(idx, { cargo: e.target.value })}
+                          placeholder="0"
+                          className="h-9 text-xs font-mono tabular-nums"
+                        />
+                      </div>
+                      <div className="col-span-2 sm:col-span-3">
+                        <label className="text-[10.5px] font-bold block mb-1" style={{ color: "var(--text-muted)" }}>
+                          {lbl(`ملاحظات S${idx + 1}`, `S${idx + 1} Notes`)}
+                        </label>
+                        <Input
+                          value={sec.notes || ""}
+                          onChange={(e) => updateSector(idx, { notes: e.target.value })}
+                          placeholder={lbl("ملاحظات خاصة بهذا السكتر...", "Sector-specific notes...")}
+                          className="h-9 text-xs"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -1338,28 +1457,27 @@ export function OperationsQuickHub({
         </div>
 
         {/* RIGHT: INDEPENDENT PER-SECTOR CREW ASSIGNMENT PANEL */}
-        <div className="lg:col-span-5 rounded-xl p-3 space-y-2.5" style={cardStyle}>
-          <div
-            className="flex items-center justify-between gap-2 pb-2 border-b"
-            style={{ borderColor: "var(--border-default)" }}
-          >
-            <div className="flex items-center gap-2">
+        <div className="lg:col-span-5 rounded-2xl p-3 sm:p-4 space-y-3" style={cardStyle}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
               <div
-                className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
                 style={{ backgroundColor: "var(--bg-app)" }}
               >
                 <Users className="w-4 h-4 text-emerald-500" />
               </div>
-              <div>
-                <h2 className="text-xs md:text-sm font-bold">
-                  {isAr
-                    ? `طاقم السكتر ${safeCrewSectorIdx + 1} (${assignedCount})`
-                    : `Sector ${safeCrewSectorIdx + 1} Crew (${assignedCount})`}
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold truncate">
+                  {lbl(
+                    `طاقم السكتر ${safeCrewSectorIdx + 1} (${assignedCount})`,
+                    `Sector ${safeCrewSectorIdx + 1} Crew (${assignedCount})`
+                  )}
                 </h2>
-                <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                  {isAr
-                    ? "لكل سكتر طاقمه الخاص بشكل مستقل تماماً"
-                    : "Independent crew roster per sector"}
+                <p className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
+                  {lbl(
+                    "لكل سكتر طاقمه المستقل",
+                    "Independent crew per sector"
+                  )}
                 </p>
               </div>
             </div>
@@ -1368,19 +1486,19 @@ export function OperationsQuickHub({
               <button
                 type="button"
                 onClick={addCrewSlot}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-bold text-white flex items-center gap-1 shrink-0 transition"
+                className="min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 shrink-0 transition whitespace-nowrap"
                 style={{ background: "var(--brand-gradient)" }}
               >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>{isAr ? "إضافة وظيفة" : "Add Role"}</span>
+                <UserPlus className="w-4 h-4" />
+                <span>{lbl("إضافة وظيفة", "Add Role")}</span>
               </button>
             )}
           </div>
 
           {/* Sector Switcher for Independent Crew */}
           {form.sectors.length > 1 && (
-            <div className="space-y-1.5 pb-2 border-b" style={{ borderColor: "var(--border-default)" }}>
-              <div className="flex items-center gap-1 flex-wrap">
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 {form.sectors.map((sec, idx) => {
                   const isSel = safeCrewSectorIdx === idx;
                   const cCount = safeArray(sec.crewSlots).filter((s) => s.crewId).length;
@@ -1389,8 +1507,8 @@ export function OperationsQuickHub({
                       key={idx}
                       type="button"
                       onClick={() => setActiveCrewSectorIdx(idx)}
-                      className={`px-2 py-1 rounded-md text-[11px] font-bold font-mono whitespace-nowrap transition border ${
-                        isSel ? "text-white border-transparent shadow-2xs" : ""
+                      className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold font-mono whitespace-nowrap transition border ${
+                        isSel ? "text-white border-transparent" : ""
                       }`}
                       style={
                         isSel
@@ -1413,29 +1531,29 @@ export function OperationsQuickHub({
                     <button
                       type="button"
                       onClick={copySector1CrewToActive}
-                      className="px-2 py-1 rounded text-[11px] font-semibold border hover:border-sky-500 transition flex items-center gap-1"
+                      className="min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-semibold border hover:border-sky-500 transition flex items-center gap-1"
                       style={{
                         backgroundColor: "var(--bg-app)",
                         borderColor: "var(--border-default)",
                         color: "var(--brand-primary)",
                       }}
                     >
-                      <Copy className="w-3 h-3" />
-                      <span>{isAr ? "نسخ طاقم S1" : "Copy S1 Crew"}</span>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>{lbl("نسخ طاقم S1", "Copy S1 Crew")}</span>
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={applyActiveCrewToAllSectors}
-                    className="px-2 py-1 rounded text-[11px] font-semibold border hover:border-emerald-500 transition flex items-center gap-1"
+                    className="min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-semibold border hover:border-emerald-500 transition flex items-center gap-1"
                     style={{
                       backgroundColor: "var(--bg-app)",
                       borderColor: "var(--border-default)",
                       color: "var(--text-muted)",
                     }}
                   >
-                    <Users className="w-3 h-3" />
-                    <span>{isAr ? "تطبيق على جميع السكترات" : "Apply to All"}</span>
+                    <Users className="w-3.5 h-3.5" />
+                    <span>{lbl("تطبيق على جميع السكترات", "Apply to All")}</span>
                   </button>
                 </div>
               )}
@@ -1443,25 +1561,25 @@ export function OperationsQuickHub({
           )}
 
           {/* Search & Show-all Filter */}
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <div className="relative flex-1 min-w-[160px]">
               <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-2.5 text-slate-400" />
               <Input
                 value={crewSearch}
                 onChange={(e) => setCrewSearch(e.target.value)}
-                placeholder={isAr ? "تصفية أسماء الطاقم..." : "Filter crew names..."}
-                className="ps-8 h-8 text-xs"
+                placeholder={lbl("تصفية أسماء الطاقم...", "Filter crew names...")}
+                className="ps-8 h-10 sm:h-9 text-xs"
               />
             </div>
-            <label className="flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer select-none">
+            <label className="flex items-center gap-2 min-h-[36px] text-xs font-semibold cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={showAllCrew}
                 onChange={(e) => setShowAllCrew(e.target.checked)}
-                className="w-3.5 h-3.5 rounded"
+                className="w-4 h-4 rounded"
               />
               <span style={{ color: "var(--text-muted)" }}>
-                {isAr ? "إظهار جميع الكوادر" : "Show all active crew"}
+                {lbl("إظهار جميع الكوادر", "Show all active crew")}
               </span>
             </label>
           </div>
@@ -1469,10 +1587,11 @@ export function OperationsQuickHub({
           {/* Crew Slots List */}
           <div className="space-y-2">
             {activeSectorCrewSlots.length === 0 ? (
-              <div className="p-4 rounded-lg border border-dashed text-center text-xs" style={{ borderColor: "var(--border-default)", color: "var(--text-muted)" }}>
-                {isAr
-                  ? `لا يوجد طاقم معيّن بعد للسكتر ${safeCrewSectorIdx + 1} — أضف وظيفة أو انسخ من السكتر الأول`
-                  : `No crew assigned for Sector ${safeCrewSectorIdx + 1} yet — Add Role or Copy S1 Crew`}
+              <div className="p-4 rounded-xl border border-dashed text-center text-xs" style={{ borderColor: "var(--border-default)", color: "var(--text-muted)" }}>
+                {lbl(
+                  `لا يوجد طاقم معيّن بعد للسكتر ${safeCrewSectorIdx + 1} — أضف وظيفة أو انسخ من السكتر الأول`,
+                  `No crew assigned for Sector ${safeCrewSectorIdx + 1} yet — Add Role or Copy S1 Crew`
+                )}
               </div>
             ) : (
               activeSectorCrewSlots.map((slot, i) => {
@@ -1525,38 +1644,61 @@ export function OperationsQuickHub({
                 return (
                   <div
                     key={i}
-                    className="p-2 rounded-lg border space-y-1.5"
+                    className="p-2.5 rounded-xl border space-y-1.5"
                     style={innerStyle}
                   >
-                    <div className="grid grid-cols-12 gap-2 items-center">
-                      <div className="col-span-4">
+                    <div className="flex items-center gap-1.5">
+                      {canAssignCrew && (
+                        <div className="flex flex-col shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => moveCrewSlot(i, -1)}
+                            disabled={i === 0}
+                            className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-25 text-slate-500 cursor-pointer"
+                            title={lbl("تحريك للأعلى", "Move Up")}
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => moveCrewSlot(i, 1)}
+                            disabled={i === activeSectorCrewSlots.length - 1}
+                            className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-25 text-slate-500 cursor-pointer"
+                            title={lbl("تحريك للأسفل", "Move Down")}
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="w-28 sm:w-32 shrink-0">
                         <Select
                           value={slot.position || ""}
                           disabled={!canAssignCrew}
                           onChange={(e) =>
                             updateCrewSlot(i, { position: e.target.value })
                           }
-                          className="h-8 text-xs font-bold"
+                          className="h-10 sm:h-9 text-xs font-bold"
                         >
                           {availablePositions.map((p) => (
                             <option key={p.key} value={p.key}>
-                              {p.short || p.key} — {isAr ? p.ar : p.en}
+                              {p.short || p.key} — {lbl(p.ar, p.en)}
                             </option>
                           ))}
                         </Select>
                       </div>
 
-                      <div className="col-span-7">
+                      <div className="flex-1 min-w-0">
                         <Select
                           value={String(slot.crewId || "")}
                           disabled={!canAssignCrew}
                           onChange={(e) =>
                             updateCrewSlot(i, { crewId: String(e.target.value) })
                           }
-                          className="h-8 text-xs font-mono"
+                          className="h-10 sm:h-9 text-xs font-mono"
                         >
                           <option value="">
-                            {isAr ? "— اختر فرد الطاقم —" : "— Select Crew —"}
+                            {lbl("— اختر فرد الطاقم —", "— Select Crew —")}
                           </option>
                           {selectedMember &&
                             !availableCrew.some(
@@ -1573,22 +1715,22 @@ export function OperationsQuickHub({
                               <option key={c.id} value={String(c.id)}>
                                 {c.empNo ? `[${c.empNo}] ` : ""}
                                 {c.fullName}
-                                {busy ? ` (${isAr ? "رحلة" : "on"} ${busy})` : ""}
+                                {busy ? ` (${lbl("رحلة", "on")} ${busy})` : ""}
                               </option>
                             );
                           })}
                         </Select>
                       </div>
 
-                      <div className="col-span-1 text-end">
+                      <div className="shrink-0">
                         {canAssignCrew && (
                           <button
                             type="button"
                             onClick={() => removeCrewSlot(i)}
-                            className="p-1 rounded text-rose-500 hover:bg-rose-500/10 transition"
-                            title={isAr ? "إزالة" : "Remove"}
+                            className="min-h-[38px] min-w-[38px] rounded-xl text-rose-500 hover:bg-rose-500/10 transition cursor-pointer flex items-center justify-center"
+                            title={lbl("إزالة", "Remove")}
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         )}
                       </div>
@@ -1600,9 +1742,10 @@ export function OperationsQuickHub({
                           <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
                             <AlertTriangle className="w-3 h-3 shrink-0" />
                             <span>
-                              {isAr
-                                ? `مجدول مسبقاً في نفس اليوم على ${conflictFlight}`
-                                : `Also scheduled today on ${conflictFlight}`}
+                              {lbl(
+                                `مجدول مسبقاً في نفس اليوم على ${conflictFlight}`,
+                                `Also scheduled today on ${conflictFlight}`
+                              )}
                             </span>
                           </span>
                         )}
@@ -1610,9 +1753,10 @@ export function OperationsQuickHub({
                           <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400">
                             <ShieldAlert className="w-3 h-3 shrink-0" />
                             <span>
-                              {isAr
-                                ? `غير مؤهل على ${form.acft}`
-                                : `Not qualified on ${form.acft}`}
+                              {lbl(
+                                `غير مؤهل على ${form.acft}`,
+                                `Not qualified on ${form.acft}`
+                              )}
                             </span>
                           </span>
                         )}
@@ -1625,6 +1769,50 @@ export function OperationsQuickHub({
           </div>
         </div>
       </div>
+
+      {/* ═══ BOTTOM ACTION BAR: SAVE FLIGHT + WHATSAPP SCHEDULE ═══ */}
+      <div
+        className={`rounded-2xl p-3 sm:p-4 grid grid-cols-1 ${
+          canSendWhatsApp ? "sm:grid-cols-2" : ""
+        } gap-2.5`}
+        style={cardStyle}
+      >
+        <button
+          type="button"
+          onClick={handleSave}
+          disabled={saving}
+          className="min-h-[48px] px-4 py-2.5 rounded-xl text-sm font-extrabold text-white flex items-center justify-center gap-2 transition hover:opacity-95 disabled:opacity-50 whitespace-nowrap cursor-pointer shadow-sm"
+          style={{ background: "var(--brand-gradient)" }}
+        >
+          <Save className="w-4 h-4 shrink-0" />
+          <span>
+            {saving
+              ? lbl("جاري الحفظ...", "Saving...")
+              : form.editingId
+              ? lbl("تحديث الرحلة", "Update Flight")
+              : lbl("حفظ الرحلة", "Save Flight")}
+          </span>
+        </button>
+
+        {canSendWhatsApp && (
+          <button
+            type="button"
+            onClick={() => setWhatsappOpen(true)}
+            className="min-h-[48px] px-4 py-2.5 rounded-xl text-sm font-extrabold text-white bg-emerald-600 hover:bg-emerald-700 flex items-center justify-center gap-2 transition whitespace-nowrap cursor-pointer shadow-sm"
+          >
+            <Share2 className="w-4 h-4 shrink-0" />
+            <span>{lbl("بعث الرحلة عبر الواتس", "Send via WhatsApp")}</span>
+          </button>
+        )}
+      </div>
+
+      <ScheduleWhatsAppModal
+        isOpen={whatsappOpen}
+        onClose={() => setWhatsappOpen(false)}
+        flightData={form}
+        fleet={fleet}
+        crew={crew}
+      />
     </div>
   );
 }

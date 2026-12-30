@@ -6,7 +6,12 @@ import {
   signInWithPopup,
   signOut,
 } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  doc,
+  getDocFromServer,
+} from 'firebase/firestore';
 import React, {
   createContext,
   useContext,
@@ -17,7 +22,18 @@ import React, {
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function createDb() {
+  try {
+    return initializeFirestore(
+      app,
+      { experimentalForceLongPolling: true },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+export const db = createDb();
 export const auth = getAuth(app);
 
 const googleProvider = new GoogleAuthProvider();
@@ -110,7 +126,7 @@ async function testConnection() {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn('[AeroOps Cloud] Firestore backend unreachable from this network; continuing with cached/Sheets data.');
     }
   }
 }
@@ -134,85 +150,96 @@ export function FirebaseProvider({ children }) {
     let active = true;
     let unsubscribe = null;
 
+    const withTimeout = (promise, ms = 4000) =>
+      Promise.race([
+        promise,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('AUTH_TIMEOUT')), ms)
+        ),
+      ]);
+
     const bootstrapFirebase = async () => {
       try {
-        if (typeof auth.authStateReady === 'function') {
-          await auth.authStateReady();
-        }
-      } catch {
-        // Proceed to explicit user check
-      }
-
-      // Validate any persisted IndexedDB auth user BEFORE Firestore touches auth credentials
-      if (auth.currentUser) {
         try {
-          await auth.currentUser.getIdToken(true);
-          cloudTokenVerified = true;
-          if (active) {
-            setCloudAuthError(null);
-            setFirebaseUser(auth.currentUser);
+          if (typeof auth.authStateReady === 'function') {
+            await withTimeout(auth.authStateReady(), 4000);
           }
-        } catch (tokenErr) {
-          cloudTokenVerified = false;
-          if (isUnrecoverableAuthTokenError(tokenErr)) {
-            const friendly = extractFriendlyCloudAuthError(tokenErr);
-            console.warn('[AeroOps Cloud] Resetting unrefreshable Firebase Auth session:', friendly);
-            await clearBrokenAuthSession();
-            if (active) {
-              setCloudAuthError(friendly);
-              setFirebaseUser(null);
-            }
-          } else {
-            // Even on transient token refresh errors, clear session if expired so Firestore stays online
-            await clearBrokenAuthSession();
-            if (active) {
-              setFirebaseUser(null);
-            }
-          }
-        }
-      } else {
-        cloudTokenVerified = false;
-        if (active) setFirebaseUser(null);
-      }
-
-      // Now safe to validate Cloud Firestore connection without broken auth tokens
-      await testConnection();
-
-      if (!active) return;
-      setAuthReady(true);
-
-      unsubscribe = onAuthStateChanged(auth, async (user) => {
-        if (!active) return;
-        if (!user) {
-          cloudTokenVerified = false;
-          setFirebaseUser(null);
-          setAuthReady(true);
-          return;
+        } catch {
+          // Proceed to explicit user check even if authStateReady times out
         }
 
-        try {
-          await user.getIdToken();
+        // Validate any persisted IndexedDB auth user BEFORE Firestore touches auth credentials
+        if (auth.currentUser) {
+          try {
+            await withTimeout(auth.currentUser.getIdToken(true), 4000);
+            cloudTokenVerified = true;
+            if (active) {
+              setCloudAuthError(null);
+              setFirebaseUser(auth.currentUser);
+            }
+          } catch (tokenErr) {
+            cloudTokenVerified = false;
+            if (isUnrecoverableAuthTokenError(tokenErr)) {
+              const friendly = extractFriendlyCloudAuthError(tokenErr);
+              console.warn('[AeroOps Cloud] Resetting unrefreshable Firebase Auth session:', friendly);
+              await clearBrokenAuthSession();
+              if (active) {
+                setCloudAuthError(friendly);
+                setFirebaseUser(null);
+              }
+            } else {
+              // Keep session cleared if expired/unverified so Firestore stays online
+              await clearBrokenAuthSession();
+              if (active) {
+                setFirebaseUser(null);
+              }
+            }
+          }
+        } else {
+          cloudTokenVerified = false;
+          if (active) setFirebaseUser(null);
+        }
+
+        // Non-blocking startup Firestore connection validation
+        testConnection().catch(() => {});
+
+        unsubscribe = onAuthStateChanged(auth, async (user) => {
           if (!active) return;
-          cloudTokenVerified = true;
-          setCloudAuthError(null);
-          setFirebaseUser(user);
-          setAuthReady(true);
-        } catch (err) {
-          cloudTokenVerified = false;
-          if (isUnrecoverableAuthTokenError(err)) {
-            const friendly = extractFriendlyCloudAuthError(err);
-            await clearBrokenAuthSession();
-            if (active) {
-              setCloudAuthError(friendly);
+          if (!user) {
+            cloudTokenVerified = false;
+            setFirebaseUser(null);
+            setAuthReady(true);
+            return;
+          }
+
+          try {
+            await withTimeout(user.getIdToken(), 4000);
+            if (!active) return;
+            cloudTokenVerified = true;
+            setCloudAuthError(null);
+            setFirebaseUser(user);
+            setAuthReady(true);
+          } catch (err) {
+            cloudTokenVerified = false;
+            if (isUnrecoverableAuthTokenError(err)) {
+              const friendly = extractFriendlyCloudAuthError(err);
+              await clearBrokenAuthSession();
+              if (active) {
+                setCloudAuthError(friendly);
+                setFirebaseUser(null);
+                setAuthReady(true);
+              }
+            } else if (active) {
               setFirebaseUser(null);
               setAuthReady(true);
             }
-          } else if (active) {
-            setFirebaseUser(null);
-            setAuthReady(true);
           }
-        }
-      });
+        });
+      } catch (err) {
+        console.warn('[AeroOps Cloud] Firebase bootstrap warning:', err?.message || err);
+      } finally {
+        if (active) setAuthReady(true);
+      }
     };
 
     bootstrapFirebase();

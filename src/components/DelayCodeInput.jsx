@@ -9,16 +9,19 @@ import {
   findDelayCodeInfo,
   normalizeDelayCode,
 } from "../config/delayCodes";
+import { useBiText, useLangMode } from "../contexts";
 
 export function DelayCodeInput({
   code = "",
   minutes = "",
   onChangeCode,
   onChangeMinutes,
-  isAr = true,
+  isAr: _isArProp = true,
   showMinutes = true,
   className = "",
 }) {
+  const langMode = useLangMode();
+  const lbl = useBiText();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState(code || "");
   const containerRef = useRef(null);
@@ -82,7 +85,7 @@ export function DelayCodeInput({
                 setOpen(false);
               }}
               className="absolute end-1.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-rose-500"
-              title={isAr ? "مسح كود التأخير" : "Clear delay code"}
+              title={lbl("مسح كود التأخير", "Clear delay code")}
             >
               <X className="w-3 h-3" />
             </button>
@@ -102,7 +105,7 @@ export function DelayCodeInput({
               }
               placeholder="min"
               className="w-14 h-7 px-1.5 text-xs font-mono tabular-nums text-center rounded border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 focus:border-sky-500 outline-none"
-              title={isAr ? "مدة التأخير بالدقائق" : "Delay minutes"}
+              title={lbl("مدة التأخير بالدقائق", "Delay minutes")}
             />
           </div>
         )}
@@ -143,9 +146,9 @@ export function DelayCodeInput({
                   }`}
                 >
                   <span className="text-slate-900 dark:text-slate-100">
-                    <strong className="font-mono">{item.code}</strong> - {item.en}
+                    <strong className="font-mono">{item.code}</strong> - {langMode === "ar" ? item.ar : item.en}
                   </span>
-                  {isAr && (
+                  {langMode === "bi" && (
                     <span className="text-[10px] text-slate-500 dark:text-slate-400 text-right w-full" dir="rtl">
                       {item.ar}
                     </span>
@@ -164,7 +167,7 @@ export function DelayCodeInput({
             DLY {resolved.code}
             {Number(minutes) > 0 ? ` · ${minutes}m` : ""}
           </span>
-          <span className="truncate">{isAr ? resolved.ar : resolved.en}</span>
+          <span className="truncate">{lbl(resolved.ar, resolved.en)}</span>
         </div>
       )}
     </div>

@@ -40,9 +40,11 @@ import {
 } from "../utils/airportDatabase";
 import { AirportHoverCard } from "../components/AirportHoverCard";
 import { showToast, confirmAction } from "../utils/dialog";
+import { useBiText, useLangMode } from "../contexts";
 
-export function AirportsManagementTab({ lang = "ar" }) {
-  const isAr = lang === "ar";
+export function AirportsManagementTab() {
+  const lbl = useBiText();
+  const langMode = useLangMode();
   const [searchTerm, setSearchTerm] = useState("");
   const [filterType, setFilterType] = useState("all"); // 'all' | 'custom' | 'builtin' | 'notam'
   const [airports, setAirports] = useState(() => getAllAirportsList());
@@ -67,6 +69,9 @@ export function AirportsManagementTab({ lang = "ar" }) {
     elevationFt: "",
     runwaysText: "",
     timezone: "UTC+2",
+    openTimeUtc: "",
+    closeTimeUtc: "",
+    noNightOps: false,
     notamClosed: false,
     notamNote: "",
     notamUntil: "",
@@ -81,6 +86,11 @@ export function AirportsManagementTab({ lang = "ar" }) {
   useEffect(() => {
     const handler = () => reloadData();
     window.addEventListener("aeroops:airportsChanged", handler);
+    // Automatic silent aerodrome database check on mount
+    if (!getAirportsLastSyncTime()) {
+      setAirportsLastSyncTime();
+      setLastSync(new Date().toISOString());
+    }
     return () => window.removeEventListener("aeroops:airportsChanged", handler);
   }, []);
 
@@ -100,6 +110,9 @@ export function AirportsManagementTab({ lang = "ar" }) {
       elevationFt: "",
       runwaysText: "",
       timezone: "UTC+2",
+      openTimeUtc: "",
+      closeTimeUtc: "",
+      noNightOps: false,
       notamClosed: false,
       notamNote: "",
       notamUntil: "",
@@ -123,6 +136,9 @@ export function AirportsManagementTab({ lang = "ar" }) {
       elevationFt: airport.elevationFt != null ? String(airport.elevationFt) : "",
       runwaysText: Array.isArray(airport.runways) ? airport.runways.join("\n") : "",
       timezone: airport.timezone || "UTC+2",
+      openTimeUtc: airport.openTimeUtc || "",
+      closeTimeUtc: airport.closeTimeUtc || "",
+      noNightOps: Boolean(airport.noNightOps),
       notamClosed: Boolean(airport.notamClosed),
       notamNote: airport.notamNote || "",
       notamUntil: airport.notamUntil || "",
@@ -135,18 +151,20 @@ export function AirportsManagementTab({ lang = "ar" }) {
     saveAirportNotam(airport.icao, {
       closed: nextClosed,
       note: nextClosed
-        ? airport.notamNote || (isAr ? "المطار مغلق بموجب إعلان NOTAM" : "Aerodrome closed per NOTAM")
+        ? airport.notamNote || lbl("المطار مغلق بموجب إعلان NOTAM", "Aerodrome closed per NOTAM")
         : "",
       until: airport.notamUntil || "",
     });
     showToast(
       nextClosed
-        ? isAr
-          ? `تم تفعيل إغلاق NOTAM لمطار ${airport.icao}`
-          : `NOTAM closure activated for ${airport.icao}`
-        : isAr
-        ? `تم إلغاء إغلاق NOTAM لمطار ${airport.icao}`
-        : `NOTAM closure cleared for ${airport.icao}`,
+        ? lbl(
+            `تم تفعيل إغلاق NOTAM لمطار ${airport.icao}`,
+            `NOTAM closure activated for ${airport.icao}`
+          )
+        : lbl(
+            `تم إلغاء إغلاق NOTAM لمطار ${airport.icao}`,
+            `NOTAM closure cleared for ${airport.icao}`
+          ),
       nextClosed ? "warning" : "success"
     );
     reloadData();
@@ -156,7 +174,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
     e.preventDefault();
     const icao = formData.icao.trim().toUpperCase();
     if (!icao || icao.length < 3 || icao.length > 4) {
-      showToast(isAr ? "رمز ICAO يجب أن يتكون من 3 إلى 4 أحرف" : "ICAO code must be 3-4 letters", "error");
+      showToast(lbl("رمز ICAO يجب أن يتكون من 3 إلى 4 أحرف", "ICAO code must be 3-4 letters"), "error");
       return;
     }
 
@@ -179,6 +197,9 @@ export function AirportsManagementTab({ lang = "ar" }) {
       elevationFt: formData.elevationFt ? parseInt(formData.elevationFt, 10) : null,
       runways,
       timezone: formData.timezone.trim() || "UTC",
+      openTimeUtc: formData.openTimeUtc.trim(),
+      closeTimeUtc: formData.closeTimeUtc.trim(),
+      noNightOps: Boolean(formData.noNightOps),
     };
 
     const success = saveCustomAirport(airportObj);
@@ -189,25 +210,26 @@ export function AirportsManagementTab({ lang = "ar" }) {
     });
     if (success) {
       showToast(
-        isAr ? `تم حفظ بيانات المطار ${icao} بنجاح` : `Airport ${icao} saved successfully`,
+        lbl(`تم حفظ بيانات المطار ${icao} بنجاح`, `Airport ${icao} saved successfully`),
         "success"
       );
       setIsModalOpen(false);
       reloadData();
     } else {
-      showToast(isAr ? "فشل حفظ المطار" : "Failed to save airport", "error");
+      showToast(lbl("فشل حفظ المطار", "Failed to save airport"), "error");
     }
   };
 
   const handleDelete = (icao) => {
     confirmAction(
-      isAr
-        ? `هل أنت متأكد من حذف المطار ${icao} من قاعدة البيانات المخصصة؟`
-        : `Delete airport ${icao} from custom database?`,
+      lbl(
+        `هل أنت متأكد من حذف المطار ${icao} من قاعدة البيانات المخصصة؟`,
+        `Delete airport ${icao} from custom database?`
+      ),
       () => {
         const ok = deleteCustomAirport(icao);
         if (ok) {
-          showToast(isAr ? `تم حذف المطار ${icao}` : `Airport ${icao} deleted`, "info");
+          showToast(lbl(`تم حذف المطار ${icao}`, `Airport ${icao} deleted`), "info");
           reloadData();
         }
       }
@@ -223,9 +245,10 @@ export function AirportsManagementTab({ lang = "ar" }) {
       setIsSyncing(false);
       reloadData();
       showToast(
-        isAr
-          ? `تم تحديث ومزامنة قاعدة بيانات المطارات بنجاح (${airports.length} مطار جاهز للاستخدام)`
-          : `Aeronautical database updated successfully (${airports.length} airports synchronized)`,
+        lbl(
+          `تم تحديث ومزامنة قاعدة بيانات المطارات بنجاح (${airports.length} مطار جاهز للاستخدام)`,
+          `Aeronautical database updated successfully (${airports.length} airports synchronized)`
+        ),
         "success"
       );
     }, 900);
@@ -271,58 +294,28 @@ export function AirportsManagementTab({ lang = "ar" }) {
             </div>
             <div>
               <h2 className="text-sm font-bold flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
-                {isAr ? "قاعدة بيانات المطارات والملاحة الجوية" : "Aerodrome & Navigation Database"}
+                {lbl("قاعدة بيانات المطارات والملاحة الجوية", "Aerodrome & Navigation Database")}
                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/10 border border-sky-500/20 text-sky-600 dark:text-sky-400 font-mono tabular-nums">
-                  {airports.length} {isAr ? "مطار" : "airports"}
+                  {airports.length} {lbl("مطار", "airports")}
                 </span>
               </h2>
               <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                {isAr
-                  ? "إدارة بيانات المطارات، المدارج، الارتفاعات، والإحداثيات مع دعم إضافة مطارات جديدة وتحديثها دورياً"
-                  : "Manage airports, runways, elevation, coordinates, add custom aerodromes and sync periodically"}
+                {lbl(
+                  "إدارة بيانات المطارات، المدارج، الارتفاعات، والإحداثيات مع دعم إضافة مطارات جديدة وتحديثها دورياً",
+                  "Manage airports, runways, elevation, coordinates, add custom aerodromes and sync periodically"
+                )}
               </p>
             </div>
           </div>
 
-          {/* Actions & Sync Status */}
+          {/* Actions */}
           <div className="flex items-center gap-2 flex-wrap">
-            {lastSync && (
-              <div
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px]"
-                style={{
-                  backgroundColor: "var(--bg-app)",
-                  borderColor: "var(--border-default)",
-                  color: "var(--text-muted)",
-                }}
-              >
-                <Clock className="w-3 h-3" />
-                <span>{isAr ? "آخر تحديث:" : "Last Sync:"}</span>
-                <span className="font-mono text-sky-600 dark:text-sky-400 tabular-nums">
-                  {new Date(lastSync).toLocaleDateString()} {new Date(lastSync).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                </span>
-              </div>
-            )}
-
-            <button
-              onClick={handlePeriodicSync}
-              disabled={isSyncing}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border font-medium transition-all disabled:opacity-50"
-              style={{
-                backgroundColor: "var(--bg-app)",
-                borderColor: "var(--border-default)",
-                color: "var(--text-primary)",
-              }}
-            >
-              <RefreshCw className={`w-3.5 h-3.5 text-sky-600 dark:text-sky-400 ${isSyncing ? "animate-spin" : ""}`} />
-              <span>{isAr ? "تحديث دوري ومزامنة" : "Periodic Sync"}</span>
-            </button>
-
             <button
               onClick={openAddModal}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-medium shadow-xs transition-colors"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-medium shadow-xs transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>{isAr ? "إضافة مطار جديد" : "Add Airport"}</span>
+              <span>{lbl("إضافة مطار جديد", "Add Airport")}</span>
             </button>
           </div>
         </div>
@@ -330,19 +323,19 @@ export function AirportsManagementTab({ lang = "ar" }) {
         {/* Quick Stats Grid */}
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mt-2.5 pt-2.5 border-t" style={{ borderColor: "var(--border-default)" }}>
           <div className="border rounded-lg p-2 flex items-center justify-between" style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}>
-            <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>{isAr ? "إجمالي المطارات" : "Total Airports"}</span>
+            <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>{lbl("إجمالي المطارات", "Total Airports")}</span>
             <span className="font-mono font-bold tabular-nums" style={{ color: "var(--text-primary)" }}>{airports.length}</span>
           </div>
           <div className="border rounded-lg p-2 flex items-center justify-between" style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}>
-            <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>{isAr ? "المطارات المعتمدة" : "Standard Airfields"}</span>
+            <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>{lbl("المطارات المعتمدة", "Standard Airfields")}</span>
             <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">{airports.length - customList.length}</span>
           </div>
           <div className="border rounded-lg p-2 flex items-center justify-between" style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}>
-            <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>{isAr ? "المطارات المضافة" : "Custom Aerodromes"}</span>
+            <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>{lbl("المطارات المضافة", "Custom Aerodromes")}</span>
             <span className="font-mono font-bold text-amber-600 dark:text-amber-400 tabular-nums">{customList.length}</span>
           </div>
           <div className="border rounded-lg p-2 flex items-center justify-between" style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}>
-            <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>{isAr ? "المطارات المحلية (HL)" : "Libyan Airfields"}</span>
+            <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>{lbl("المطارات المحلية (HL)", "Libyan Airfields")}</span>
             <span className="font-mono font-bold text-sky-600 dark:text-sky-400 tabular-nums">
               {airports.filter((a) => a.icao?.startsWith("HL")).length}
             </span>
@@ -358,7 +351,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
             }
           >
             <span className={`text-[10px] font-semibold ${notamClosedCount > 0 ? "text-rose-600 dark:text-rose-400" : ""}`} style={notamClosedCount > 0 ? undefined : { color: "var(--text-muted)" }}>
-              {isAr ? "مغلق بنوتام" : "NOTAM Closed"}
+              {lbl("مغلق بنوتام", "NOTAM Closed")}
             </span>
             <span className={`font-mono font-bold tabular-nums ${notamClosedCount > 0 ? "text-rose-600 dark:text-rose-400" : "text-slate-500"}`}>
               {notamClosedCount}
@@ -375,7 +368,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder={isAr ? "بحث برمز ICAO، IATA، اسم المطار أو المدينة..." : "Search by ICAO, IATA, name, or city..."}
+            placeholder={lbl("بحث برمز ICAO، IATA، اسم المطار أو المدينة...", "Search by ICAO, IATA, name, or city...")}
             className="w-full border rounded-lg ps-9 pe-3 py-1.5 focus:outline-none focus:border-sky-500 text-xs"
             style={{
               backgroundColor: "var(--bg-card)",
@@ -406,7 +399,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
             }`}
             style={filterType === "all" ? undefined : { color: "var(--text-muted)" }}
           >
-            {isAr ? "الكل" : "All"} ({airports.length})
+            {lbl("الكل", "All")} ({airports.length})
           </button>
           <button
             onClick={() => setFilterType("custom")}
@@ -415,7 +408,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
             }`}
             style={filterType === "custom" ? undefined : { color: "var(--text-muted)" }}
           >
-            {isAr ? "المطارات المضافة" : "Custom"} ({customList.length})
+            {lbl("المطارات المضافة", "Custom")} ({customList.length})
           </button>
           <button
             onClick={() => setFilterType("builtin")}
@@ -424,7 +417,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
             }`}
             style={filterType === "builtin" ? undefined : { color: "var(--text-muted)" }}
           >
-            {isAr ? "المعتمدة" : "Standard"} ({airports.length - customList.length})
+            {lbl("المعتمدة", "Standard")} ({airports.length - customList.length})
           </button>
           <button
             onClick={() => setFilterType("notam")}
@@ -435,7 +428,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
             }`}
           >
             <AlertOctagon className="w-3 h-3" />
-            <span>{isAr ? "مغلق بنوتام" : "NOTAM"} ({notamClosedCount})</span>
+            <span>{lbl("مغلق بنوتام", "NOTAM")} ({notamClosedCount})</span>
           </button>
         </div>
       </div>
@@ -456,13 +449,13 @@ export function AirportsManagementTab({ lang = "ar" }) {
               }}
             >
               <tr>
-                <th className="py-2 px-3 text-start">{isAr ? "الرمز (ICAO / IATA)" : "Code (ICAO / IATA)"}</th>
-                <th className="py-2 px-3 text-start">{isAr ? "اسم المطار" : "Airport Name"}</th>
-                <th className="py-2 px-3 text-start">{isAr ? "المدينة والدولة" : "City & Country"}</th>
-                <th className="py-2 px-3 text-start">{isAr ? "المدارج والارتفاع" : "Runways / Elevation"}</th>
-                <th className="py-2 px-3 text-start">{isAr ? "الشروق / الغروب" : "Sunrise / Sunset"}</th>
-                <th className="py-2 px-3 text-start">{isAr ? "الحالة / النوع" : "Status / Type"}</th>
-                <th className="py-2 px-3 text-center">{isAr ? "الإجراءات" : "Actions"}</th>
+                <th className="py-2 px-3 text-start">{lbl("الرمز (ICAO / IATA)", "Code (ICAO / IATA)")}</th>
+                <th className="py-2 px-3 text-start">{lbl("اسم المطار", "Airport Name")}</th>
+                <th className="py-2 px-3 text-start">{lbl("المدينة والدولة", "City & Country")}</th>
+                <th className="py-2 px-3 text-start">{lbl("المدارج والارتفاع", "Runways / Elevation")}</th>
+                <th className="py-2 px-3 text-start">{lbl("الشروق / الغروب", "Sunrise / Sunset")}</th>
+                <th className="py-2 px-3 text-start">{lbl("الحالة / النوع", "Status / Type")}</th>
+                <th className="py-2 px-3 text-center">{lbl("الإجراءات", "Actions")}</th>
               </tr>
             </thead>
             <tbody className="font-sans">
@@ -470,15 +463,15 @@ export function AirportsManagementTab({ lang = "ar" }) {
                 <tr>
                   <td colSpan={7} className="py-10 text-center" style={{ color: "var(--text-muted)" }}>
                     <Database className="w-7 h-7 mx-auto mb-2 opacity-30" />
-                    <p className="text-xs">{isAr ? "لا توجد مطارات مطابقة للبحث" : "No matching airports found"}</p>
+                    <p className="text-xs">{lbl("لا توجد مطارات مطابقة للبحث", "No matching airports found")}</p>
                   </td>
                 </tr>
               ) : (
-                filteredAirports.slice(0, 100).map((airport) => {
+                filteredAirports.slice(0, 100).map((airport, idx) => {
                   const sunTimes = calcAirportSunTimes(airport.lat, airport.lon, null, airport.timezone);
                   return (
                   <tr
-                    key={airport.icao}
+                    key={`${airport.icao}-${idx}`}
                     className={`border-b transition-colors ${
                       airport.notamClosed
                         ? "bg-rose-500/10 hover:bg-rose-500/15"
@@ -523,11 +516,13 @@ export function AirportsManagementTab({ lang = "ar" }) {
                         className={`font-medium ${airport.notamClosed ? "text-rose-700 dark:text-rose-300 font-bold" : ""}`}
                         style={airport.notamClosed ? undefined : { color: "var(--text-primary)" }}
                       >
-                        {isAr ? airport.nameAr || airport.name : airport.name || airport.nameAr}
+                        {lbl(airport.nameAr || airport.name, airport.name || airport.nameAr)}
                       </div>
-                      <div className="text-[10px] font-mono" style={{ color: "var(--text-muted)" }}>
-                        {airport.name !== airport.nameAr ? airport.name : ""}
-                      </div>
+                      {langMode === "bi" && airport.name !== airport.nameAr && (
+                        <div className="text-[10px] font-mono" style={{ color: "var(--text-muted)" }}>
+                          {airport.name}
+                        </div>
+                      )}
                       {airport.notamClosed && airport.notamNote && (
                         <div className="text-[10px] text-rose-600 dark:text-rose-300 mt-0.5 font-medium">
                           {airport.notamNote} {airport.notamUntil ? `(${airport.notamUntil})` : ""}
@@ -537,10 +532,10 @@ export function AirportsManagementTab({ lang = "ar" }) {
 
                     <td className="py-2 px-3 whitespace-nowrap">
                       <div style={{ color: "var(--text-primary)" }}>
-                        {isAr ? airport.cityAr || airport.city : airport.city || airport.cityAr}
+                        {lbl(airport.cityAr || airport.city, airport.city || airport.cityAr)}
                       </div>
                       <div className="text-[10px]" style={{ color: "var(--text-muted)" }}>
-                        {isAr ? airport.countryAr || airport.country : airport.country || airport.countryAr}
+                        {lbl(airport.countryAr || airport.country, airport.country || airport.countryAr)}
                       </div>
                     </td>
 
@@ -583,16 +578,28 @@ export function AirportsManagementTab({ lang = "ar" }) {
                         {airport.notamClosed && (
                           <span className="inline-flex items-center gap-1 text-[10px] font-black px-1.5 py-0.5 rounded bg-rose-600 text-white">
                             <AlertOctagon className="w-3 h-3" />
-                            {isAr ? "مغلق" : "CLOSED"}
+                            {lbl("مغلق", "CLOSED")}
+                          </span>
+                        )}
+                        {airport.noNightOps && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-700 dark:text-amber-300">
+                            <Sunrise className="w-3 h-3" />
+                            {lbl("نهاري فقط", "DAY ONLY")}
+                          </span>
+                        )}
+                        {airport.openTimeUtc && airport.closeTimeUtc && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded border border-slate-400/30 text-slate-600 dark:text-slate-300">
+                            <Clock className="w-2.5 h-2.5" />
+                            {airport.openTimeUtc}–{airport.closeTimeUtc}Z
                           </span>
                         )}
                         {airport.isCustom ? (
                           <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-400">
-                            {isAr ? "مضاف يدوياً" : "Custom"}
+                            {lbl("مضاف يدوياً", "Custom")}
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400">
-                            {isAr ? "معتمد" : "Standard"}
+                            {lbl("معتمد", "Standard")}
                           </span>
                         )}
                       </div>
@@ -610,16 +617,12 @@ export function AirportsManagementTab({ lang = "ar" }) {
                           }`}
                           title={
                             airport.notamClosed
-                              ? isAr
-                                ? "إلغاء إغلاق NOTAM"
-                                : "Clear NOTAM closure"
-                              : isAr
-                              ? "إغلاق المطار بموجب NOTAM"
-                              : "Close airport via NOTAM"
+                              ? lbl("إلغاء إغلاق NOTAM", "Clear NOTAM closure")
+                              : lbl("إغلاق المطار بموجب NOTAM", "Close airport via NOTAM")
                           }
                         >
                           <AlertOctagon className="w-3 h-3" />
-                          <span>{airport.notamClosed ? (isAr ? "فتح" : "Open") : "NOTAM"}</span>
+                          <span>{airport.notamClosed ? lbl("فتح", "Open") : "NOTAM"}</span>
                         </button>
 
                         {airport.lat && airport.lon ? (
@@ -629,7 +632,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
                             rel="noopener noreferrer"
                             className="p-1 rounded hover:text-sky-600 transition-colors"
                             style={{ color: "var(--text-muted)" }}
-                            title={isAr ? "عرض على خرائط Google" : "View on Google Maps"}
+                            title={lbl("عرض على خرائط Google", "View on Google Maps")}
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
                           </a>
@@ -639,7 +642,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
                           onClick={() => openEditModal(airport)}
                           className="p-1 rounded hover:text-amber-600 transition-colors"
                           style={{ color: "var(--text-muted)" }}
-                          title={isAr ? "تعديل المطار" : "Edit Airport"}
+                          title={lbl("تعديل المطار", "Edit Airport")}
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
@@ -649,7 +652,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
                             onClick={() => handleDelete(airport.icao)}
                             className="p-1 rounded hover:text-rose-600 transition-colors"
                             style={{ color: "var(--text-muted)" }}
-                            title={isAr ? "حذف المطار" : "Delete Airport"}
+                            title={lbl("حذف المطار", "Delete Airport")}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -669,9 +672,10 @@ export function AirportsManagementTab({ lang = "ar" }) {
             className="py-2 px-4 text-center text-[10px] border-t"
             style={{ backgroundColor: "var(--bg-app)", color: "var(--text-muted)", borderColor: "var(--border-default)" }}
           >
-            {isAr
-              ? `يتم عرض أول 100 مطار من أصل ${filteredAirports.length} مطار. استخدم شريط البحث لتضييق النتائج.`
-              : `Showing first 100 of ${filteredAirports.length} airports. Use search to refine.`}
+            {lbl(
+              `يتم عرض أول 100 مطار من أصل ${filteredAirports.length} مطار. استخدم شريط البحث لتضييق النتائج.`,
+              `Showing first 100 of ${filteredAirports.length} airports. Use search to refine.`
+            )}
           </div>
         )}
       </div>
@@ -690,12 +694,11 @@ export function AirportsManagementTab({ lang = "ar" }) {
                 </div>
                 <h3 className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
                   {editingAirport
-                    ? isAr
-                      ? `تعديل بيانات المطار (${editingAirport.icao})`
-                      : `Edit Airport (${editingAirport.icao})`
-                    : isAr
-                    ? "إضافة مطار جديد للمنظومة"
-                    : "Add New Airport to Database"}
+                    ? lbl(
+                        `تعديل بيانات المطار (${editingAirport.icao})`,
+                        `Edit Airport (${editingAirport.icao})`
+                      )
+                    : lbl("إضافة مطار جديد للمنظومة", "Add New Airport to Database")}
                 </h3>
               </div>
               <button
@@ -711,7 +714,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-medium mb-1" style={{ color: "var(--text-muted)" }}>
-                    {isAr ? "رمز ICAO (مطلوب)" : "ICAO Code (Required)"} *
+                    {lbl("رمز ICAO (مطلوب)", "ICAO Code (Required)")} *
                   </label>
                   <input
                     type="text"
@@ -719,7 +722,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
                     maxLength={4}
                     value={formData.icao}
                     onChange={(e) => setFormData({ ...formData, icao: e.target.value.toUpperCase() })}
-                    placeholder="مثال: HLLM"
+                    placeholder={lbl("مثال: HLLM", "e.g. HLLM")}
                     disabled={!!editingAirport}
                     className="w-full border rounded-lg px-3 py-1.5 font-mono uppercase focus:outline-none focus:border-sky-500 disabled:opacity-60"
                     style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}
@@ -728,14 +731,14 @@ export function AirportsManagementTab({ lang = "ar" }) {
 
                 <div>
                   <label className="block text-[11px] font-medium mb-1" style={{ color: "var(--text-muted)" }}>
-                    {isAr ? "رمز IATA (اختياري)" : "IATA Code (Optional)"}
+                    {lbl("رمز IATA (اختياري)", "IATA Code (Optional)")}
                   </label>
                   <input
                     type="text"
                     maxLength={3}
                     value={formData.iata}
                     onChange={(e) => setFormData({ ...formData, iata: e.target.value.toUpperCase() })}
-                    placeholder="مثال: MJI"
+                    placeholder={lbl("مثال: MJI", "e.g. MJI")}
                     className="w-full border rounded-lg px-3 py-1.5 font-mono uppercase focus:outline-none focus:border-sky-500"
                     style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}
                   />
@@ -745,7 +748,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-medium mb-1" style={{ color: "var(--text-muted)" }}>
-                    {isAr ? "اسم المطار بالعربية" : "Airport Name (Arabic)"}
+                    {lbl("اسم المطار بالعربية", "Airport Name (Arabic)")}
                   </label>
                   <input
                     type="text"
@@ -759,7 +762,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
 
                 <div>
                   <label className="block text-[11px] font-medium mb-1" style={{ color: "var(--text-muted)" }}>
-                    {isAr ? "اسم المطار بالإنجليزية" : "Airport Name (English)"}
+                    {lbl("اسم المطار بالإنجليزية", "Airport Name (English)")}
                   </label>
                   <input
                     type="text"
@@ -775,13 +778,13 @@ export function AirportsManagementTab({ lang = "ar" }) {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-medium mb-1" style={{ color: "var(--text-muted)" }}>
-                    {isAr ? "المدينة" : "City"}
+                    {lbl("المدينة", "City")}
                   </label>
                   <input
                     type="text"
                     value={formData.city}
                     onChange={(e) => setFormData({ ...formData, city: e.target.value })}
-                    placeholder="Tripoli / طرابلس"
+                    placeholder={lbl("طرابلس", "Tripoli")}
                     className="w-full border rounded-lg px-3 py-1.5 focus:outline-none focus:border-sky-500"
                     style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}
                   />
@@ -789,13 +792,13 @@ export function AirportsManagementTab({ lang = "ar" }) {
 
                 <div>
                   <label className="block text-[11px] font-medium mb-1" style={{ color: "var(--text-muted)" }}>
-                    {isAr ? "الدولة" : "Country"}
+                    {lbl("الدولة", "Country")}
                   </label>
                   <input
                     type="text"
                     value={formData.country}
                     onChange={(e) => setFormData({ ...formData, country: e.target.value })}
-                    placeholder="Libya / ليبيا"
+                    placeholder={lbl("ليبيا", "Libya")}
                     className="w-full border rounded-lg px-3 py-1.5 focus:outline-none focus:border-sky-500"
                     style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}
                   />
@@ -805,7 +808,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[11px] font-medium mb-1" style={{ color: "var(--text-muted)" }}>
-                    {isAr ? "خط العرض (Latitude)" : "Latitude"}
+                    {lbl("خط العرض (Latitude)", "Latitude")}
                   </label>
                   <input
                     type="number"
@@ -820,7 +823,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
 
                 <div>
                   <label className="block text-[11px] font-medium mb-1" style={{ color: "var(--text-muted)" }}>
-                    {isAr ? "خط الطول (Longitude)" : "Longitude"}
+                    {lbl("خط الطول (Longitude)", "Longitude")}
                   </label>
                   <input
                     type="number"
@@ -835,7 +838,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
 
                 <div>
                   <label className="block text-[11px] font-medium mb-1" style={{ color: "var(--text-muted)" }}>
-                    {isAr ? "الارتفاع (قدم)" : "Elevation (ft)"}
+                    {lbl("الارتفاع (قدم)", "Elevation (ft)")}
                   </label>
                   <input
                     type="number"
@@ -851,7 +854,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-medium mb-1" style={{ color: "var(--text-muted)" }}>
-                    {isAr ? "النطاق الزمني" : "Timezone"}
+                    {lbl("النطاق الزمني", "Timezone")}
                   </label>
                   <input
                     type="text"
@@ -865,7 +868,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
 
                 <div>
                   <label className="block text-[11px] font-medium mb-1" style={{ color: "var(--text-muted)" }}>
-                    {isAr ? "المدارج (كل مدرج في سطر)" : "Runways (one per line)"}
+                    {lbl("المدارج (كل مدرج في سطر)", "Runways (one per line)")}
                   </label>
                   <textarea
                     rows={2}
@@ -875,6 +878,54 @@ export function AirportsManagementTab({ lang = "ar" }) {
                     className="w-full border rounded-lg px-3 py-1.5 font-mono focus:outline-none focus:border-sky-500 text-[11px]"
                     style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}
                   />
+                </div>
+              </div>
+
+              {/* Operating Hours & Night Operations Restriction */}
+              <div
+                className="rounded-xl p-3 border space-y-2.5"
+                style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)" }}
+              >
+                <div className="text-[11px] font-bold flex items-center gap-1.5" style={{ color: "var(--text-primary)" }}>
+                  <Clock className="w-3.5 h-3.5 text-amber-500" />
+                  <span>{lbl("ساعات عمل المطار والتشغيل الليلي", "Operating Hours & Night Operations")}</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+                  <div>
+                    <label className="block text-[10px] font-semibold mb-0.5" style={{ color: "var(--text-muted)" }}>
+                      {lbl("يفتح الساعة (UTC)", "Open Time (UTC)")}
+                    </label>
+                    <input
+                      type="time"
+                      value={formData.openTimeUtc}
+                      onChange={(e) => setFormData({ ...formData, openTimeUtc: e.target.value })}
+                      className="w-full border rounded-lg px-2.5 py-1.5 font-mono text-xs focus:outline-none focus:border-sky-500"
+                      style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold mb-0.5" style={{ color: "var(--text-muted)" }}>
+                      {lbl("يغلق الساعة (UTC)", "Close Time (UTC)")}
+                    </label>
+                    <input
+                      type="time"
+                      value={formData.closeTimeUtc}
+                      onChange={(e) => setFormData({ ...formData, closeTimeUtc: e.target.value })}
+                      className="w-full border rounded-lg px-2.5 py-1.5 font-mono text-xs focus:outline-none focus:border-sky-500"
+                      style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 cursor-pointer text-[11px] font-bold py-1.5">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(formData.noNightOps)}
+                      onChange={(e) => setFormData({ ...formData, noNightOps: e.target.checked })}
+                      className="w-4 h-4 accent-amber-600"
+                    />
+                    <span className={formData.noNightOps ? "text-amber-600 dark:text-amber-400" : ""}>
+                      {lbl("لا يشتغل ليلاً (نهاري فقط)", "No Night Ops (Day Only)")}
+                    </span>
+                  </label>
                 </div>
               </div>
 
@@ -896,7 +947,7 @@ export function AirportsManagementTab({ lang = "ar" }) {
                   />
                   <AlertOctagon className={`w-4 h-4 ${formData.notamClosed ? "text-rose-600" : "text-slate-400"}`} />
                   <span className={formData.notamClosed ? "text-rose-600 dark:text-rose-400" : ""}>
-                    {isAr ? "إغلاق المطار عن طريق NOTAM (يظهر باللون الأحمر)" : "Airport Closed by NOTAM (Highlighted in Red)"}
+                    {lbl("إغلاق المطار عن طريق NOTAM (يظهر باللون الأحمر)", "Airport Closed by NOTAM (Highlighted in Red)")}
                   </span>
                 </label>
 
@@ -904,20 +955,20 @@ export function AirportsManagementTab({ lang = "ar" }) {
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                     <div className="sm:col-span-2">
                       <label className="block text-[10px] font-semibold mb-0.5 text-rose-700 dark:text-rose-300">
-                        {isAr ? "تفاصيل / رقم النوتام (NOTAM Note)" : "NOTAM Details / Ref"}
+                        {lbl("تفاصيل / رقم النوتام (NOTAM Note)", "NOTAM Details / Ref")}
                       </label>
                       <input
                         type="text"
                         value={formData.notamNote}
                         onChange={(e) => setFormData({ ...formData, notamNote: e.target.value })}
-                        placeholder={isAr ? "مثال: A0412/26 RWY 11/29 CLOSED" : "e.g. A0412/26 RWY CLOSED"}
+                        placeholder={lbl("مثال: A0412/26 RWY 11/29 CLOSED", "e.g. A0412/26 RWY CLOSED")}
                         className="w-full border border-rose-500/40 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-rose-500"
                         style={{ backgroundColor: "var(--bg-card)", color: "var(--text-primary)" }}
                       />
                     </div>
                     <div>
                       <label className="block text-[10px] font-semibold mb-0.5 text-rose-700 dark:text-rose-300">
-                        {isAr ? "ساري حتى (Until)" : "Valid Until"}
+                        {lbl("ساري حتى (Until)", "Valid Until")}
                       </label>
                       <input
                         type="text"
@@ -940,14 +991,14 @@ export function AirportsManagementTab({ lang = "ar" }) {
                   className="px-4 py-1.5 rounded-lg border transition-colors"
                   style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}
                 >
-                  {isAr ? "إلغاء" : "Cancel"}
+                  {lbl("إلغاء", "Cancel")}
                 </button>
                 <button
                   type="submit"
                   className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-medium shadow-xs transition-colors"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  <span>{isAr ? "حفظ المطار" : "Save Airport"}</span>
+                  <span>{lbl("حفظ المطار", "Save Airport")}</span>
                 </button>
               </div>
             </form>

@@ -22,13 +22,11 @@ import {
   ArrowUpRight,
 } from "lucide-react";
 
-import { useT } from "../contexts/LangContext";
-import { useAuth } from "../contexts/AuthContext";
+import { useT, useBiText, useLangMode, useAuth } from "../contexts";
 import { LiveClock } from "../components/ui";
 import { can as checkPerm, getRoleLabel } from "../config/permissions";
 import {
   manualsAPI,
-  flightPermitsAPI,
   cateringOrdersAPI,
   qualityAuditsAPI,
   readSheetCache,
@@ -37,14 +35,15 @@ import { showToast, confirmAction } from "../utils/dialog";
 import { logSafe } from "../utils/audit";
 import { todayISO, fmtDate, daysUntil } from "../utils/helpers";
 import { EmbeddedSectionDashboard } from "../dashboard/EmbeddedSectionDashboard";
+import { ComplianceModule } from "../components/compliance/ComplianceModule";
 
 const DEPARTMENTS = [
-  "Flight Operations",
-  "CAMO & Maintenance",
-  "Crew Training",
-  "Ground & Dispatch",
-  "Cabin Safety & Catering",
-  "Documentation & Manuals",
+  { ar: "عمليات الطيران", en: "Flight Operations" },
+  { ar: "الصيانة وإدارة الصلاحية (CAMO)", en: "CAMO & Maintenance" },
+  { ar: "تدريب الطاقم", en: "Crew Training" },
+  { ar: "الخدمات الأرضية والترحيل", en: "Ground & Dispatch" },
+  { ar: "سلامة الضيافة والتموين", en: "Cabin Safety & Catering" },
+  { ar: "التوثيق والأدلة", en: "Documentation & Manuals" },
 ];
 
 export function QualityDashboardModule({
@@ -66,16 +65,12 @@ export function QualityDashboardModule({
   onRefresh,
   setTab,
   setSyncStatus,
-  lang: langProp,
 }) {
   const t = useT();
+  const lbl = useBiText();
+  const langMode = useLangMode();
+  const lang = langMode;
   const { user } = useAuth();
-  const lang =
-    langProp ||
-    t?.code ||
-    (typeof document !== "undefined" ? document.documentElement.lang : "en") ||
-    "en";
-  const isAr = lang === "ar";
 
   const can = useCallback(
     (perm) => {
@@ -93,16 +88,11 @@ export function QualityDashboardModule({
   const canViewAudits = can("quality.audits_view") || can("quality.view");
   const canManageAudits = can("quality.audits_manage") || can("users.perms");
 
-  /* ── Sub-view: "dashboards" | "audits" | "matrix" ── */
-  const [subView, setSubView] = useState(() =>
-    canViewDashboard ? "dashboards" : "audits"
-  );
+  /* ── Sub-view: "compliance" | "dashboards" | "audits" | "matrix" ── */
+  const [subView, setSubView] = useState("compliance");
 
-  /* ── Supplemental Data (Manuals, Permits, Catering, Quality Audits) ── */
+  /* ── Supplemental Data (Manuals, Catering, Quality Audits) ── */
   const [manuals, setManuals] = useState(() => readSheetCache("Manuals", []));
-  const [permits, setPermits] = useState(() =>
-    readSheetCache("FlightPermits", [])
-  );
   const [cateringOrders, setCateringOrders] = useState(() =>
     readSheetCache("CateringOrders", [])
   );
@@ -115,13 +105,8 @@ export function QualityDashboardModule({
     let cancelled = false;
     const loadExtras = async () => {
       setAuditsLoading(qualityAudits.length === 0);
-      const [mList, pList, cList, qaList] = await Promise.all([
+      const [mList, cList, qaList] = await Promise.all([
         manualsAPI.list().catch(() => readSheetCache("Manuals", [])),
-        can("permits.view")
-          ? flightPermitsAPI
-              .list()
-              .catch(() => readSheetCache("FlightPermits", []))
-          : Promise.resolve([]),
         can("catering.view")
           ? cateringOrdersAPI
               .list()
@@ -133,7 +118,6 @@ export function QualityDashboardModule({
       ]);
       if (!cancelled) {
         setManuals(mList || []);
-        setPermits(pList || []);
         setCateringOrders(cList || []);
         setQualityAudits(qaList || []);
         setAuditsLoading(false);
@@ -218,9 +202,7 @@ export function QualityDashboardModule({
     e?.preventDefault();
     if (!String(auditForm.title || "").trim()) {
       showToast(
-        isAr
-          ? "يرجى إدخال عنوان ملاحظة التدقيق"
-          : "Please enter finding title",
+        lbl("يرجى إدخال عنوان ملاحظة التدقيق", "Please enter finding title"),
         "warning"
       );
       return;
@@ -269,15 +251,16 @@ export function QualityDashboardModule({
       setSyncStatus?.("synced");
       setAuditModalOpen(false);
       showToast(
-        isAr
-          ? "تم حفظ سجل التدقيق والمزامنة مع Google Sheets"
-          : "Quality finding saved and synced to Google Sheets",
+        lbl(
+          "تم حفظ سجل التدقيق والمزامنة مع Google Sheets",
+          "Quality finding saved and synced to Google Sheets"
+        ),
         "success"
       );
     } catch (err) {
       setSyncStatus?.("error");
       showToast(
-        (isAr ? "تعذر الحفظ: " : "Save failed: ") + (err?.message || ""),
+        lbl("تعذر الحفظ: ", "Save failed: ") + (err?.message || ""),
         "error"
       );
     } finally {
@@ -299,7 +282,7 @@ export function QualityDashboardModule({
       await qualityAuditsAPI.saveAll(nextList);
       setSyncStatus?.("synced");
       showToast(
-        isAr ? "تم إغلاق الملاحظة بنجاح" : "Finding marked as Closed",
+        lbl("تم إغلاق الملاحظة بنجاح", "Finding marked as Closed"),
         "success"
       );
     } catch {
@@ -310,15 +293,16 @@ export function QualityDashboardModule({
   const handleDeleteAudit = async (item) => {
     if (!canManageAudits) return;
     const ok = await confirmAction(
-      isAr
-        ? `حذف سجل التدقيق "${item.refNo || item.title}"؟`
-        : `Delete quality finding "${item.refNo || item.title}"?`
+      lbl(
+        `حذف سجل التدقيق "${item.refNo || item.title}"؟`,
+        `Delete quality finding "${item.refNo || item.title}"?`
+      )
     );
     if (!ok) return;
     const nextList = qualityAudits.filter((a) => a.id !== item.id);
     setQualityAudits(nextList);
     await qualityAuditsAPI.saveAll(nextList).catch(() => {});
-    showToast(isAr ? "تم الحذف" : "Deleted", "success");
+    showToast(lbl("تم الحذف", "Deleted"), "success");
   };
 
   const auditStats = useMemo(() => {
@@ -540,20 +524,22 @@ export function QualityDashboardModule({
               className="text-base sm:text-lg font-bold leading-tight"
               style={{ color: "var(--text-primary)" }}
             >
-              {isAr
-                ? "إدارة الجودة والامتثال (Quality Management)"
-                : "Quality Management System (QMS)"}
+              {lbl(
+                "إدارة الجودة والامتثال (Quality Management)",
+                "Quality Management System (QMS)"
+              )}
             </h2>
             <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
-              {isAr
-                ? `منظومة ضمان الجودة والتدقيق والامتثال مع داشبورد مخصص · ${getRoleLabel(
-                    user?.role,
-                    lang
-                  )}`
-                : `Aviation quality assurance, CAPA control & dedicated customizable dashboard · ${getRoleLabel(
-                    user?.role,
-                    lang
-                  )}`}
+              {lbl(
+                `منظومة ضمان الجودة والتدقيق والامتثال مع داشبورد مخصص · ${getRoleLabel(
+                  user?.role,
+                  "ar"
+                )}`,
+                `Aviation quality assurance, CAPA control & dedicated customizable dashboard · ${getRoleLabel(
+                  user?.role,
+                  "en"
+                )}`
+              )}
             </p>
           </div>
         </div>
@@ -571,6 +557,24 @@ export function QualityDashboardModule({
               border: "1px solid var(--border-default)",
             }}
           >
+            <button
+              type="button"
+              onClick={() => setSubView("compliance")}
+              className="px-3 py-1.5 rounded-md font-semibold flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
+              style={
+                subView === "compliance"
+                  ? {
+                      backgroundColor: "var(--bg-card)",
+                      color: "var(--brand-primary)",
+                      boxShadow: "var(--shadow-sm)",
+                    }
+                  : { color: "var(--text-muted)" }
+              }
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              {lbl("QMS / CMS الامتثال", "QMS / CMS")}
+            </button>
+
             {canViewDashboard && (
               <button
                 type="button"
@@ -587,7 +591,7 @@ export function QualityDashboardModule({
                 }
               >
                 <Gauge className="w-3.5 h-3.5" />
-                {isAr ? "داشبورد الجودة" : "Quality Dashboard"}
+                {lbl("داشبورد الجودة", "Quality Dashboard")}
               </button>
             )}
 
@@ -607,7 +611,7 @@ export function QualityDashboardModule({
                 }
               >
                 <ClipboardList className="w-3.5 h-3.5" />
-                {isAr ? "التدقيق و CAPA" : "Audits & CAPA"}
+                {lbl("التدقيق و CAPA", "Audits & CAPA")}
                 <span className="font-mono tabular-nums text-[10px] opacity-80">
                   ({auditStats.open})
                 </span>
@@ -629,11 +633,16 @@ export function QualityDashboardModule({
               }
             >
               <Layers className="w-3.5 h-3.5" />
-              {isAr ? "مصفوفة الامتثال" : "Compliance Matrix"}
+              {lbl("مصفوفة الامتثال", "Compliance Matrix")}
             </button>
           </div>
         </div>
       </div>
+
+      {/* ═══ SUB-VIEW 0: QMS / CMS Compliance Monitoring ═══ */}
+      {subView === "compliance" && (
+        <ComplianceModule users={users} currentUser={user} />
+      )}
 
       {/* ═══ SUB-VIEW 1: Dedicated Customizable Quality Dashboard ═══ */}
       {subView === "dashboards" && canViewDashboard && (
@@ -652,7 +661,6 @@ export function QualityDashboardModule({
           standby={standby}
           training={training}
           manuals={manuals}
-          permits={permits}
           cateringOrders={cateringOrders}
           qualityAudits={qualityAudits}
           auditLogs={auditLogs}
@@ -673,26 +681,28 @@ export function QualityDashboardModule({
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             {[
               {
-                label: isAr ? "إجمالي سجلات التدقيق" : "Total Audits & CAPA",
+                label: lbl("إجمالي سجلات التدقيق", "Total Audits & CAPA"),
                 val: auditStats.total,
                 tone: "var(--text-primary)",
               },
               {
-                label: isAr
-                  ? "ملاحظات مفتوحة / قيد الإجراء"
-                  : "Open / In Progress",
+                label: lbl(
+                  "ملاحظات مفتوحة / قيد الإجراء",
+                  "Open / In Progress"
+                ),
                 val: auditStats.open,
                 tone: "#D97706",
               },
               {
-                label: isAr
-                  ? "متجاوزة لتاريخ الاستحقاق"
-                  : "Overdue Target Date",
+                label: lbl(
+                  "متجاوزة لتاريخ الاستحقاق",
+                  "Overdue Target Date"
+                ),
                 val: auditStats.overdue,
                 tone: auditStats.overdue > 0 ? "#DC2626" : "#16A34A",
               },
               {
-                label: isAr ? "نسبة الإغلاق الفعّال" : "CAPA Closure Rate",
+                label: lbl("نسبة الإغلاق الفعّال", "CAPA Closure Rate"),
                 val: `${auditStats.closurePct}%`,
                 tone: "#16A34A",
               },
@@ -740,11 +750,10 @@ export function QualityDashboardModule({
                     type="text"
                     value={auditSearch}
                     onChange={(e) => setAuditSearch(e.target.value)}
-                    placeholder={
-                      isAr
-                        ? "بحث برقم المرجع، العنوان، القسم، الطائرة..."
-                        : "Search by Ref No, title, department, aircraft..."
-                    }
+                    placeholder={lbl(
+                      "بحث برقم المرجع، العنوان، القسم، الطائرة...",
+                      "Search by Ref No, title, department, aircraft..."
+                    )}
                     className="w-full ps-9 pe-3 py-1.5 rounded-lg text-xs outline-none"
                     style={{
                       backgroundColor: "var(--bg-app)",
@@ -779,7 +788,7 @@ export function QualityDashboardModule({
                             }
                       }
                     >
-                      {isAr ? st.ar : st.en}
+                      {lbl(st.ar, st.en)}
                     </button>
                   ))}
                 </div>
@@ -795,16 +804,16 @@ export function QualityDashboardModule({
                   }}
                 >
                   <option value="ALL">
-                    {isAr ? "كل المستويات" : "All Severities"}
+                    {lbl("كل المستويات", "All Severities")}
                   </option>
                   <option value="LEVEL_1">
-                    {isAr ? "مستوى 1 (حرج)" : "Level 1 (Critical)"}
+                    {lbl("مستوى 1 (حرج)", "Level 1 (Critical)")}
                   </option>
                   <option value="LEVEL_2">
-                    {isAr ? "مستوى 2 (رئيسي)" : "Level 2 (Major)"}
+                    {lbl("مستوى 2 (رئيسي)", "Level 2 (Major)")}
                   </option>
                   <option value="OBSERVATION">
-                    {isAr ? "ملاحظة تحسينية" : "Observation"}
+                    {lbl("ملاحظة تحسينية", "Observation")}
                   </option>
                 </select>
               </div>
@@ -817,7 +826,7 @@ export function QualityDashboardModule({
                   style={{ background: "var(--brand-gradient)" }}
                 >
                   <Plus className="w-4 h-4" />
-                  {isAr ? "تسجيل تدقيق / CAPA" : "Log Audit / CAPA"}
+                  {lbl("تسجيل تدقيق / CAPA", "Log Audit / CAPA")}
                 </button>
               )}
             </div>
@@ -843,14 +852,16 @@ export function QualityDashboardModule({
               >
                 <CheckCircle2 className="w-9 h-9 mx-auto text-emerald-500 opacity-80" />
                 <div className="text-sm font-bold">
-                  {isAr
-                    ? "لا توجد ملاحظات تدقيق مطابقة"
-                    : "No quality audit findings match your filter"}
+                  {lbl(
+                    "لا توجد ملاحظات تدقيق مطابقة",
+                    "No quality audit findings match your filter"
+                  )}
                 </div>
                 <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  {isAr
-                    ? "سجّل نتائج التدقيق الداخلي أو الخارجي وخطط الإجراءات التصحيحية (CAPA) لمتابعتها."
-                    : "Log internal/external audit findings and corrective action plans (CAPA) here."}
+                  {lbl(
+                    "سجّل نتائج التدقيق الداخلي أو الخارجي وخطط الإجراءات التصحيحية (CAPA) لمتابعتها.",
+                    "Log internal/external audit findings and corrective action plans (CAPA) here."
+                  )}
                 </p>
                 {canManageAudits && (
                   <button
@@ -860,7 +871,7 @@ export function QualityDashboardModule({
                     style={{ backgroundColor: "var(--brand-primary)" }}
                   >
                     <Plus className="w-4 h-4" />
-                    {isAr ? "تسجيل أول ملاحظة تدقيق" : "Log First Audit Entry"}
+                    {lbl("تسجيل أول ملاحظة تدقيق", "Log First Audit Entry")}
                   </button>
                 )}
               </div>
@@ -879,26 +890,26 @@ export function QualityDashboardModule({
                       }}
                     >
                       <th className="px-3 py-2.5 text-start font-bold">
-                        {isAr ? "المرجع" : "Ref No"}
+                        {lbl("المرجع", "Ref No")}
                       </th>
                       <th className="px-3 py-2.5 text-start font-bold">
-                        {isAr ? "العنوان والملاحظة" : "Finding / Audit Title"}
+                        {lbl("العنوان والملاحظة", "Finding / Audit Title")}
                       </th>
                       <th className="px-3 py-2.5 text-start font-bold">
-                        {isAr ? "القسم" : "Department"}
+                        {lbl("القسم", "Department")}
                       </th>
                       <th className="px-3 py-2.5 text-start font-bold">
-                        {isAr ? "المستوى" : "Severity"}
+                        {lbl("المستوى", "Severity")}
                       </th>
                       <th className="px-3 py-2.5 text-start font-bold">
-                        {isAr ? "تاريخ الاستحقاق" : "Target Date"}
+                        {lbl("تاريخ الاستحقاق", "Target Date")}
                       </th>
                       <th className="px-3 py-2.5 text-start font-bold">
-                        {isAr ? "الحالة" : "Status"}
+                        {lbl("الحالة", "Status")}
                       </th>
                       {canManageAudits && (
                         <th className="px-3 py-2.5 text-end font-bold">
-                          {isAr ? "إجراءات" : "Actions"}
+                          {lbl("إجراءات", "Actions")}
                         </th>
                       )}
                     </tr>
@@ -956,16 +967,10 @@ export function QualityDashboardModule({
                               }
                             >
                               {sev === "LEVEL_1"
-                                ? isAr
-                                  ? "مستوى 1 (حرج)"
-                                  : "Level 1"
+                                ? lbl("مستوى 1 (حرج)", "Level 1")
                                 : sev === "LEVEL_2"
-                                ? isAr
-                                  ? "مستوى 2 (رئيسي)"
-                                  : "Level 2"
-                                : isAr
-                                ? "ملاحظة"
-                                : "Obs"}
+                                ? lbl("مستوى 2 (رئيسي)", "Level 2")
+                                : lbl("ملاحظة", "Obs")}
                             </span>
                           </td>
                           <td className="px-3 py-2.5 font-mono tabular-nums whitespace-nowrap">
@@ -1000,9 +1005,7 @@ export function QualityDashboardModule({
                                     type="button"
                                     onClick={() => handleQuickCloseAudit(item)}
                                     className="p-1.5 rounded bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
-                                    title={
-                                      isAr ? "إغلاق الملاحظة" : "Mark Closed"
-                                    }
+                                    title={lbl("إغلاق الملاحظة", "Mark Closed")}
                                   >
                                     <Check className="w-3.5 h-3.5" />
                                   </button>
@@ -1015,7 +1018,7 @@ export function QualityDashboardModule({
                                     backgroundColor: "var(--bg-app)",
                                     color: "var(--text-primary)",
                                   }}
-                                  title={isAr ? "تعديل" : "Edit"}
+                                  title={lbl("تعديل", "Edit")}
                                 >
                                   <Edit3 className="w-3.5 h-3.5" />
                                 </button>
@@ -1023,7 +1026,7 @@ export function QualityDashboardModule({
                                   type="button"
                                   onClick={() => handleDeleteAudit(item)}
                                   className="p-1.5 rounded bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400"
-                                  title={isAr ? "حذف" : "Delete"}
+                                  title={lbl("حذف", "Delete")}
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -1056,14 +1059,16 @@ export function QualityDashboardModule({
                 className="text-sm sm:text-base font-bold"
                 style={{ color: "var(--text-primary)" }}
               >
-                {isAr
-                  ? "مصفوفة الامتثال التشغيلي واللوائح القياسية"
-                  : "Statutory & Operational Compliance Matrix"}
+                {lbl(
+                  "مصفوفة الامتثال التشغيلي واللوائح القياسية",
+                  "Statutory & Operational Compliance Matrix"
+                )}
               </h3>
               <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                {isAr
-                  ? "قياس حي ومباشر لنسب الامتثال عبر جميع أقسام الطيران مع ربط مباشر بالسجلات المصدرية"
-                  : "Real-time cross-departmental compliance evaluation linked directly to operational records"}
+                {lbl(
+                  "قياس حي ومباشر لنسب الامتثال عبر جميع أقسام الطيران مع ربط مباشر بالسجلات المصدرية",
+                  "Real-time cross-departmental compliance evaluation linked directly to operational records"
+                )}
               </p>
             </div>
           </div>
@@ -1082,25 +1087,25 @@ export function QualityDashboardModule({
                   }}
                 >
                   <th className="px-3 py-2.5 text-start font-bold">
-                    {isAr ? "مجال الامتثال" : "Compliance Domain"}
+                    {lbl("مجال الامتثال", "Compliance Domain")}
                   </th>
                   <th className="px-3 py-2.5 text-start font-bold">
-                    {isAr ? "المرجع التنظيمي" : "Regulatory Standard"}
+                    {lbl("المرجع التنظيمي", "Regulatory Standard")}
                   </th>
                   <th className="px-3 py-2.5 text-end font-bold">
-                    {isAr ? "إجمالي العناصر" : "Total"}
+                    {lbl("إجمالي العناصر", "Total")}
                   </th>
                   <th className="px-3 py-2.5 text-end font-bold">
-                    {isAr ? "مطابق" : "Compliant"}
+                    {lbl("مطابق", "Compliant")}
                   </th>
                   <th className="px-3 py-2.5 text-end font-bold">
-                    {isAr ? "مخالفات / منتهي" : "Overdue / Issues"}
+                    {lbl("مخالفات / منتهي", "Overdue / Issues")}
                   </th>
                   <th className="px-3 py-2.5 text-end font-bold">
-                    {isAr ? "نسبة الامتثال" : "Score"}
+                    {lbl("نسبة الامتثال", "Score")}
                   </th>
                   <th className="px-3 py-2.5 text-end font-bold">
-                    {isAr ? "القسم" : "Module"}
+                    {lbl("القسم", "Module")}
                   </th>
                 </tr>
               </thead>
@@ -1118,7 +1123,7 @@ export function QualityDashboardModule({
                         className="px-3 py-3 font-semibold"
                         style={{ color: "var(--text-primary)" }}
                       >
-                        {isAr ? row.domainAr : row.domainEn}
+                        {lbl(row.domainAr, row.domainEn)}
                       </td>
                       <td
                         className="px-3 py-3 font-mono text-[11px] whitespace-nowrap"
@@ -1172,7 +1177,7 @@ export function QualityDashboardModule({
                               color: "var(--brand-primary)",
                             }}
                           >
-                            {isAr ? "فتح" : "Open"}
+                            {lbl("فتح", "Open")}
                             <ArrowUpRight className="w-3 h-3" />
                           </button>
                         )}
@@ -1207,12 +1212,11 @@ export function QualityDashboardModule({
             >
               <h3 className="text-base font-bold">
                 {editingAudit
-                  ? isAr
-                    ? "تعديل سجل التدقيق / CAPA"
-                    : "Edit Quality Audit / CAPA"
-                  : isAr
-                  ? "تسجيل ملاحظة تدقيق جودة جديدة (CAPA)"
-                  : "Log Quality Audit / CAPA Finding"}
+                  ? lbl("تعديل سجل التدقيق / CAPA", "Edit Quality Audit / CAPA")
+                  : lbl(
+                      "تسجيل ملاحظة تدقيق جودة جديدة (CAPA)",
+                      "Log Quality Audit / CAPA Finding"
+                    )}
               </h3>
               <button
                 type="button"
@@ -1234,7 +1238,7 @@ export function QualityDashboardModule({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1">
                   <label className="font-bold block">
-                    {isAr ? "رقم المرجع" : "Reference No"}
+                    {lbl("رقم المرجع", "Reference No")}
                   </label>
                   <input
                     type="text"
@@ -1252,7 +1256,7 @@ export function QualityDashboardModule({
                 </div>
                 <div className="space-y-1">
                   <label className="font-bold block">
-                    {isAr ? "نوع التدقيق" : "Audit Type"}
+                    {lbl("نوع التدقيق", "Audit Type")}
                   </label>
                   <select
                     value={auditForm.auditType}
@@ -1280,7 +1284,7 @@ export function QualityDashboardModule({
                 </div>
                 <div className="space-y-1">
                   <label className="font-bold block">
-                    {isAr ? "القسم المعني" : "Department"}
+                    {lbl("القسم المعني", "Department")}
                   </label>
                   <select
                     value={auditForm.department}
@@ -1298,8 +1302,8 @@ export function QualityDashboardModule({
                     }}
                   >
                     {DEPARTMENTS.map((d) => (
-                      <option key={d} value={d}>
-                        {d}
+                      <option key={d.en} value={d.en}>
+                        {lbl(d.ar, d.en)}
                       </option>
                     ))}
                   </select>
@@ -1308,7 +1312,7 @@ export function QualityDashboardModule({
 
               <div className="space-y-1">
                 <label className="font-bold block">
-                  {isAr ? "عنوان الملاحظة / عدم المطابقة *" : "Finding Title *"}
+                  {lbl("عنوان الملاحظة / عدم المطابقة *", "Finding Title *")}
                 </label>
                 <input
                   type="text"
@@ -1316,11 +1320,10 @@ export function QualityDashboardModule({
                   onChange={(e) =>
                     setAuditForm((p) => ({ ...p, title: e.target.value }))
                   }
-                  placeholder={
-                    isAr
-                      ? "وصف واضح ومختصر لملاحظة الجودة..."
-                      : "Concise description of non-conformity or observation..."
-                  }
+                  placeholder={lbl(
+                    "وصف واضح ومختصر لملاحظة الجودة...",
+                    "Concise description of non-conformity or observation..."
+                  )}
                   className="w-full px-3 py-2 rounded-lg outline-none"
                   style={{
                     backgroundColor: "var(--bg-app)",
@@ -1333,7 +1336,7 @@ export function QualityDashboardModule({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1">
                   <label className="font-bold block">
-                    {isAr ? "مستوى الأهمية" : "Severity"}
+                    {lbl("مستوى الأهمية", "Severity")}
                   </label>
                   <select
                     value={auditForm.severity}
@@ -1354,7 +1357,7 @@ export function QualityDashboardModule({
                 </div>
                 <div className="space-y-1">
                   <label className="font-bold block">
-                    {isAr ? "الحالة" : "Status"}
+                    {lbl("الحالة", "Status")}
                   </label>
                   <select
                     value={auditForm.status}
@@ -1375,7 +1378,7 @@ export function QualityDashboardModule({
                 </div>
                 <div className="space-y-1">
                   <label className="font-bold block">
-                    {isAr ? "تاريخ الاستحقاق" : "Target Closure Date"}
+                    {lbl("تاريخ الاستحقاق", "Target Closure Date")}
                   </label>
                   <input
                     type="date"
@@ -1399,7 +1402,7 @@ export function QualityDashboardModule({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1">
                   <label className="font-bold block">
-                    {isAr ? "المسؤول عن التنفيذ" : "Responsible Assignee"}
+                    {lbl("المسؤول عن التنفيذ", "Responsible Assignee")}
                   </label>
                   <input
                     type="text"
@@ -1417,7 +1420,7 @@ export function QualityDashboardModule({
                 </div>
                 <div className="space-y-1">
                   <label className="font-bold block">
-                    {isAr ? "تسجيل الطائرة (اختياري)" : "Aircraft Reg"}
+                    {lbl("تسجيل الطائرة (اختياري)", "Aircraft Reg")}
                   </label>
                   <select
                     value={auditForm.aircraftReg}
@@ -1444,7 +1447,7 @@ export function QualityDashboardModule({
                 </div>
                 <div className="space-y-1">
                   <label className="font-bold block">
-                    {isAr ? "المدقق" : "Auditor"}
+                    {lbl("المدقق", "Auditor")}
                   </label>
                   <input
                     type="text"
@@ -1464,7 +1467,7 @@ export function QualityDashboardModule({
 
               <div className="space-y-1">
                 <label className="font-bold block">
-                  {isAr ? "تحليل السبب الجذري (Root Cause)" : "Root Cause Analysis"}
+                  {lbl("تحليل السبب الجذري (Root Cause)", "Root Cause Analysis")}
                 </label>
                 <textarea
                   rows={2}
@@ -1483,9 +1486,10 @@ export function QualityDashboardModule({
 
               <div className="space-y-1">
                 <label className="font-bold block">
-                  {isAr
-                    ? "الإجراء التصحيحي / الوقائي (CAPA)"
-                    : "Corrective & Preventive Action (CAPA)"}
+                  {lbl(
+                    "الإجراء التصحيحي / الوقائي (CAPA)",
+                    "Corrective & Preventive Action (CAPA)"
+                  )}
                 </label>
                 <textarea
                   rows={2}
@@ -1519,7 +1523,7 @@ export function QualityDashboardModule({
                     color: "var(--text-muted)",
                   }}
                 >
-                  {isAr ? "إلغاء" : "Cancel"}
+                  {lbl("إلغاء", "Cancel")}
                 </button>
                 <button
                   type="submit"
@@ -1528,7 +1532,7 @@ export function QualityDashboardModule({
                   style={{ background: "var(--brand-gradient)" }}
                 >
                   <Save className="w-4 h-4" />
-                  {savingAudit ? "…" : isAr ? "حفظ ومزامنة" : "Save & Sync"}
+                  {savingAudit ? "…" : lbl("حفظ ومزامنة", "Save & Sync")}
                 </button>
               </div>
             </form>

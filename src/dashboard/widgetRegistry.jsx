@@ -30,6 +30,7 @@ import {
   Wrench,
   Gauge,
   Package,
+  Crown,
 } from "lucide-react";
 import { Badge } from "../components/ui";
 import { AlertsSummary } from "../modules/AlertsSummary";
@@ -70,6 +71,13 @@ export const WIDGET_CATEGORIES = [
     label_ar: "الإدارة والأمان",
     badgeClass:
       "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25",
+  },
+  {
+    id: "Sales",
+    label_en: "Sales & Charter",
+    label_ar: "المبيعات والرحلات العارضة",
+    badgeClass:
+      "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/25",
   },
 ];
 
@@ -800,14 +808,6 @@ function PermitsCateringOpsWidget({
   lang,
 }) {
   const isAr = lang === "ar";
-  const approvedPermits = permits.filter(
-    (p) => String(p.status || "").toUpperCase() === "APPROVED"
-  ).length;
-  const pendingPermits = permits.filter((p) =>
-    ["PENDING", "DRAFT", "SUBMITTED"].includes(
-      String(p.status || "").toUpperCase()
-    )
-  ).length;
 
   const pendingCatering = cateringOrders.filter(
     (o) => String(o.status || "").toUpperCase() === "PENDING"
@@ -832,56 +832,7 @@ function PermitsCateringOpsWidget({
   }, []);
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-      {can("permits.view") && (
-        <div
-          className="p-3 rounded-lg flex flex-col justify-between space-y-2.5"
-          style={{
-            backgroundColor: "var(--bg-app)",
-            border: "1px solid var(--border-default)",
-          }}
-        >
-          <div className="flex items-center justify-between">
-            <span
-              className="text-xs font-bold flex items-center gap-1.5"
-              style={{ color: "var(--text-primary)" }}
-            >
-              <FileSignature
-                className="w-4 h-4"
-                style={{ color: "var(--brand-primary)" }}
-              />
-              {isAr ? "تصاريح الطيران" : "Flight Permits"}
-            </span>
-            <button
-              type="button"
-              onClick={() => setTab?.("permits")}
-              className="text-[11px] font-semibold hover:underline"
-              style={{ color: "var(--brand-primary)" }}
-            >
-              {isAr ? "عرض" : "Open"}
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-2 font-mono tabular-nums">
-            <div>
-              <div className="text-xl font-bold text-emerald-600 dark:text-emerald-400">
-                {approvedPermits}
-              </div>
-              <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                {isAr ? "معتمدة" : "Approved"}
-              </div>
-            </div>
-            <div>
-              <div className="text-xl font-bold text-amber-600 dark:text-amber-400">
-                {pendingPermits}
-              </div>
-              <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                {isAr ? "قيد الإجراء" : "In Progress"}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
+    <div className="grid grid-cols-1 gap-3">
       {can("catering.view") && (
         <div
           className="p-3 rounded-lg flex flex-col justify-between space-y-2.5"
@@ -980,12 +931,6 @@ function QuickOpsActionsWidget({ setTab, can, lang, t }) {
       icon: TrendingUp,
       label: t?.reports || (isAr ? "التقارير" : "Reports"),
       show: can("reports.view"),
-    },
-    {
-      id: "permits",
-      icon: FileSignature,
-      label: isAr ? "التصاريح" : "Permits",
-      show: can("permits.view"),
     },
     {
       id: "forms",
@@ -2193,23 +2138,13 @@ function SecurityLoginMonitorWidget({
             className="font-semibold"
             style={{ color: "var(--text-primary)" }}
           >
-            {isAr ? "مزامنة Google Sheets" : "Google Sheets Sync"}
+            {isAr ? "أمان النظام وسجل الدخول" : "System Security & Logins"}
           </div>
           <div
             className="text-[11px] font-mono tabular-nums"
             style={{ color: "var(--text-muted)" }}
           >
-            {syncStatus === "synced"
-              ? isAr
-                ? "متصل ومحدّث"
-                : "Connected & Synced"
-              : syncStatus === "syncing"
-              ? isAr
-                ? "جاري المزامنة..."
-                : "Syncing..."
-              : isAr
-              ? "جاهز"
-              : "Ready"}{" "}
+            {isAr ? "النظام نشط ومحمي" : "Active & Protected"}{" "}
             · {isAr ? `محاولات فاشلة: ${failedCount}` : `Failed logins: ${failedCount}`}
           </div>
         </div>
@@ -2657,7 +2592,321 @@ function TrainingUpcomingRenewalsWidget({ training = [], lang }) {
 }
 
 /* ═══════════════════════════════════════════════════════════
- * MASTER WIDGETS REGISTRY (19 Independent Modular Widgets)
+ * SALES & CHARTER WIDGETS
+ * ═══════════════════════════════════════════════════════════ */
+function readCachedSales() {
+  const cached = readSheetCache("SalesData", null);
+  return cached && typeof cached === "object"
+    ? cached
+    : { trips: [], quotes: [], clients: [], contracts: [], emptyLegs: [] };
+}
+
+function SalesKpiSummaryWidget({ lang = "en" }) {
+  const isAr = lang === "ar";
+  const salesData = readCachedSales();
+  const trips = safeArray(salesData.trips);
+  const quotes = safeArray(salesData.quotes);
+  const contracts = safeArray(salesData.contracts);
+  const clients = safeArray(salesData.clients);
+
+  const pipelineRevenue = trips
+    .filter((tr) => tr.status !== "cancelled")
+    .reduce((sum, tr) => sum + (Number(tr.price) || 0), 0);
+  const collectedRevenue = contracts
+    .filter((c) => c.status === "Paid")
+    .reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
+  const confirmedCount = trips.filter((tr) =>
+    ["confirmed", "contracted", "dispatched"].includes(tr.status)
+  ).length;
+  const openQuotes = quotes.filter((q) => ["Draft", "Sent"].includes(q.status)).length;
+
+  const stats = [
+    {
+      label: isAr ? "إجمالي قيمة الطلبات" : "Pipeline Revenue",
+      value: `$${pipelineRevenue.toLocaleString()}`,
+      sub: `${trips.length} ${isAr ? "طلب عارض" : "trips"}`,
+      tone: "text-indigo-600 dark:text-indigo-400",
+    },
+    {
+      label: isAr ? "الإيرادات المحصلة" : "Collected Revenue",
+      value: `$${collectedRevenue.toLocaleString()}`,
+      sub: `${contracts.length} ${isAr ? "عقود/فواتير" : "invoices"}`,
+      tone: "text-emerald-600 dark:text-emerald-400",
+    },
+    {
+      label: isAr ? "رحلات عارضة مؤكدة" : "Confirmed Charters",
+      value: confirmedCount,
+      sub: `${openQuotes} ${isAr ? "عروض قيد المتابعة" : "open quotes"}`,
+      tone: "text-sky-600 dark:text-sky-400",
+    },
+    {
+      label: isAr ? "العملاء والوسطاء" : "Active CRM Clients",
+      value: clients.length,
+      sub: `${safeArray(salesData.emptyLegs).filter((e) => e.status === "Available").length} ${
+        isAr ? "رحلة فارغة" : "empty legs"
+      }`,
+      tone: "text-amber-600 dark:text-amber-400",
+    },
+  ];
+
+  return (
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 h-full">
+      {stats.map((st, idx) => (
+        <div
+          key={idx}
+          className="rounded-lg p-3 flex flex-col justify-between"
+          style={{
+            backgroundColor: "var(--bg-app)",
+            border: "1px solid var(--border-default)",
+          }}
+        >
+          <div className="text-[11px] font-semibold" style={{ color: "var(--text-muted)" }}>
+            {st.label}
+          </div>
+          <div className={`text-xl font-black font-mono tabular-nums my-1 ${st.tone}`}>
+            {st.value}
+          </div>
+          <div className="text-[10px]" style={{ color: "var(--text-muted)" }}>
+            {st.sub}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function CharterRequestsWatchWidget({ lang = "en", setTab }) {
+  const isAr = lang === "ar";
+  const salesData = readCachedSales();
+  const trips = safeArray(salesData.trips).slice(0, 6);
+
+  if (trips.length === 0) {
+    return (
+      <div className="h-full flex flex-col items-center justify-center text-xs py-6" style={{ color: "var(--text-muted)" }}>
+        <Plane className="w-7 h-7 mb-1.5 opacity-40" />
+        {isAr ? "لا توجد طلبات رحلات عارضة مسجلة" : "No charter trip requests"}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-1.5">
+      {trips.map((tr) => (
+        <div
+          key={tr.id}
+          onClick={() => setTab?.("sales")}
+          className="px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-xs cursor-pointer transition hover:opacity-90"
+          style={{
+            backgroundColor: "var(--bg-app)",
+            border: "1px solid var(--border-default)",
+          }}
+        >
+          <div className="min-w-0">
+            <div className="font-bold truncate" style={{ color: "var(--text-primary)" }}>
+              {tr.dep} ➔ {tr.arr} · <span className="font-normal">{tr.client}</span>
+            </div>
+            <div className="text-[10.5px] font-mono truncate" style={{ color: "var(--text-muted)" }}>
+              {tr.date} · {tr.aircraft} · {tr.paxCount} PAX · {tr.category}
+            </div>
+          </div>
+          <div className="text-end shrink-0">
+            <div className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+              ${(Number(tr.price) || 0).toLocaleString()}
+            </div>
+            <span className="text-[10px] font-bold uppercase text-indigo-600 dark:text-indigo-400">
+              {tr.status}
+            </span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function EmptyLegsRadarWidget({ lang = "en", setTab }) {
+  const isAr = lang === "ar";
+  const salesData = readCachedSales();
+  const emptyLegs = safeArray(salesData.emptyLegs).filter((e) => e.status === "Available");
+
+  if (emptyLegs.length === 0) {
+    return (
+      <div className="h-full flex flex-col items-center justify-center text-xs py-6" style={{ color: "var(--text-muted)" }}>
+        <TrendingUp className="w-6 h-6 mb-1 opacity-40" />
+        {isAr ? "لا توجد رحلات فارغة متاحة" : "No available empty legs"}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-1.5">
+      {emptyLegs.slice(0, 5).map((el) => (
+        <div
+          key={el.id}
+          onClick={() => setTab?.("sales")}
+          className="px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-xs cursor-pointer"
+          style={{
+            backgroundColor: "var(--bg-app)",
+            border: "1px solid var(--border-default)",
+          }}
+        >
+          <div className="min-w-0">
+            <div className="font-bold font-mono truncate" style={{ color: "var(--text-primary)" }}>
+              {el.dep} ➔ {el.arr} · {el.aircraft}
+            </div>
+            <div className="text-[10px]" style={{ color: "var(--text-muted)" }}>
+              {el.date} ({el.windowStart}-{el.windowEnd}Z) · {el.seats} {isAr ? "مقاعد" : "seats"}
+            </div>
+          </div>
+          <div className="text-end shrink-0">
+            <div className="font-mono font-black text-amber-600 dark:text-amber-400">
+              ${(Number(el.emptyLegPrice) || 0).toLocaleString()}
+            </div>
+            <div className="text-[9.5px] font-bold text-rose-500">-{el.discountPct || 50}%</div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SalesRevenueFunnelWidget({ lang = "en" }) {
+  const isAr = lang === "ar";
+  const salesData = readCachedSales();
+  const trips = safeArray(salesData.trips);
+  const stages = [
+    { key: "inquiry", ar: "استفسار جديد", en: "Inquiry", bar: "bg-slate-400" },
+    { key: "quoted", ar: "عرض سعر", en: "Quoted", bar: "bg-amber-500" },
+    { key: "confirmed", ar: "مؤكد", en: "Confirmed", bar: "bg-sky-500" },
+    { key: "contracted", ar: "متعاقد عليه", en: "Contracted", bar: "bg-indigo-500" },
+    { key: "dispatched", ar: "مرحّل للعمليات", en: "Dispatched", bar: "bg-emerald-500" },
+  ];
+  const maxVal = Math.max(
+    1,
+    ...stages.map((s) =>
+      trips.filter((t) => t.status === s.key).reduce((acc, t) => acc + (Number(t.price) || 0), 0)
+    )
+  );
+
+  return (
+    <div className="space-y-2.5">
+      {stages.map((st) => {
+        const matched = trips.filter((t) => t.status === st.key);
+        const total = matched.reduce((acc, t) => acc + (Number(t.price) || 0), 0);
+        const pct = Math.round((total / maxVal) * 100);
+        return (
+          <div key={st.key} className="space-y-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-bold" style={{ color: "var(--text-primary)" }}>
+                {isAr ? st.ar : st.en} ({matched.length})
+              </span>
+              <span className="font-mono font-bold tabular-nums" style={{ color: "var(--text-muted)" }}>
+                ${total.toLocaleString()}
+              </span>
+            </div>
+            <div className="w-full h-2 rounded-full overflow-hidden" style={{ backgroundColor: "var(--bg-app)" }}>
+              <div className={`h-full rounded-full ${st.bar}`} style={{ width: `${Math.max(4, pct)}%` }} />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════
+ * TOP MANAGEMENT & GENERAL MANAGER WIDGET
+ * ═══════════════════════════════════════════════════════════ */
+function TopManagementPulseWidget({
+  flights = [],
+  fleet = [],
+  leave = [],
+  lang = "en",
+  setTab,
+}) {
+  const isAr = lang === "ar";
+  const topData = readSheetCache("TopManagementData", null) || {
+    directives: [],
+    approvals: [],
+  };
+  const salesData = readCachedSales();
+  const pendingApprovals = safeArray(topData.approvals).filter(
+    (a) => a.status === "Pending"
+  ).length;
+  const pendingLeaves = safeArray(leave).filter(
+    (l) => !l.status || String(l.status).toLowerCase() === "pending"
+  ).length;
+  const activeDirectives = safeArray(topData.directives).filter(
+    (d) => d.status === "Active"
+  ).length;
+  const airworthyCount = safeArray(fleet).filter(
+    (f) => String(f.status || "AIRWORTHY").toUpperCase() === "AIRWORTHY"
+  ).length;
+  const fleetPct =
+    fleet.length > 0 ? Math.round((airworthyCount / fleet.length) * 100) : 100;
+  const pipelineRevenue = safeArray(salesData.trips)
+    .filter((tr) => tr.status !== "cancelled")
+    .reduce((sum, tr) => sum + (Number(tr.price) || 0), 0);
+
+  const cards = [
+    {
+      label: isAr ? "اعتمادات بانتظار المدير" : "GM Approvals Pending",
+      value: pendingApprovals + pendingLeaves,
+      sub: `${pendingApprovals} ${isAr ? "قرارات" : "exec"} · ${pendingLeaves} ${
+        isAr ? "إجازات" : "leave"
+      }`,
+      tone: "text-amber-600 dark:text-amber-400",
+    },
+    {
+      label: isAr ? "التوجيهات السارية" : "Active Directives",
+      value: activeDirectives,
+      sub: isAr ? "توجيهات الإدارة العليا" : "GM Circulars",
+      tone: "text-indigo-600 dark:text-indigo-400",
+    },
+    {
+      label: isAr ? "جاهزية الأسطول" : "Fleet Airworthy",
+      value: `${fleetPct}%`,
+      sub: `${airworthyCount}/${fleet.length} ${isAr ? "طائرة" : "aircraft"} · ${
+        flights.length
+      } ${isAr ? "رحلة" : "flights"}`,
+      tone: "text-emerald-600 dark:text-emerald-400",
+    },
+    {
+      label: isAr ? "محفظة المبيعات" : "Commercial Pipeline",
+      value: `$${pipelineRevenue.toLocaleString()}`,
+      sub: isAr ? "إجمالي عروض وعقود العارضة" : "Total charter pipeline",
+      tone: "text-sky-600 dark:text-sky-400",
+    },
+  ];
+
+  return (
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 h-full">
+      {cards.map((c, idx) => (
+        <div
+          key={idx}
+          onClick={() => setTab?.("topManagement")}
+          className="rounded-lg p-3 flex flex-col justify-between cursor-pointer transition hover:opacity-90"
+          style={{
+            backgroundColor: "var(--bg-app)",
+            border: "1px solid var(--border-default)",
+          }}
+        >
+          <div className="text-[11px] font-semibold" style={{ color: "var(--text-muted)" }}>
+            {c.label}
+          </div>
+          <div className={`text-xl font-black font-mono tabular-nums my-1 ${c.tone}`}>
+            {c.value}
+          </div>
+          <div className="text-[10px]" style={{ color: "var(--text-muted)" }}>
+            {c.sub}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════
+ * MASTER WIDGETS REGISTRY
  * ═══════════════════════════════════════════════════════════ */
 export const WIDGETS_REGISTRY = [
   /* ── Operations ── */
@@ -2738,17 +2987,17 @@ export const WIDGETS_REGISTRY = [
   },
   {
     id: "permits-catering-ops",
-    title: "Permits & Catering Status",
-    title_en: "Permits & Catering Status",
-    title_ar: "التصاريح والتموين الجوي",
+    title: "Catering & Dry Store Status",
+    title_en: "Catering & Dry Store Status",
+    title_ar: "التموين الجوي والمخزن الجاف",
     description_en:
-      "Approved/pending overflight & landing permits, catering orders, and dry store stock.",
+      "Catering orders status and dry store low-stock alerts.",
     description_ar:
-      "حالة تصاريح العبور والهبوط وطلبات التموين وتنبيهات المخزن الجاف.",
-    icon: FileSignature,
+      "متابعة طلبات التموين وتنبيهات المخزن الجاف.",
+    icon: Package,
     component: PermitsCateringOpsWidget,
     defaultSize: "medium",
-    permissions: ["permits.view", "catering.view"],
+    permissions: ["catering.view"],
     category: "Operations",
   },
   {
@@ -3005,6 +3254,84 @@ export const WIDGETS_REGISTRY = [
     permissions: ["security.login_history", "settings.view"],
     category: "Admin",
   },
+
+  /* ── Sales & Charter ── */
+  {
+    id: "sales-kpi-summary",
+    title: "Sales & Charter KPIs",
+    title_en: "Sales & Charter KPIs",
+    title_ar: "مؤشرات المبيعات والرحلات العارضة",
+    description_en:
+      "Commercial pipeline value, collected charter revenue, active quotes, and CRM count.",
+    description_ar:
+      "ملخص قيمة المبيعات المتوقعة والمحصلة وعدد الرحلات العارضة المؤكدة والعملاء.",
+    icon: TrendingUp,
+    component: SalesKpiSummaryWidget,
+    defaultSize: "large",
+    permissions: ["sales.view", "sales.dashboard_view"],
+    category: "Sales",
+  },
+  {
+    id: "charter-requests-watch",
+    title: "Active Charter Requests",
+    title_en: "Active Charter Requests",
+    title_ar: "طلبات الرحلات العارضة النشطة",
+    description_en:
+      "Latest incoming charter flight inquiries, quotations, confirmed trips, and dispatch links.",
+    description_ar:
+      "أحدث طلبات الرحلات العارضة وحالات تسعيرها وترحيلها لجدول الرحلات.",
+    icon: Plane,
+    component: CharterRequestsWatchWidget,
+    defaultSize: "medium",
+    permissions: ["sales.view"],
+    category: "Sales",
+  },
+  {
+    id: "empty-legs-radar",
+    title: "Empty Legs Radar",
+    title_en: "Empty Legs Radar",
+    title_ar: "رادار الرحلات الفارغة",
+    description_en:
+      "Available aircraft repositioning legs discounted for immediate charter sale.",
+    description_ar:
+      "الرحلات الفارغة المتاحة للعرض الفوري على العملاء بأسعار مخفضة.",
+    icon: ArrowUpRight,
+    component: EmptyLegsRadarWidget,
+    defaultSize: "small",
+    permissions: ["sales.view", "sales.empty_legs"],
+    category: "Sales",
+  },
+  {
+    id: "sales-revenue-funnel",
+    title: "Commercial Revenue Pipeline",
+    title_en: "Commercial Revenue Pipeline",
+    title_ar: "قمع مبيعات الرحلات العارضة",
+    description_en:
+      "Breakdown of charter pipeline value across Inquiry, Quoted, Confirmed, Contracted, and Dispatched stages.",
+    description_ar:
+      "توزيع إيرادات المبيعات عبر مراحل الاستفسار والتسعير والتأكيد والتعاقد والترحيل.",
+    icon: Gauge,
+    component: SalesRevenueFunnelWidget,
+    defaultSize: "medium",
+    permissions: ["sales.view"],
+    category: "Sales",
+  },
+  /* ── Top Management ── */
+  {
+    id: "gm-executive-pulse",
+    title: "GM Executive Command Pulse",
+    title_en: "GM Executive Command Pulse",
+    title_ar: "مؤشر القيادة العليا والمدير العام",
+    description_en:
+      "Real-time executive overview of pending GM approvals, directives, fleet serviceability, and revenue.",
+    description_ar:
+      "ملخص فوري لاعتمادات المدير العام المعلقة، التوجيهات السارية، جاهزية الأسطول، ومحفظة المبيعات.",
+    icon: Crown,
+    component: TopManagementPulseWidget,
+    defaultSize: "large",
+    permissions: ["top_management.view", "dashboard.manage_named"],
+    category: "Admin",
+  },
 ];
 
 export const WIDGETS_BY_ID = WIDGETS_REGISTRY.reduce((acc, w) => {
@@ -3013,9 +3340,22 @@ export const WIDGETS_BY_ID = WIDGETS_REGISTRY.reduce((acc, w) => {
 }, {});
 
 /* ═══════════════════════════════════════════════════════════
- * PRESETS (Default / Operations / Quality Dashboard / Admin)
+ * PRESETS (Default / Operations / Quality / CAMO / Training / Sales / TopMgmt / Admin)
  * ═══════════════════════════════════════════════════════════ */
 export const DASHBOARD_PRESETS = {
+  top_management: {
+    id: "top_management",
+    label_en: "Top Management & GM",
+    label_ar: "لوحة الإدارة العليا والمدير العام",
+    items: [
+      { id: "gm-executive-pulse", size: "large" },
+      { id: "ops-kpi-overview", size: "large" },
+      { id: "sales-kpi-summary", size: "large" },
+      { id: "compliance-score", size: "medium" },
+      { id: "fleet-readiness", size: "small" },
+      { id: "expiring-docs-radar", size: "small" },
+    ],
+  },
   operations: {
     id: "operations",
     label_en: "Operations View",
@@ -3029,6 +3369,18 @@ export const DASHBOARD_PRESETS = {
       { id: "standby-leave-pulse", size: "small" },
       { id: "permits-catering-ops", size: "large" },
       { id: "alerts-manager", size: "large" },
+    ],
+  },
+  sales: {
+    id: "sales",
+    label_en: "Sales & Charter",
+    label_ar: "داشبورد المبيعات والرحلات العارضة",
+    items: [
+      { id: "sales-kpi-summary", size: "large" },
+      { id: "charter-requests-watch", size: "medium" },
+      { id: "empty-legs-radar", size: "small" },
+      { id: "sales-revenue-funnel", size: "medium" },
+      { id: "fleet-readiness", size: "small" },
     ],
   },
   quality: {
